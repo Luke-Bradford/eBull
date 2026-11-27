@@ -365,6 +365,11 @@ def test_receipt_for_other_bytes_is_stale(
     _admit(monkeypatch)
     assert _compact(execute=False).population == {"stale": 1}
     assert _compact(execute=True).outcomes == {}
+    # The issue run selects it again and binds a receipt to the new bytes.
+    assert _issue().outcomes == {"issued_completed": 1}
+    current = pr.read_current_receipt(conn, accession_number="0000277400-26-000015", document_kind="infotable_13f")
+    assert current is not None and current.payload_sha256 == _sha(_BODY + " ")
+    assert _compact(execute=False).population == {"current": 1}
 
 
 def test_dry_run_reports_rows_and_bytes_by_kind_and_writes_nothing(

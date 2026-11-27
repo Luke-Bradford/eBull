@@ -334,7 +334,15 @@ LEFT JOIN LATERAL (
 ) cur ON TRUE
 WHERE r.document_kind = %(kind)s
   AND r.accession_number > %(after)s
-  AND (cur.state IS DISTINCT FROM 'completed' OR cur.contract_version <> %(version)s)
+  AND (
+      cur.state IS DISTINCT FROM 'completed'
+      OR cur.contract_version <> %(version)s
+      -- a completed receipt for other bytes (the body was replaced) is stale too
+      OR cur.payload_sha256 IS DISTINCT FROM (
+          CASE WHEN r.payload IS NULL THEN r.payload_sha256
+               ELSE encode(sha256(convert_to(r.payload, 'UTF8')), 'hex') END
+      )
+  )
 ORDER BY r.accession_number
 LIMIT %(limit)s
 """
