@@ -127,6 +127,25 @@ class ListenerConnectionCount:
 
 
 @dataclass(frozen=True)
+class RawPayloadKindSize:
+    """Raw filing payload storage for one ``document_kind`` (#2774).
+
+    ``logical_bytes`` is the uncompressed text size of live payloads;
+    ``physical_bytes`` is the stored datum size (``pg_column_size``, after TOAST
+    compression), which is what compaction can give back. ``fetched_7d_logical_bytes``
+    is the logical size of live payloads fetched in the last 7 days: the growth
+    signal, with no history table needed."""
+
+    document_kind: str
+    retention_class: str
+    live_rows: int
+    swept_rows: int
+    logical_bytes: int
+    physical_bytes: int
+    fetched_7d_logical_bytes: int
+
+
+@dataclass(frozen=True)
 class PostgresHealthSnapshot:
     db_size_bytes: int | None
     db_size_pretty: str | None
@@ -177,6 +196,10 @@ class PostgresHealthSnapshot:
     listener_duplicate_detected: bool | None
     metric_errors: list[str]
     collected_at: datetime
+    # #2774 — total on-disk size of filing_raw_documents (heap + TOAST + indexes)
+    # and its per-kind breakdown, so raw-payload growth is visible.
+    raw_payload_relation_bytes: int | None = None
+    raw_payload_by_kind: list[RawPayloadKindSize] | None = None
 
 
 # ── Per-metric query callables ───────────────────────────────────
@@ -396,6 +419,51 @@ def _q_listener_connections(conn: psycopg.Connection[tuple]) -> list[ListenerCon
     return [ListenerConnectionCount(application_name=n, count=observed.get(n, 0)) for n in names]
 
 
+def _q_raw_payload_relation_bytes(conn: psycopg.Connection[tuple]) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_total_relation_size('filing_raw_documents')")
+        row = cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def _q_raw_payload_by_kind(conn: psycopg.Connection[tuple]) -> list[RawPayloadKindSize]:
+    """Per-kind live/swept rows and bytes (#2774). Largest physical first."""
+    # Local imports: rewash_filings pulls in every ingester, which this module
+    # must not load at import time.
+    from app.services.raw_filings import retention_class_for
+    from app.services.rewash_filings import registered_specs
+
+    rewash_kinds = set(registered_specs())
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT document_kind,
+                   COUNT(*) FILTER (WHERE payload IS NOT NULL),
+                   COUNT(*) FILTER (WHERE payload IS NULL),
+                   COALESCE(SUM(byte_count), 0),
+                   COALESCE(SUM(pg_column_size(payload)), 0),
+                   COALESCE(SUM(byte_count) FILTER (WHERE fetched_at >= NOW() - INTERVAL '7 days'), 0)
+            FROM filing_raw_documents
+            GROUP BY document_kind
+            ORDER BY 5 DESC, 1
+            """
+        )
+        rows = cur.fetchall()
+    return [
+        RawPayloadKindSize(
+            document_kind=str(kind),
+            retention_class=retention_class_for(str(kind), rewash_kinds=rewash_kinds),
+            live_rows=int(live),
+            swept_rows=int(swept),
+            logical_bytes=int(logical),
+            physical_bytes=int(physical),
+            fetched_7d_logical_bytes=int(recent),
+        )
+        for kind, live, swept, logical, physical, recent in rows
+    ]
+
+
 def _q_default_partition_rows(conn: psycopg.Connection[tuple]) -> int:
     # Full seq scan on the DEFAULT partition. Sits at 0 on dev
     # post-#1314 cleanup; scan stays cheap until the 5000-row alarm
@@ -474,6 +542,8 @@ def collect_postgres_health(
     default_rows: int | None = None
     default_junk_rows: int | None = None
     listener_conns: list[ListenerConnectionCount] | None = None
+    raw_relation_bytes: int | None = None
+    raw_by_kind: list[RawPayloadKindSize] | None = None
 
     with psycopg.connect(url, autocommit=True) as conn:
         result = _safe(conn, "db_size", _q_db_size, errors)
@@ -501,6 +571,8 @@ def collect_postgres_health(
         default_rows = _safe(conn, "default_partition_rows", _q_default_partition_rows, errors)
         default_junk_rows = _safe(conn, "default_partition_junk_rows", _q_default_partition_junk_rows, errors)
         listener_conns = _safe(conn, "listener_connections", _q_listener_connections, errors)
+        raw_relation_bytes = _safe(conn, "raw_payload_relation_bytes", _q_raw_payload_relation_bytes, errors)
+        raw_by_kind = _safe(conn, "raw_payload_by_kind", _q_raw_payload_by_kind, errors)
 
     db_size_breached: bool | None = None if db_size_bytes is None else db_size_bytes > db_size_warn_threshold_bytes
     db_size_growth_7d_bytes, db_size_growth_7d_baseline_date = compute_db_size_growth_7d(
@@ -541,4 +613,6 @@ def collect_postgres_health(
         listener_duplicate_detected=listener_dup,
         metric_errors=errors,
         collected_at=datetime.now(UTC),
+        raw_payload_relation_bytes=raw_relation_bytes,
+        raw_payload_by_kind=raw_by_kind,
     )

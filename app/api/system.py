@@ -1005,6 +1005,16 @@ class ListenerConnectionCountSchema(BaseModel):
     count: int
 
 
+class RawPayloadKindSizeSchema(BaseModel):
+    document_kind: str
+    retention_class: str
+    live_rows: int
+    swept_rows: int
+    logical_bytes: int
+    physical_bytes: int
+    fetched_7d_logical_bytes: int
+
+
 class PostgresHealthResponse(BaseModel):
     db_size_bytes: int | None
     db_size_pretty: str | None
@@ -1035,6 +1045,10 @@ class PostgresHealthResponse(BaseModel):
     metric_errors: list[str]
     collected_at: datetime
     sec_throttle_429_total: int = 0
+    # #2774 — raw filing payload storage: relation total and per-kind live/swept
+    # rows, logical and physical bytes, and bytes fetched in the last 7 days.
+    raw_payload_relation_bytes: int | None = None
+    raw_payload_by_kind: list[RawPayloadKindSizeSchema] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1256,4 +1270,21 @@ def get_postgres_health() -> PostgresHealthResponse:
         metric_errors=snapshot.metric_errors,
         collected_at=snapshot.collected_at,
         sec_throttle_429_total=_sec_throttle_429_total(),
+        raw_payload_relation_bytes=snapshot.raw_payload_relation_bytes,
+        raw_payload_by_kind=(
+            None
+            if snapshot.raw_payload_by_kind is None
+            else [
+                RawPayloadKindSizeSchema(
+                    document_kind=k.document_kind,
+                    retention_class=k.retention_class,
+                    live_rows=k.live_rows,
+                    swept_rows=k.swept_rows,
+                    logical_bytes=k.logical_bytes,
+                    physical_bytes=k.physical_bytes,
+                    fetched_7d_logical_bytes=k.fetched_7d_logical_bytes,
+                )
+                for k in snapshot.raw_payload_by_kind
+            ]
+        ),
     )

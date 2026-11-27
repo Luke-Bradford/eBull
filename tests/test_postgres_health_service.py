@@ -236,3 +236,45 @@ def test_listener_connections_probe_detects_duplicate() -> None:
     finally:
         a.close()
         b.close()
+
+
+@pytest.mark.skipif(not test_db_available(), reason="test DB unavailable")
+def test_raw_payload_by_kind_counts_live_swept_and_recent_bytes() -> None:
+    """#2774 — the per-kind probe separates live from swept rows and counts
+    bytes fetched in the last 7 days. Delta-based: the test DB is shared."""
+    url = test_database_url()
+
+    def _row(snap: postgres_health.PostgresHealthSnapshot) -> postgres_health.RawPayloadKindSize | None:
+        assert snap.raw_payload_by_kind is not None, snap.metric_errors
+        return next((k for k in snap.raw_payload_by_kind if k.document_kind == "nt_body"), None)
+
+    before = _row(collect_postgres_health(database_url=url))
+    live0 = before.live_rows if before else 0
+    swept0 = before.swept_rows if before else 0
+    logical0 = before.logical_bytes if before else 0
+    recent0 = before.fetched_7d_logical_bytes if before else 0
+
+    marker = "9999999999-26-00277"
+    with psycopg.connect(url, autocommit=True) as conn:
+        try:
+            conn.execute(
+                "INSERT INTO filing_raw_documents (accession_number, document_kind, payload, fetched_at) VALUES "
+                "(%s, 'nt_body', %s, NOW()), (%s, 'nt_body', %s, NOW() - INTERVAL '30 days')",
+                (marker + "1", "x" * 100, marker + "2", "y" * 50),
+            )
+            conn.execute(
+                "INSERT INTO filing_raw_documents "
+                "(accession_number, document_kind, payload, payload_sha256, payload_swept_at) "
+                "VALUES (%s, 'nt_body', NULL, %s, NOW())",
+                (marker + "3", "c" * 64),
+            )
+            after = _row(collect_postgres_health(database_url=url))
+            assert after is not None
+            assert after.retention_class == "kept-and-negligible"
+            assert after.live_rows - live0 == 2
+            assert after.swept_rows - swept0 == 1
+            assert after.logical_bytes - logical0 == 150
+            assert after.fetched_7d_logical_bytes - recent0 == 100
+            assert after.physical_bytes > 0
+        finally:
+            conn.execute("DELETE FROM filing_raw_documents WHERE accession_number LIKE %s", (marker + "%",))
