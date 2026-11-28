@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -49,7 +48,7 @@ def _freeze_run_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     On the wall clock every drill slot past its grace is overdue (no drills are observed
     here), which adds notices the test did not plan for.
     """
-    monkeypatch.setattr(operator_alert_watch, "time", SimpleNamespace(time=lambda: _NOW))
+    monkeypatch.setattr(operator_alert_watch.time, "time", lambda: _NOW)
 
 
 def _all_delivered(prior: WatchState, obs: Observation, now: float = _NOW) -> WatchState:
