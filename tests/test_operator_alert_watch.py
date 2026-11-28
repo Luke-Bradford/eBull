@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,15 @@ _REPO = Path(__file__).resolve().parents[1]
 
 def _block(source: str = "drawdown", *, active: bool = True, age: float = _BLOCK_PERSIST_S) -> Block:
     return Block(source, active, _NOW - age if active else None, "engine pot drawdown 12.0000% reached the limit 10%")
+
+
+def _freeze_run_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin ``run``'s clock to ``_NOW``, before ``DRILL_WATCH_FROM``.
+
+    On the wall clock every drill slot past its grace is overdue (no drills are observed
+    here), which adds notices the test did not plan for.
+    """
+    monkeypatch.setattr(operator_alert_watch, "time", SimpleNamespace(time=lambda: _NOW))
 
 
 def _all_delivered(prior: WatchState, obs: Observation, now: float = _NOW) -> WatchState:
@@ -153,6 +163,7 @@ def test_state_round_trips_and_a_corrupt_file_resets(tmp_path: Path) -> None:
 def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     obs = Observation(blocks=[_block(age=86_400)])
+    _freeze_run_clock(monkeypatch)
     monkeypatch.setenv("EBULL_NTFY_TOPIC", "t")
     monkeypatch.setattr(operator_alert_watch, "local_notify", lambda *_a: True)
     monkeypatch.setattr(operator_alert_watch, "read_observation", lambda: obs)
@@ -173,6 +184,7 @@ def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.
 
 def test_with_push_off_the_local_notification_decides_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
+    _freeze_run_clock(monkeypatch)
     monkeypatch.delenv("EBULL_NTFY_TOPIC", raising=False)
     monkeypatch.setattr(operator_alert_watch, "read_observation", lambda: Observation(blocks=[_block(age=86_400)]))
     shown = [False, True]
