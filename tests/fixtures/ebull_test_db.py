@@ -50,7 +50,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from secrets import token_hex
 from typing import Any, Final
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse, urlunparse
 
 import psycopg
 import psycopg.errors
@@ -754,10 +754,18 @@ def _assert_not_dev_cluster(test_base_url: str, dev_url: str | None = None) -> N
         h = (host or "localhost").lower()
         return "localhost" if h in {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""} else h
 
-    dev = urlparse(dev_url)
-    test = urlparse(test_base_url)
-    dev_hostport = (_canon(dev.hostname), dev.port or 5432)
-    test_hostport = (_canon(test.hostname), test.port or 5432)
+    def _hostport(url: str) -> tuple[str, int]:
+        # libpq reads ``host`` / ``port`` query parameters too, and a Unix-socket
+        # URL (``postgresql://u@/db?host=/dir``) carries its host ONLY there
+        # (#3975). Without this a socket URL reads as localhost:5432.
+        parsed = urlparse(url)
+        query = parse_qs(parsed.query)
+        host = query["host"][-1] if "host" in query else parsed.hostname
+        port = int(query["port"][-1]) if "port" in query else parsed.port
+        return (_canon(host), port or 5432)
+
+    dev_hostport = _hostport(dev_url)
+    test_hostport = _hostport(test_base_url)
     if dev_hostport == test_hostport:
         raise RuntimeError(
             f"Test cluster {test_hostport} == dev cluster {dev_hostport}. The "
