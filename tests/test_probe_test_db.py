@@ -59,6 +59,33 @@ def test_guard_still_refuses_the_dev_cluster_through_a_socket() -> None:
         ebull_test_db._assert_not_dev_cluster("postgresql://postgres@/ebull_test?host=/tmp/relay-dir", dev_url=dev)
 
 
+_TCP_DEV_URL = "postgresql://postgres:postgres@localhost:5432/ebull"
+
+
+@pytest.mark.parametrize(
+    "test_url",
+    [
+        # A socket directory is always on this machine, so it is the local
+        # cluster on whatever port it names (5432 by default).
+        "postgresql://postgres@/ebull_test?host=/tmp",
+        "postgresql://postgres@/ebull_test?host=/var/run/postgresql&port=5432",
+        # A host list reaches the dev cluster if ANY entry does.
+        "postgresql://postgres@/ebull_test?host=localhost,127.0.0.1&port=5432",
+        "postgresql://postgres@/ebull_test?host=db.example,/tmp&port=5432",
+    ],
+)
+def test_guard_refuses_a_socket_or_host_list_url_on_the_dev_port(test_url: str) -> None:
+    with pytest.raises(RuntimeError, match="dev cluster"):
+        ebull_test_db._assert_not_dev_cluster(test_url, dev_url=_TCP_DEV_URL)
+
+
+def test_guard_refuses_a_multi_port_url_clearly() -> None:
+    with pytest.raises(RuntimeError, match="port list"):
+        ebull_test_db._assert_not_dev_cluster(
+            "postgresql://postgres@/ebull_test?host=localhost,localhost&port=5433,5434", dev_url=_TCP_DEV_URL
+        )
+
+
 def test_probe_reports_an_unreachable_database(tmp_path: Path) -> None:
     missing = tmp_path / "no-such-socket-dir"
     env = {**os.environ, "EBULL_TEST_DATABASE_URL": f"postgresql://postgres@/ebull_test?host={missing}&port=5433"}

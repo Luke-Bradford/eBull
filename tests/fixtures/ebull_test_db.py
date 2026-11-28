@@ -751,24 +751,41 @@ def _assert_not_dev_cluster(test_base_url: str, dev_url: str | None = None) -> N
     def _canon(host: str | None) -> str:
         # Loopback aliases all name the same local cluster — collapse them so
         # localhost:5432 vs 127.0.0.1:5432 vs ::1:5432 can't bypass the guard.
-        h = (host or "localhost").lower()
+        # A Unix-socket directory (``/tmp``, ``/var/run/postgresql``) is always
+        # on this machine too, so it is compared by port like localhost.
+        h = (host or "localhost").strip().lower()
+        if h.startswith("/"):
+            return "localhost"
         return "localhost" if h in {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""} else h
 
-    def _hostport(url: str) -> tuple[str, int]:
+    def _hostports(url: str) -> set[tuple[str, int]]:
         # libpq reads ``host`` / ``port`` query parameters too, and a Unix-socket
         # URL (``postgresql://u@/db?host=/dir``) carries its host ONLY there
-        # (#3975). Without this a socket URL reads as localhost:5432.
+        # (#3975). Without this a socket URL reads as localhost:5432. ``host``
+        # may be a comma-separated list; each entry is a cluster libpq may reach.
         parsed = urlparse(url)
         query = parse_qs(parsed.query)
-        host = query["host"][-1] if "host" in query else parsed.hostname
-        port = int(query["port"][-1]) if "port" in query else parsed.port
-        return (_canon(host), port or 5432)
+        hosts = query["host"][-1].split(",") if "host" in query else [parsed.hostname]
+        if "port" in query:
+            raw_port = query["port"][-1]
+            if "," in raw_port:
+                raise RuntimeError(
+                    f"Database URL has a port list ({raw_port!r}); the dev-cluster "
+                    "guard (C1 / #1447) needs one port per URL. Set a single "
+                    "port in EBULL_TEST_DATABASE_URL / database_url."
+                )
+            port: int | None = int(raw_port)
+        else:
+            port = parsed.port
+        return {(_canon(h), port or 5432) for h in hosts}
 
-    dev_hostport = _hostport(dev_url)
-    test_hostport = _hostport(test_base_url)
-    if dev_hostport == test_hostport:
+    dev_hostports = _hostports(dev_url)
+    test_hostports = _hostports(test_base_url)
+    shared = dev_hostports & test_hostports
+    if shared:
+        hostport = min(shared)
         raise RuntimeError(
-            f"Test cluster {test_hostport} == dev cluster {dev_hostport}. The "
+            f"Test cluster {hostport} == dev cluster {hostport}. The "
             "pytest suite must run on the SEPARATE 'postgres-test' cluster "
             "(port 5433) so its WAL can never enter ebull's crash recovery "
             "(C1 / #1447). Start it:  docker compose --profile test up -d "
