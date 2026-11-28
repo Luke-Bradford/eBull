@@ -330,14 +330,9 @@ uv run pytest -m "not db" --tb=short -q
 # one piece of diagnostic text available at that moment.
 echo "==> Pre-push gate: db-backed integration tier (5433 cluster)"
 DB_PROBE_ERR="$(mktemp -t ebull-prepush-probe)"
-if ! uv run python -c "
-import socket, sys
-host, port = 'localhost', 5433
-try:
-    socket.create_connection((host, port), timeout=3).close()
-except OSError as exc:
-    sys.exit(f'{type(exc).__name__}: {exc}')
-" 2>"${DB_PROBE_ERR}"; then
+# The probe connects through the fixtures' own URL (EBULL_TEST_DATABASE_URL, or
+# database_url on the test port), so a Unix-socket setup passes too (#3975).
+if ! uv run python scripts/probe_test_db.py 2>"${DB_PROBE_ERR}"; then
   echo "==> FAIL: could not reach the postgres-test cluster (5433)."
   echo "==>       probe said: $(tr '\n' ' ' < "${DB_PROBE_ERR}")"
   echo "==>       The db tier would SKIP and exit 0, which is a green gate that"
