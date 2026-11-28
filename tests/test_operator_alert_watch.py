@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -150,6 +151,15 @@ def test_state_round_trips_and_a_corrupt_file_resets(tmp_path: Path) -> None:
     assert load_state(tmp_path / "missing.json") == WatchState()
 
 
+@pytest.fixture
+def _frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # run() reads the wall clock. Unpinned, these Observations (no drill events)
+    # turn into "kill drill overdue" notices once a real drill slot plus its
+    # grace has passed on the real calendar.
+    monkeypatch.setattr(operator_alert_watch, "time", SimpleNamespace(time=lambda: _NOW))
+
+
+@pytest.mark.usefixtures("_frozen_clock")
 def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     obs = Observation(blocks=[_block(age=86_400)])
@@ -171,6 +181,7 @@ def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.
     assert len(sent) == 2
 
 
+@pytest.mark.usefixtures("_frozen_clock")
 def test_with_push_off_the_local_notification_decides_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     monkeypatch.delenv("EBULL_NTFY_TOPIC", raising=False)
