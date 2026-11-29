@@ -23,7 +23,8 @@ _MB = 1024 * 1024
 def test_the_reading_follows_an_allocation() -> None:
     before = process_memory_bytes()
     assert before is not None and before > 0
-    block = bytearray(200 * _MB)
+    # Written, not zeroed: Linux maps a large zeroed block lazily, so RSS would not move.
+    block = bytearray(b"\x01") * (200 * _MB)
     after = process_memory_bytes()
     assert after is not None
     assert after - before >= 180 * _MB, f"200 MB allocation moved the reading by {(after - before) // _MB} MB"

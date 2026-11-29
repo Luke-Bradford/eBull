@@ -12,9 +12,11 @@ does, and send it a real SIGTERM.
 
 from __future__ import annotations
 
+import queue
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -54,34 +56,80 @@ entry.main()
 """
 
 
+# Bound on the child's import + boot before it reports ready. Every wait in this
+# file is bounded: a child that never gets ready must fail the test, not hang CI.
+_READY_TIMEOUT_S = 90.0
+_REAP_TIMEOUT_S = 10.0
+
+
 def _run_and_terminate(job_s: float, grace_s: float, *, wait_s: float) -> tuple[int | None, float, str]:
     proc = subprocess.Popen(
         [sys.executable, "-c", _CHILD, str(job_s), str(grace_s)],
         cwd=_REPO_ROOT,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        start_new_session=True,
     )
-    try:
+    # stdout is drained on a daemon thread so no read here can block without a
+    # timeout; the test waits on the queue and on proc.wait, both bounded.
+    lines: queue.Queue[str | None] = queue.Queue()
+    seen: list[str] = []
+
+    def _drain() -> None:
         assert proc.stdout is not None
-        lines: list[str] = []
         for line in proc.stdout:
-            lines.append(line)
-            if line.strip() == "ready":
+            lines.put(line)
+        lines.put(None)
+
+    reader = threading.Thread(target=_drain, daemon=True)
+    reader.start()
+
+    def _collect(timeout_s: float) -> None:
+        deadline = time.monotonic() + timeout_s
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                line = lines.get(timeout=remaining)
+            except queue.Empty:
+                return
+            if line is None:
+                return
+            seen.append(line)
+
+    try:
+        deadline = time.monotonic() + _READY_TIMEOUT_S
+        ready = False
+        while not ready and (remaining := deadline - time.monotonic()) > 0:
+            try:
+                line = lines.get(timeout=remaining)
+            except queue.Empty:
                 break
-        else:
-            pytest.fail(f"child never got ready: {''.join(lines)}")
+            if line is None:
+                break
+            seen.append(line)
+            ready = line.strip() == "ready"
+        if not ready:
+            pytest.fail(f"child never got ready within {_READY_TIMEOUT_S:.0f}s: {''.join(seen)}")
         sent = time.monotonic()
         proc.send_signal(signal.SIGTERM)
         try:
-            out, _ = proc.communicate(timeout=wait_s)
+            code: int | None = proc.wait(timeout=wait_s)
         except subprocess.TimeoutExpired:
-            return None, time.monotonic() - sent, "".join(lines)
-        return proc.returncode, time.monotonic() - sent, "".join(lines) + out
+            code = None
+        elapsed = time.monotonic() - sent
+        _collect(_REAP_TIMEOUT_S if code is not None else 0.5)
+        return code, elapsed, "".join(seen)
     finally:
         if proc.poll() is None:
             proc.kill()
-            proc.wait()
+            try:
+                proc.wait(timeout=_REAP_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                pass
+        reader.join(timeout=_REAP_TIMEOUT_S)
+        if proc.stdout is not None:
+            proc.stdout.close()
 
 
 def test_sigterm_exits_within_the_grace_even_when_a_job_is_still_running() -> None:
