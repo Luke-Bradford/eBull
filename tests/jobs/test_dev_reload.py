@@ -501,6 +501,34 @@ def test_a_child_that_dies_holding_changes_respawns_on_them(
     assert probes == 1, f"the crash path probed live_job {probes} times; it must not probe at all"
 
 
+class _CeilingProc:
+    """A child that stopped itself at the memory ceiling (#3979)."""
+
+    def __init__(self) -> None:
+        self.pid = 4244
+
+    def poll(self) -> int | None:
+        from app.jobs.memory_watch import MEMORY_CEILING_EXIT_CODE
+
+        return MEMORY_CEILING_EXIT_CODE
+
+
+def test_a_child_stopped_at_the_memory_ceiling_is_respawned(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3979. The ceiling is only a backstop if the worker comes back: a
+    non-zero exit otherwise parks the supervisor until a `*.py` edit."""
+    with caplog.at_level(logging.INFO, logger=dev_reload.__name__):
+        _stops, spawns = _drive_supervisor(
+            monkeypatch,
+            batches=[[], []],
+            live_job_results=[None],
+            procs=[_CeilingProc(), _LiveProc()],
+        )
+    assert spawns == 2, "a worker stopped at its memory ceiling must be restarted at once"
+    assert any("memory ceiling" in r.message for r in caplog.records)
+
+
 def test_no_live_job_reloads_immediately(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """The pre-#2274 path is unchanged for the 111,401 of 111,409 `job_runs`
     rows that never heartbeat: nothing to defer behind, so reload at once."""
