@@ -118,6 +118,11 @@ _REPO_ROOT: Final[Path] = _APP_DIR.parent
 # idle daemon exits in well under a second).
 _DRAIN_TIMEOUT_S: Final[float] = 180.0
 
+# #3979: a child stopped at its memory ceiling is respawned only if it ran at
+# least this long. One that trips sooner starts at or near its ceiling and
+# would trip again at once, so it parks like a crash instead of looping.
+_CEILING_RESPAWN_MIN_UPTIME_S: Final[float] = 600.0
+
 # Bound on reaping the corpse after SIGKILL — a killed process is
 # already gone; this only covers the wait() round-trip.
 _KILL_REAP_TIMEOUT_S: Final[float] = 10.0
@@ -559,16 +564,24 @@ def _supervise() -> int:
                     if code == 0:
                         logger.info("jobs dev-reload: child exited 0; supervisor exiting")
                         return 0
-                    if code == MEMORY_CEILING_EXIT_CODE:
+                    if code == MEMORY_CEILING_EXIT_CODE and not crash_reported:
                         # #3979: the child stopped itself at its memory ceiling.
                         # A fresh process is the whole point, so respawn now
-                        # rather than park until the next edit.
-                        logger.warning("jobs dev-reload: child stopped at its memory ceiling — respawning")
-                        child, spawn_time = _spawn_child()
-                        crash_reported = False
-                        pending.clear()
-                        deferred_since = None
-                        continue
+                        # rather than park until the next edit, unless it
+                        # tripped so soon that a respawn would only loop.
+                        uptime = time.time() - spawn_time
+                        if uptime >= _CEILING_RESPAWN_MIN_UPTIME_S:
+                            logger.warning("jobs dev-reload: child stopped at its memory ceiling — respawning")
+                            child, spawn_time = _spawn_child()
+                            pending.clear()
+                            deferred_since = None
+                            continue
+                        crash_reported = True
+                        logger.error(
+                            "jobs dev-reload: child hit its memory ceiling %.0fs after start — not respawning; "
+                            "next *.py change will respawn",
+                            uptime,
+                        )
                     if not crash_reported:
                         # Once per crash, not once per tick.
                         crash_reported = True
