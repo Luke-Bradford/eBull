@@ -96,6 +96,7 @@ from pathlib import Path
 from typing import Final
 
 from app.config import DEV_LIKE_ENVS, settings
+from app.jobs.memory_watch import MEMORY_CEILING_EXIT_CODE
 from app.services.processes.stale_detection import RUNTIME_CEILING_S
 from app.services.processes.stale_thresholds import (
     DEFAULT_THRESHOLD_S,
@@ -111,9 +112,10 @@ _REPO_ROOT: Final[Path] = _APP_DIR.parent
 
 # How long to let the child drain after SIGTERM before escalating to
 # SIGKILL. The daemon's own shutdown waits on in-flight jobs; observed
-# drains have exceeded two minutes, so three is the escalation floor
-# rather than a target (a healthy idle daemon exits in well under a
-# second).
+# drains exceeded two minutes before #3979 capped the child's own wait at
+# ``app.jobs.__main__.SHUTDOWN_GRACE_S``. Kept at three minutes as the
+# escalation floor for a child that hangs in teardown itself (a healthy
+# idle daemon exits in well under a second).
 _DRAIN_TIMEOUT_S: Final[float] = 180.0
 
 # Bound on reaping the corpse after SIGKILL — a killed process is
@@ -557,6 +559,16 @@ def _supervise() -> int:
                     if code == 0:
                         logger.info("jobs dev-reload: child exited 0; supervisor exiting")
                         return 0
+                    if code == MEMORY_CEILING_EXIT_CODE:
+                        # #3979: the child stopped itself at its memory ceiling.
+                        # A fresh process is the whole point, so respawn now
+                        # rather than park until the next edit.
+                        logger.warning("jobs dev-reload: child stopped at its memory ceiling — respawning")
+                        child, spawn_time = _spawn_child()
+                        crash_reported = False
+                        pending.clear()
+                        deferred_since = None
+                        continue
                     if not crash_reported:
                         # Once per crash, not once per tick.
                         crash_reported = True
