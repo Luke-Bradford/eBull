@@ -42,12 +42,10 @@ def _block(source: str = "drawdown", *, active: bool = True, age: float = _BLOCK
     return Block(source, active, _NOW - age if active else None, "engine pot drawdown 12.0000% reached the limit 10%")
 
 
-def _freeze_run_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin ``run``'s clock to ``_NOW``, before ``DRILL_WATCH_FROM``.
-
-    On the wall clock every drill slot past its grace is overdue (no drills are observed
-    here), which adds notices the test did not plan for.
-    """
+@pytest.fixture
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run`` reads the wall clock: pin it to ``_NOW``, before ``DRILL_WATCH_FROM``, so a
+    real-world drill slot passing never adds an overdue notice to these runs."""
     monkeypatch.setattr(operator_alert_watch.time, "time", lambda: _NOW)
 
 
@@ -159,10 +157,10 @@ def test_state_round_trips_and_a_corrupt_file_resets(tmp_path: Path) -> None:
     assert load_state(tmp_path / "missing.json") == WatchState()
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     obs = Observation(blocks=[_block(age=86_400)])
-    _freeze_run_clock(monkeypatch)
     monkeypatch.setenv("EBULL_NTFY_TOPIC", "t")
     monkeypatch.setattr(operator_alert_watch, "local_notify", lambda *_a: True)
     monkeypatch.setattr(operator_alert_watch, "read_observation", lambda: obs)
@@ -181,9 +179,9 @@ def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.
     assert len(sent) == 2
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_with_push_off_the_local_notification_decides_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
-    _freeze_run_clock(monkeypatch)
     monkeypatch.delenv("EBULL_NTFY_TOPIC", raising=False)
     monkeypatch.setattr(operator_alert_watch, "read_observation", lambda: Observation(blocks=[_block(age=86_400)]))
     shown = [False, True]
@@ -194,6 +192,7 @@ def test_with_push_off_the_local_notification_decides_delivery(tmp_path: Path, m
     assert load_state(status).paged_blocks == ("drawdown",)
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_dry_run_neither_sends_nor_saves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     monkeypatch.setenv("EBULL_NTFY_TOPIC", "t")
@@ -227,6 +226,7 @@ def test_refusal_evidence_names_each_persisted_figure_and_skips_nulls() -> None:
     assert operator_alert_watch._refusal_evidence(None, None, None, None, None) == ""
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_an_unwritable_status_file_is_named_in_the_notice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("")
