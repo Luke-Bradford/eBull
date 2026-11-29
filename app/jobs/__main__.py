@@ -91,6 +91,10 @@ from app.system.api_wedge_probe import run_periodic_probe
 
 logger = logging.getLogger(__name__)
 
+#: Set when a signal asked the process to stop. A worker asked to stop must not
+#: exit with ``MEMORY_CEILING_EXIT_CODE``, or ``dev_reload`` would respawn it.
+_STOP_SIGNALLED = threading.Event()
+
 
 def _install_signal_handlers(stop_event: threading.Event) -> None:
     """Translate SIGTERM / SIGINT (and SIGBREAK on Windows) into stop_event.
@@ -103,7 +107,10 @@ def _install_signal_handlers(stop_event: threading.Event) -> None:
 
     def _handler(signum: int, _frame: Any) -> None:
         logger.info("jobs entrypoint: received signal %d, requesting stop", signum)
+        _STOP_SIGNALLED.set()
         stop_event.set()
+
+    _STOP_SIGNALLED.clear()
 
     for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
         sig = getattr(signal, name, None)
@@ -1566,7 +1573,12 @@ def serve(stop_event: threading.Event | None = None) -> int:
         except Exception:
             logger.exception("jobs entrypoint: fence_conn.close raised")
 
-    return MEMORY_CEILING_EXIT_CODE if memory.tripped else 0
+    return _serve_exit_code(memory_tripped=memory.tripped)
+
+
+def _serve_exit_code(*, memory_tripped: bool) -> int:
+    """``MEMORY_CEILING_EXIT_CODE`` asks the launcher for a restart; a signal asked for a stop, which wins."""
+    return MEMORY_CEILING_EXIT_CODE if memory_tripped and not _STOP_SIGNALLED.is_set() else 0
 
 
 def _exit_after_drain(code: int) -> NoReturn:

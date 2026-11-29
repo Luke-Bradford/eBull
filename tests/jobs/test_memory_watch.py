@@ -78,3 +78,33 @@ def test_the_diagnostic_names_what_the_heap_holds() -> None:
 
 class _Hoarded:
     pass
+
+
+def _refuse_census() -> list[object]:
+    raise AssertionError("gc.get_objects() ran on the supervision tick")
+
+
+def test_the_trip_logs_without_walking_the_heap(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Walking a heap of tens of GB on the tick would stall the heartbeat.
+    monkeypatch.setattr(memory_watch.gc, "get_objects", _refuse_census)
+    stop = threading.Event()
+    watch = _watch(2048, [60_000 * _MB], stop)
+    watch.tick()
+    assert watch.tripped and stop.is_set()
+
+
+def test_the_hourly_diagnostic_skips_the_census_on_a_large_heap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(memory_watch.gc, "get_objects", _refuse_census)
+    stop = threading.Event()
+    clock = iter([0.0, memory_watch.DIAGNOSTIC_PERIOD_S, memory_watch.DIAGNOSTIC_PERIOD_S])
+    watch = MemoryWatch(0, stop, reader=lambda: 60_000 * _MB, clock=lambda: next(clock))
+    assert watch.tick() == 60_000
+    assert not stop.is_set()
+
+
+def test_a_stop_already_asked_for_is_not_a_ceiling_trip() -> None:
+    stop = threading.Event()
+    stop.set()
+    watch = _watch(2048, [2049 * _MB], stop)
+    watch.tick()
+    assert not watch.tripped

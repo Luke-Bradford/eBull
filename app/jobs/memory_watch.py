@@ -12,9 +12,11 @@ The reading is the footprint ``top`` reports, NOT RSS. A heap that has been
 compressed or swapped out drops out of RSS, so an RSS ceiling would never have
 fired on the night it was needed.
 
-Every ``DIAGNOSTIC_PERIOD_S``, and at the ceiling, the watch logs what the heap
-holds (thread count and the commonest object types), so a growth names its
-cause in the daemon log.
+Every ``DIAGNOSTIC_PERIOD_S`` the watch logs what the heap holds (thread count
+and the commonest object types), so a growth names its cause in the daemon log.
+The object census walks the whole heap on the supervision tick, so it runs only
+while the heap is under ``CENSUS_MAX_BYTES``; the log line at the ceiling
+carries memory and threads only.
 """
 
 from __future__ import annotations
@@ -42,6 +44,9 @@ DIAGNOSTIC_PERIOD_S: Final[float] = 3600.0
 
 _TOP_TYPES: Final[int] = 12
 _MB: Final[int] = 1024 * 1024
+
+#: Above this the census is skipped: walking a heap this size stalls the tick.
+CENSUS_MAX_BYTES: Final[int] = 2048 * _MB
 
 
 class _RusageInfoV0(ctypes.Structure):
@@ -103,12 +108,15 @@ def process_memory_bytes() -> int | None:
     return None
 
 
-def memory_diagnostic(memory_bytes: int | None) -> str:
-    """One log line: memory, live threads, and the object types the heap holds most of."""
+def memory_diagnostic(memory_bytes: int | None, *, census: bool = True) -> str:
+    """One log line: memory, live threads and, with ``census``, the object types the heap holds most of."""
+    memory = "unreadable" if memory_bytes is None else f"{memory_bytes // _MB} MB"
+    line = f"memory {memory}, {threading.active_count()} threads, {len(gc.garbage)} uncollectable"
+    if not census:
+        return line
     counts = Counter(type(obj).__qualname__ for obj in gc.get_objects())
     top = ", ".join(f"{name}={count}" for name, count in counts.most_common(_TOP_TYPES))
-    memory = "unreadable" if memory_bytes is None else f"{memory_bytes // _MB} MB"
-    return f"memory {memory}, {threading.active_count()} threads, {len(gc.garbage)} uncollectable; top objects: {top}"
+    return f"{line}; top objects: {top}"
 
 
 class MemoryWatch:
@@ -134,16 +142,18 @@ class MemoryWatch:
         memory = self._reader()
         if memory is None:
             return None
-        if self._ceiling_bytes > 0 and memory > self._ceiling_bytes and not self.tripped:
+        over = self._ceiling_bytes > 0 and memory > self._ceiling_bytes
+        if over and not self.tripped and not self._stop_event.is_set():
+            # A stop already asked for (SIGTERM) is not a trip: no restart.
             self.tripped = True
             logger.warning(
                 "memory watch: %d MB is over the %d MB ceiling, stopping the worker for a restart; %s",
                 memory // _MB,
                 self._ceiling_bytes // _MB,
-                memory_diagnostic(memory),
+                memory_diagnostic(memory, census=False),
             )
             self._stop_event.set()
         elif self._clock() - self._last_diagnostic >= DIAGNOSTIC_PERIOD_S:
             self._last_diagnostic = self._clock()
-            logger.info("memory watch: %s", memory_diagnostic(memory))
+            logger.info("memory watch: %s", memory_diagnostic(memory, census=memory <= CENSUS_MAX_BYTES))
         return memory // _MB
