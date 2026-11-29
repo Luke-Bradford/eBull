@@ -20,8 +20,10 @@ from app.jobs.memory_watch import MEMORY_CEILING_EXIT_CODE
 def handlers() -> Iterator[threading.Event]:
     saved = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
     stop = threading.Event()
+    entry._STOP_SIGNALLED.clear()
     entry._install_signal_handlers(stop)
     yield stop
+    entry._STOP_SIGNALLED.clear()
     for sig, handler in saved.items():
         signal.signal(sig, handler)
 
@@ -38,3 +40,9 @@ def test_sigterm_with_a_ceiling_trip_exits_0(handlers: threading.Event) -> None:
 
 def test_no_trip_exits_0(handlers: threading.Event) -> None:
     assert entry._serve_exit_code(memory_tripped=False) == 0
+
+
+def test_installing_handlers_again_keeps_a_signal_already_received(handlers: threading.Event) -> None:
+    signal.raise_signal(signal.SIGTERM)
+    entry._install_signal_handlers(threading.Event())
+    assert entry._serve_exit_code(memory_tripped=True) == 0

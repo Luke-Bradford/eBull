@@ -27,6 +27,7 @@ import gzip
 import math
 import re
 import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date
@@ -104,10 +105,11 @@ _CAPTURES_SQL: Final = """
 """
 
 #: capture_id -> its parse. The table is append-only (trigger-enforced), so a parse never goes stale and each
-#: payload is read and parsed once per process rather than on every request. #3979: it holds only the captures the
-#: last read asked for — keyed by every capture ever parsed, it grew for the life of the weeks-long jobs worker.
-_PARSED: dict[int, ParsedPage] = {}
+#: payload is read and parsed once per process rather than on every request. #3979: least recently used out past
+#: ``_PARSED_MAX`` — keyed by every capture ever parsed, it grew for the life of the weeks-long jobs worker.
+_PARSED: OrderedDict[int, ParsedPage] = OrderedDict()
 _PARSED_LOCK = threading.Lock()
+_PARSED_MAX: Final = 512
 
 
 def load_calendar_dividends(conn: Conn, *, since: date) -> CalendarDividends:
@@ -125,8 +127,11 @@ def load_calendar_dividends(conn: Conn, *, since: date) -> CalendarDividends:
         ).fetchall():
             pages[int(cid)] = parse_calendar(gzip.decompress(payload).decode("utf-8"))
     with _PARSED_LOCK:
-        _PARSED.clear()
-        _PARSED.update(pages)
+        for cid in sorted(pages):
+            _PARSED[cid] = pages[cid]
+            _PARSED.move_to_end(cid)
+        while len(_PARSED) > _PARSED_MAX:
+            _PARSED.popitem(last=False)
     latest: dict[tuple[str, date], float] = {}
     days: set[date] = set()
     unparsed = 0

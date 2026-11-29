@@ -110,8 +110,6 @@ def _install_signal_handlers(stop_event: threading.Event) -> None:
         _STOP_SIGNALLED.set()
         stop_event.set()
 
-    _STOP_SIGNALLED.clear()
-
     for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
         sig = getattr(signal, name, None)
         if sig is not None:
@@ -1048,6 +1046,7 @@ def serve(stop_event: threading.Event | None = None) -> int:
     it under a controlled stop event without forking a subprocess.
     """
     if stop_event is None:
+        # Never None past here: MemoryWatch (#3979) sets and reads it.
         stop_event = threading.Event()
         _install_signal_handlers(stop_event)
 
@@ -1199,6 +1198,7 @@ def serve(stop_event: threading.Event | None = None) -> int:
     heartbeat_threads: list[threading.Thread] = []
     # #3979: read on every main tick; over the ceiling it sets stop_event, so the
     # worker stops exactly as on SIGTERM and exits for its launcher to restart.
+    # ``stop_event`` is a real Event here: a ``None`` was replaced at the top of serve().
     memory = MemoryWatch(settings.jobs_memory_ceiling_mb * 1024 * 1024, stop_event)
 
     # Pre-declare the credential-health listener handles so the

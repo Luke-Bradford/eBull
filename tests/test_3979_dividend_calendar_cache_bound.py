@@ -1,4 +1,4 @@
-"""The parsed-capture cache holds only the captures the last read asked for (#3979).
+"""The parsed-capture cache is bounded, least recently used out first (#3979).
 
 The captures table is append-only and the jobs worker runs for weeks, so a
 cache keyed by every capture ever parsed grows for the life of the process.
@@ -7,6 +7,7 @@ cache keyed by every capture ever parsed grows for the life of the process.
 from __future__ import annotations
 
 import gzip
+from collections import OrderedDict
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
@@ -40,14 +41,23 @@ class _Conn:
 
 @pytest.fixture(autouse=True)
 def _empty_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(calendar, "_PARSED", {})
+    monkeypatch.setattr(calendar, "_PARSED", OrderedDict())
 
 
-def test_captures_outside_the_last_read_leave_the_cache() -> None:
+def test_the_cache_never_holds_more_than_its_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(calendar, "_PARSED_MAX", 10)
     calendar.load_calendar_dividends(cast(Any, _Conn(list(range(1, 51)))), since=date(2026, 10, 1))
-    assert len(calendar._PARSED) == 50
-    calendar.load_calendar_dividends(cast(Any, _Conn([49, 50, 51])), since=date(2026, 11, 1))
-    assert set(calendar._PARSED) == {49, 50, 51}
+    assert set(calendar._PARSED) == set(range(41, 51))
+    calendar.load_calendar_dividends(cast(Any, _Conn([1, 2])), since=date(2026, 11, 1))
+    assert len(calendar._PARSED) == 10
+    assert {1, 2} <= set(calendar._PARSED)
+
+
+def test_reads_with_different_windows_do_not_evict_each_other() -> None:
+    wide, narrow = _Conn(list(range(1, 21))), _Conn([19, 20])
+    calendar.load_calendar_dividends(cast(Any, wide), since=date(2026, 10, 1))
+    calendar.load_calendar_dividends(cast(Any, narrow), since=date(2026, 11, 1))
+    assert set(calendar._PARSED) == set(range(1, 21))
 
 
 def test_a_cached_capture_is_not_fetched_again() -> None:
