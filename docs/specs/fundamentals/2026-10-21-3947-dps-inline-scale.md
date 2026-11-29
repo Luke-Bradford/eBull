@@ -1042,15 +1042,16 @@ Dev DB, 2026-11-29, at main `9ee165b2`, parser `dps-inline-scale-v2`, flag off.
   Both clear the decision rule's 1,884. `raw` cleared in the 2026-10-27 run and `history` in the 2026-11-08
   run (no runs are recorded from 2026-10-30 to 2026-11-05). Since then a run attempts only new filings, 0 to 9 a
   day in the last 12 runs.
-- **Coverage (`work_state`).** `raw`: 12,092 done, 1 pending (`0000907471-26-000063`, filed 2026-11-27 and not
-  yet reached by a scan). `history`: 19,978 done. `history_candidate`: 1,250 done. Discovery: 1,793 instruments
+- **Coverage (`work_state`).** At 07:30 UTC, `raw` was 12,092 done and 1 pending (`0000907471-26-000063`, filed
+  2026-11-27 and not yet reached by a scan). A manual `sec_dps_inline_scale_scan` run at 07:39 UTC scanned it:
+  `raw` is now 12,093 done, 0 pending. `history`: 19,978 done. `history_candidate`: 1,250 done. Discovery: 1,793 instruments
   discovered. Retrying and exhausted are 0 everywhere. 75 population accessions are undated. The queue holds 122
   instruments.
 - **B4.1–B4.4 replay.** It can no longer run as written. Every accession has been rescanned at v2, and
   `sec_inline_dps_occurrence` keeps one generation per accession, so the v1 baseline that B4.3 compares against is
   gone. `scripts/replay_3947_v2.py freeze` would now freeze v2 rows.
-- **Stage 1 A/B dry run** (`--stage 1`, rolled back). Its only failure was the coverage gate, from the one pending
-  accession above. Everything else in it:
+- **Stage 1 A/B** (`--stage 1`, rolled back). The first run failed only its coverage gate, on the one pending
+  accession above. **After the manual scan it passes** with the gate met. Its figures were the same in both runs:
   - 122 instruments, 0 unrefilled, 0 serialization retries;
   - groups: `on`/verified 907, `off`/unverified leaf 767, `kept_stored`/incomplete group 26, `off`/other concept 2;
   - 37 `dps_declared` cells changed, every one explained by its gated value, and 2 downstream fields changed;
@@ -1065,6 +1066,11 @@ Dev DB, 2026-11-29, at main `9ee165b2`, parser `dps-inline-scale-v2`, flag off.
   - a defect the other way: instrument 11129 (0.00011 against a displayed 0.11, and likewise for its other three).
 
   None of these is evidence that a displayed amount is in thousands of dollars.
+- **Not yet done: enablement, Stage 2 and the live pane checks.** The scheduled jobs read
+  `EBULL_DPS_INLINE_SCALE_ENABLED` from the running app's `.env`, which the build seat cannot reach. The operator
+  turns the flag on there and restarts the app. Only then is the candidate set drained: a drain while the running
+  app still has the flag off would be undone by the next `daily_financial_facts` normalisation. After the drain come
+  Stage 2 and the pane checks (EFC's Q4 2022 and Q4 2023 as FY − Q1 − Q2 − Q3; WHR's Q2 and Q3 2023 at 1.75).
 
 ## Checkpoint record
 
