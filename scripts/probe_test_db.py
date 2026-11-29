@@ -4,7 +4,7 @@ Connects the way the db-tier fixtures do — through the URL
 ``tests/fixtures/ebull_test_db.py`` resolves (``EBULL_TEST_DATABASE_URL``, or the
 dev ``database_url`` with the test port) — so a cluster reached through a Unix
 socket passes as well as one on TCP. Exits 0 when a connection opens; otherwise
-prints ``<ExceptionType>: <message>`` to stderr and exits 1. The hook echoes
+prints ``<ExceptionType>: <message>`` on one line to stderr and exits 1. The hook echoes
 that line after "probe said:".
 """
 
@@ -26,9 +26,13 @@ CONNECT_TIMEOUT_SECONDS = 3
 
 def main() -> int:
     try:
-        psycopg.connect(_admin_database_url(), connect_timeout=CONNECT_TIMEOUT_SECONDS).close()
+        with psycopg.connect(_admin_database_url(), connect_timeout=CONNECT_TIMEOUT_SECONDS):
+            pass
     except Exception as exc:
-        print(f"{type(exc).__name__}: {exc}".strip(), file=sys.stderr)
+        # psycopg's messages span lines (the error, then libpq's hint); the hook
+        # prints one line, so join them. A blank message leaves the type alone.
+        message = " ".join(str(exc).split())
+        print(f"{type(exc).__name__}: {message}" if message else type(exc).__name__, file=sys.stderr)
         return 1
     return 0
 

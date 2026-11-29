@@ -30,7 +30,10 @@ def test_probe_connects_through_the_socket_url(
     seen: dict[str, Any] = {}
 
     class _Conn:
-        def close(self) -> None:
+        def __enter__(self) -> _Conn:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
             seen["closed"] = True
 
     def _connect(conninfo: str, **kwargs: Any) -> _Conn:
@@ -84,6 +87,46 @@ def test_guard_refuses_a_multi_port_url_clearly() -> None:
         ebull_test_db._assert_not_dev_cluster(
             "postgresql://postgres@/ebull_test?host=localhost,localhost&port=5433,5434", dev_url=_TCP_DEV_URL
         )
+
+
+@pytest.mark.parametrize(
+    ("test_url", "match"),
+    [
+        ("postgresql://postgres@/ebull_test?host=/tmp&port=abc", "port 'abc'"),
+        ("postgresql://postgres@/ebull_test?host=/tmp&port=", None),
+    ],
+)
+def test_guard_reads_a_bad_or_blank_port_clearly(test_url: str, match: str | None) -> None:
+    # A blank port is libpq's default (5432), so it is the dev cluster; a
+    # non-numeric one is refused with a message naming it, not a bare ValueError.
+    with pytest.raises(RuntimeError, match=match or "dev cluster"):
+        ebull_test_db._assert_not_dev_cluster(test_url, dev_url=_TCP_DEV_URL)
+
+
+def test_guard_reads_a_blank_host_as_the_local_socket() -> None:
+    # libpq treats ``host=`` as its default socket, which is this machine.
+    with pytest.raises(RuntimeError, match="dev cluster"):
+        ebull_test_db._assert_not_dev_cluster(
+            "postgresql://postgres@db.example/ebull_test?host=&port=5432", dev_url=_TCP_DEV_URL
+        )
+
+
+@pytest.mark.parametrize(
+    ("exc", "line"),
+    [
+        (ValueError(""), "ValueError"),
+        (RuntimeError("first line\n  second line\n"), "RuntimeError: first line second line"),
+    ],
+)
+def test_probe_prints_one_line_for_any_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], exc: Exception, line: str
+) -> None:
+    def _connect(*_args: Any, **_kwargs: Any) -> None:
+        raise exc
+
+    monkeypatch.setattr(probe_test_db.psycopg, "connect", _connect)
+    assert probe_test_db.main() == 1
+    assert capsys.readouterr().err == line + "\n"
 
 
 def test_probe_reports_an_unreachable_database(tmp_path: Path) -> None:

@@ -763,18 +763,28 @@ def _assert_not_dev_cluster(test_base_url: str, dev_url: str | None = None) -> N
         # URL (``postgresql://u@/db?host=/dir``) carries its host ONLY there
         # (#3975). Without this a socket URL reads as localhost:5432. ``host``
         # may be a comma-separated list; each entry is a cluster libpq may reach.
+        # Blank values are kept: libpq reads ``host=`` as its default socket and
+        # ``port=`` as 5432, and ``_canon`` / ``or 5432`` below read them the
+        # same. No host at all (``[None]``) is libpq's default socket too, so it
+        # is deliberately compared as localhost.
         parsed = urlparse(url)
-        query = parse_qs(parsed.query)
+        query = parse_qs(parsed.query, keep_blank_values=True)
         hosts = query["host"][-1].split(",") if "host" in query else [parsed.hostname]
         if "port" in query:
-            raw_port = query["port"][-1]
+            raw_port = query["port"][-1].strip()
             if "," in raw_port:
                 raise RuntimeError(
                     f"Database URL has a port list ({raw_port!r}); the dev-cluster "
                     "guard (C1 / #1447) needs one port per URL. Set a single "
                     "port in EBULL_TEST_DATABASE_URL / database_url."
                 )
-            port: int | None = int(raw_port)
+            if raw_port and not raw_port.isdigit():
+                raise RuntimeError(
+                    f"Database URL has port {raw_port!r}, which is not a number; "
+                    "the dev-cluster guard (C1 / #1447) cannot check it. Fix the "
+                    "port in EBULL_TEST_DATABASE_URL / database_url."
+                )
+            port: int | None = int(raw_port) if raw_port else None
         else:
             port = parsed.port
         return {(_canon(h), port or 5432) for h in hosts}
