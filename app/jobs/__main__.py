@@ -1587,14 +1587,18 @@ def _exit_after_drain(code: int) -> NoReturn:
             continue
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
     abandoned = [t.name for t in threading.enumerate() if t is not current and not t.daemon and t.is_alive()]
-    if abandoned:
-        logger.warning(
-            "jobs entrypoint: %d thread(s) still running after %.0fs shutdown grace, exiting anyway: %s",
-            len(abandoned),
-            SHUTDOWN_GRACE_S,
-            ", ".join(abandoned),
-        )
     logger.info("jobs entrypoint: exiting with code %d", code)
+    if not abandoned:
+        # Nothing left to join, so a normal exit cannot hang. It also keeps
+        # ``SystemExit`` for in-process callers: ``os._exit`` here killed the
+        # pytest worker that drives ``main()`` and hung CI (#3979).
+        sys.exit(code)
+    logger.warning(
+        "jobs entrypoint: %d thread(s) still running after %.0fs shutdown grace, exiting anyway: %s",
+        len(abandoned),
+        SHUTDOWN_GRACE_S,
+        ", ".join(abandoned),
+    )
     logging.shutdown()
     sys.stdout.flush()
     sys.stderr.flush()
