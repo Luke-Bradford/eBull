@@ -96,6 +96,7 @@ from pathlib import Path
 from typing import Final
 
 from app.config import DEV_LIKE_ENVS, settings
+from app.jobs.memory_watch import MEMORY_CEILING_EXIT_CODE
 from app.services.processes.stale_detection import RUNTIME_CEILING_S
 from app.services.processes.stale_thresholds import (
     DEFAULT_THRESHOLD_S,
@@ -111,10 +112,16 @@ _REPO_ROOT: Final[Path] = _APP_DIR.parent
 
 # How long to let the child drain after SIGTERM before escalating to
 # SIGKILL. The daemon's own shutdown waits on in-flight jobs; observed
-# drains have exceeded two minutes, so three is the escalation floor
-# rather than a target (a healthy idle daemon exits in well under a
-# second).
+# drains exceeded two minutes before #3979 capped the child's own wait at
+# ``app.jobs.__main__.SHUTDOWN_GRACE_S``. Kept at three minutes as the
+# escalation floor for a child that hangs in teardown itself (a healthy
+# idle daemon exits in well under a second).
 _DRAIN_TIMEOUT_S: Final[float] = 180.0
+
+# #3979: a child stopped at its memory ceiling is respawned only if it ran at
+# least this long. One that trips sooner starts at or near its ceiling and
+# would trip again at once, so it parks like a crash instead of looping.
+_CEILING_RESPAWN_MIN_UPTIME_S: Final[float] = 600.0
 
 # Bound on reaping the corpse after SIGKILL — a killed process is
 # already gone; this only covers the wait() round-trip.
@@ -557,6 +564,24 @@ def _supervise() -> int:
                     if code == 0:
                         logger.info("jobs dev-reload: child exited 0; supervisor exiting")
                         return 0
+                    if code == MEMORY_CEILING_EXIT_CODE and not crash_reported:
+                        # #3979: the child stopped itself at its memory ceiling.
+                        # A fresh process is the whole point, so respawn now
+                        # rather than park until the next edit, unless it
+                        # tripped so soon that a respawn would only loop.
+                        uptime = time.time() - spawn_time
+                        if uptime >= _CEILING_RESPAWN_MIN_UPTIME_S:
+                            logger.warning("jobs dev-reload: child stopped at its memory ceiling — respawning")
+                            child, spawn_time = _spawn_child()
+                            pending.clear()
+                            deferred_since = None
+                            continue
+                        crash_reported = True
+                        logger.error(
+                            "jobs dev-reload: child hit its memory ceiling %.0fs after start — not respawning; "
+                            "next *.py change will respawn",
+                            uptime,
+                        )
                     if not crash_reported:
                         # Once per crash, not once per tick.
                         crash_reported = True
