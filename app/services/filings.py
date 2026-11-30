@@ -49,7 +49,7 @@ from app.services.bootstrap_state import (
     set_stage_processed,
 )
 from app.services.filings_risk import score_filing_red_flag
-from app.services.sec_identity import siblings_for_issuer_cik
+from app.services.sec_identity import resolve_insider_writer_routing
 
 logger = logging.getLogger(__name__)
 
@@ -137,11 +137,11 @@ def filing_within_retention(filing_date: date, now: datetime | None = None) -> b
 # the owner's stream is walked later (or re-walked in a full submissions
 # walk), the fe writers below would re-create the owner binding with no
 # re-parse ever running — this guard closes that ordering. It consults the
-# already-parsed ``insider_filings.issuer_cik`` and blocks the write only
-# when the issuer has a non-empty in-universe sibling set that EXCLUDES the
-# target instrument. Fail-open by construction: unparsed accession,
-# tombstone, NULL/garbage issuer_cik, or empty sibling set → allow (the
-# unroutable cohort keeps its discovery linkage).
+# already-parsed ``insider_filings.issuer_cik`` and blocks the write when
+# the issuer has a non-empty in-universe sibling set that EXCLUDES the
+# target instrument, or when the issuer is outside the universe and is not
+# the target's own historical CIK (#3854 — a foreign filing). Fail-open:
+# unparsed accession, plain tombstone or NULL/garbage issuer_cik → allow.
 # ---------------------------------------------------------------------------
 OWNERSHIP_FILING_TYPES: frozenset[str] = frozenset({"3", "3/A", "4", "4/A", "5", "5/A"})
 
@@ -160,23 +160,17 @@ def _ownership_filing_event_write_allowed(
         SELECT issuer_cik
         FROM insider_filings
         WHERE accession_number = %(acc)s
-          AND is_tombstone = FALSE
           AND issuer_cik IS NOT NULL
         """,
         {"acc": provider_filing_id},
     ).fetchone()
     if row is None:
         return True
-    # Membership check goes through the SAME production resolver routing
-    # uses (siblings_for_issuer_cik) so the guard and the router can never
-    # disagree on what counts as a sibling (PR #2109 review WARNING).
-    try:
-        siblings = siblings_for_issuer_cik(conn, str(row[0]))
-    except ValueError:
-        return True
-    if not siblings:
-        return True
-    return int(instrument_id) in siblings
+    # The guard asks the writer's own router (PR #2109 review WARNING: the
+    # two must never disagree). A tombstone carries an issuer CIK only when
+    # the writer retired a foreign filing (#3854), so tombstones are read too.
+    routing = resolve_insider_writer_routing(conn, discovery_instrument_id=int(instrument_id), issuer_cik=str(row[0]))
+    return not (routing.is_mislink or routing.is_foreign)
 
 
 def reconcile_mislinked_ownership_filing_events(
@@ -243,6 +237,32 @@ def reconcile_mislinked_ownership_filing_events(
     for sibling_iid in sibling_instrument_ids:
         _upsert_filing(conn, str(sibling_iid), "sec", result)
     return deleted
+
+
+def delete_foreign_ownership_filing_events(
+    conn: psycopg.Connection,  # type: ignore[type-arg]
+    *,
+    accession_number: str,
+) -> int:
+    """#3854 — drop every filing_events binding of a foreign ownership filing.
+
+    A Form 3/4/5 whose issuer is outside the universe belongs to no
+    instrument; the binding to the filer's instrument (discovered through the
+    filer's own submissions feed) is the same read-bridge pollution #828
+    removes for a mislink. Limited to ownership filing types so a
+    non-ownership row can never be swept. Returns the number of deleted rows.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM filing_events
+            WHERE provider = 'sec'
+              AND provider_filing_id = %(acc)s
+              AND filing_type = ANY(%(types)s)
+            """,
+            {"acc": accession_number, "types": sorted(OWNERSHIP_FILING_TYPES)},
+        )
+        return cur.rowcount
 
 
 # ---------------------------------------------------------------------------

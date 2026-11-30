@@ -42,6 +42,13 @@ def _block(source: str = "drawdown", *, active: bool = True, age: float = _BLOCK
     return Block(source, active, _NOW - age if active else None, "engine pot drawdown 12.0000% reached the limit 10%")
 
 
+@pytest.fixture
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run`` reads the wall clock: pin it to ``_NOW``, before ``DRILL_WATCH_FROM``, so a
+    real-world drill slot passing never adds an overdue notice to these runs."""
+    monkeypatch.setattr(operator_alert_watch.time, "time", lambda: _NOW)
+
+
 def _all_delivered(prior: WatchState, obs: Observation, now: float = _NOW) -> WatchState:
     return settle(prior, plan(prior, obs, now=now), now=now)
 
@@ -150,6 +157,7 @@ def test_state_round_trips_and_a_corrupt_file_resets(tmp_path: Path) -> None:
     assert load_state(tmp_path / "missing.json") == WatchState()
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     obs = Observation(blocks=[_block(age=86_400)])
@@ -171,6 +179,7 @@ def test_run_records_only_delivered_notices(tmp_path: Path, monkeypatch: pytest.
     assert len(sent) == 2
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_with_push_off_the_local_notification_decides_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     monkeypatch.delenv("EBULL_NTFY_TOPIC", raising=False)
@@ -183,6 +192,7 @@ def test_with_push_off_the_local_notification_decides_delivery(tmp_path: Path, m
     assert load_state(status).paged_blocks == ("drawdown",)
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_dry_run_neither_sends_nor_saves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     status = tmp_path / "s.json"
     monkeypatch.setenv("EBULL_NTFY_TOPIC", "t")
@@ -216,6 +226,7 @@ def test_refusal_evidence_names_each_persisted_figure_and_skips_nulls() -> None:
     assert operator_alert_watch._refusal_evidence(None, None, None, None, None) == ""
 
 
+@pytest.mark.usefixtures("frozen_clock")
 def test_an_unwritable_status_file_is_named_in_the_notice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("")

@@ -376,6 +376,7 @@ def _drive_supervisor(
     batches: list[list[tuple[int, str]]],
     live_job_results: list[str | None],
     procs: list[Any] | None = None,
+    spawn_time: float = 0.0,
 ) -> tuple[list[str], int]:
     """Run `_supervise` against a scripted watcher, returning
     (stop_child call reasons, spawn count).
@@ -398,8 +399,8 @@ def _drive_supervisor(
         nonlocal spawns
         proc = procs[spawns] if procs is not None and spawns < len(procs) else _LiveProc()
         spawns += 1
-        # spawn_time 0.0 so any real file counts as newer (not stale).
-        return cast(Any, proc), 0.0
+        # spawn_time 0.0 by default so any real file counts as newer (not stale).
+        return cast(Any, proc), spawn_time
 
     stops: list[str] = []
     monkeypatch.setattr(dev_reload, "_spawn_child", _fake_spawn)
@@ -499,6 +500,52 @@ def test_a_child_that_dies_holding_changes_respawns_on_them(
     assert any("died with" in r.message for r in caplog.records)
     # Exactly one probe: the initial deferral. The crash path must not add one.
     assert probes == 1, f"the crash path probed live_job {probes} times; it must not probe at all"
+
+
+class _CeilingProc:
+    """A child that stopped itself at the memory ceiling (#3979)."""
+
+    def __init__(self) -> None:
+        self.pid = 4244
+
+    def poll(self) -> int | None:
+        from app.jobs.memory_watch import MEMORY_CEILING_EXIT_CODE
+
+        return MEMORY_CEILING_EXIT_CODE
+
+
+def test_a_child_stopped_at_the_memory_ceiling_is_respawned(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3979. The ceiling is only a backstop if the worker comes back: a
+    non-zero exit otherwise parks the supervisor until a `*.py` edit."""
+    with caplog.at_level(logging.INFO, logger=dev_reload.__name__):
+        _stops, spawns = _drive_supervisor(
+            monkeypatch,
+            batches=[[], []],
+            live_job_results=[None],
+            procs=[_CeilingProc(), _LiveProc()],
+        )
+    assert spawns == 2, "a worker stopped at its memory ceiling must be restarted at once"
+    assert any("memory ceiling" in r.message for r in caplog.records)
+
+
+def test_a_child_that_hits_the_ceiling_soon_after_start_is_not_respawned(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#3979 review. A worker that starts at or near its ceiling would trip
+    again straight away, so an immediate respawn would loop. It parks like a
+    crash until the next `*.py` edit instead."""
+    with caplog.at_level(logging.INFO, logger=dev_reload.__name__):
+        _stops, spawns = _drive_supervisor(
+            monkeypatch,
+            batches=[[], [], []],
+            live_job_results=[None],
+            procs=[_CeilingProc(), _CeilingProc(), _CeilingProc()],
+            spawn_time=time.time(),
+        )
+    assert spawns == 1, "a ceiling trip inside the minimum uptime must not respawn"
+    assert any("not respawning" in r.message for r in caplog.records)
 
 
 def test_no_live_job_reloads_immediately(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

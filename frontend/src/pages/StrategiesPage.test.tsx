@@ -347,6 +347,17 @@ const OVERVIEW: StrategyOverviewResponse = {
     allocation_refusals: ["recent_evidence_incomplete", "paper_promotion_missing", "execution_policy_missing"],
     next_operator_action: "validate_historical",
     next_operator_action_refusals: ["recent_evidence_window_missing x6"],
+    operating_domain: {
+      status: "not_proven",
+      not_proven_reason: "no_stored_cohort_evidence",
+      proven_cohorts: [],
+      failed_cohorts: [],
+      decisions_recorded: 0,
+      eligible_decisions: 0,
+      refused_decisions: 0,
+      abstention_conditions: [],
+      research_only: true,
+    },
   }],
 };
 

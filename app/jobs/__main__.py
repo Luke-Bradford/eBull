@@ -51,7 +51,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 import psycopg
 
@@ -75,6 +75,7 @@ from app.jobs.credential_health_listener import (
 from app.jobs.heartbeat import HeartbeatWriter, heartbeat_loop
 from app.jobs.listener import ListenerState, listener_loop
 from app.jobs.locks import JOBS_PROCESS_LOCK_KEY
+from app.jobs.memory_watch import MEMORY_CEILING_EXIT_CODE, MemoryWatch
 from app.jobs.runtime import JobRuntime, execution_slot_wait_snapshot, set_process_stop_event
 from app.jobs.supervisor import supervise
 from app.security import master_key
@@ -90,6 +91,10 @@ from app.system.api_wedge_probe import run_periodic_probe
 
 logger = logging.getLogger(__name__)
 
+#: Set when a signal asked the process to stop. A worker asked to stop must not
+#: exit with ``MEMORY_CEILING_EXIT_CODE``, or ``dev_reload`` would respawn it.
+_STOP_SIGNALLED = threading.Event()
+
 
 def _install_signal_handlers(stop_event: threading.Event) -> None:
     """Translate SIGTERM / SIGINT (and SIGBREAK on Windows) into stop_event.
@@ -102,6 +107,7 @@ def _install_signal_handlers(stop_event: threading.Event) -> None:
 
     def _handler(signum: int, _frame: Any) -> None:
         logger.info("jobs entrypoint: received signal %d, requesting stop", signum)
+        _STOP_SIGNALLED.set()
         stop_event.set()
 
     for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
@@ -148,6 +154,11 @@ SINGLETON_STALE_HOLDER_GRACE_SECONDS: Final[int] = 300
 # long enough that the connection is at rest >99% of the time.
 SINGLETON_FENCE_HEARTBEAT_PERIOD_SECONDS: Final[float] = 30.0
 
+
+# #3979: how long a stopping worker waits for in-flight jobs before it exits
+# anyway. Under a minute so SIGTERM always ends the process inside one; the
+# dev-reload supervisor's own drain budget (180 s) is well above it.
+SHUTDOWN_GRACE_S: float = 45.0
 
 # #3757: bound on the re-acquire connect, so a hung network cannot hold the
 # heartbeat thread past the shutdown join.
@@ -1035,6 +1046,7 @@ def serve(stop_event: threading.Event | None = None) -> int:
     it under a controlled stop event without forking a subprocess.
     """
     if stop_event is None:
+        # Never None past here: MemoryWatch (#3979) sets and reads it.
         stop_event = threading.Event()
         _install_signal_handlers(stop_event)
 
@@ -1184,6 +1196,10 @@ def serve(stop_event: threading.Event | None = None) -> int:
         process_started_at=process_started_at,
     )
     heartbeat_threads: list[threading.Thread] = []
+    # #3979: read on every main tick; over the ceiling it sets stop_event, so the
+    # worker stops exactly as on SIGTERM and exits for its launcher to restart.
+    # ``stop_event`` is a real Event here: a ``None`` was replaced at the top of serve().
+    memory = MemoryWatch(settings.jobs_memory_ceiling_mb * 1024 * 1024, stop_event)
 
     # Pre-declare the credential-health listener handles so the
     # finally: clean-up block can reference them even if construction
@@ -1481,7 +1497,10 @@ def serve(stop_event: threading.Event | None = None) -> int:
         def _on_main_tick() -> None:
             heartbeat.beat(
                 "main",
-                notes={"listener_restarts": listener_state.restart_count},
+                notes={
+                    "listener_restarts": listener_state.restart_count,
+                    "memory_mb": memory.tick(),
+                },
             )
 
         last_listener = supervise(
@@ -1554,7 +1573,48 @@ def serve(stop_event: threading.Event | None = None) -> int:
         except Exception:
             logger.exception("jobs entrypoint: fence_conn.close raised")
 
-    return 0
+    return _serve_exit_code(memory_tripped=memory.tripped)
+
+
+def _serve_exit_code(*, memory_tripped: bool) -> int:
+    """``MEMORY_CEILING_EXIT_CODE`` asks the launcher for a restart; a signal asked for a stop, which wins."""
+    return MEMORY_CEILING_EXIT_CODE if memory_tripped and not _STOP_SIGNALLED.is_set() else 0
+
+
+def _exit_after_drain(code: int) -> NoReturn:
+    """Give in-flight jobs ``SHUTDOWN_GRACE_S`` to finish, then exit the process.
+
+    #3979: ``sys.exit`` alone never returned while a job ran. ``serve()`` stops the
+    scheduler and executors with ``wait=False``, but interpreter exit then runs
+    ``concurrent.futures``' atexit hook, which joins every pool thread without a
+    timeout. A SIGTERM'd worker drained and kept running for as long as its job
+    took. ``os._exit`` skips that join once the grace is spent; jobs are already
+    required to survive a mid-flight kill (``JobRuntime.shutdown``), and the boot
+    reapers write off what they leave behind.
+    """
+    deadline = time.monotonic() + SHUTDOWN_GRACE_S
+    current = threading.current_thread()
+    for thread in threading.enumerate():
+        if thread is current or thread.daemon:
+            continue
+        thread.join(timeout=max(0.0, deadline - time.monotonic()))
+    abandoned = [t.name for t in threading.enumerate() if t is not current and not t.daemon and t.is_alive()]
+    logger.info("jobs entrypoint: exiting with code %d", code)
+    if not abandoned:
+        # Nothing left to join, so a normal exit cannot hang. It also keeps
+        # ``SystemExit`` for in-process callers: ``os._exit`` here killed the
+        # pytest worker that drives ``main()`` and hung CI (#3979).
+        sys.exit(code)
+    logger.warning(
+        "jobs entrypoint: %d thread(s) still running after %.0fs shutdown grace, exiting anyway: %s",
+        len(abandoned),
+        SHUTDOWN_GRACE_S,
+        ", ".join(abandoned),
+    )
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
 
 
 def main() -> None:
@@ -1565,7 +1625,7 @@ def main() -> None:
     # #3614: before the first connection. Here and not in ``serve()``, which the
     # smoke test drives in-process and must not rewrite the test runner's env.
     install_build_stamp()
-    sys.exit(serve())
+    _exit_after_drain(serve())
 
 
 if __name__ == "__main__":

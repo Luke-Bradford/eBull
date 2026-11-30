@@ -26,6 +26,8 @@ from __future__ import annotations
 import gzip
 import math
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date
@@ -103,26 +105,38 @@ _CAPTURES_SQL: Final = """
 """
 
 #: capture_id -> its parse. The table is append-only (trigger-enforced), so a parse never goes stale and each
-#: payload is read and parsed once per process rather than on every request.
-_PARSED: dict[int, ParsedPage] = {}
+#: payload is read and parsed once per process rather than on every request. #3979: least recently used out past
+#: ``_PARSED_MAX`` — keyed by every capture ever parsed, it grew for the life of the weeks-long jobs worker.
+_PARSED: OrderedDict[int, ParsedPage] = OrderedDict()
+_PARSED_LOCK = threading.Lock()
+_PARSED_MAX: Final = 512
 
 
 def load_calendar_dividends(conn: Conn, *, since: date) -> CalendarDividends:
     """Dividends from captures observed on or after ``since`` (UTC). A row appears on its ex-date, never before, so
     a capture before ``since`` cannot carry an ex-date after it."""
     captures = conn.execute(_CAPTURES_SQL, (since,)).fetchall()
-    missing = [int(cid) for cid, _, _ in captures if int(cid) not in _PARSED]
+    wanted = {int(cid) for cid, _, _ in captures}
+    with _PARSED_LOCK:
+        pages = {cid: _PARSED[cid] for cid in wanted if cid in _PARSED}
+    missing = sorted(wanted - pages.keys())
     if missing:
         for cid, payload in conn.execute(
             "SELECT capture_id, payload_gzip FROM etoro_dividend_calendar_captures WHERE capture_id = ANY(%s)",
             (missing,),
         ).fetchall():
-            _PARSED[int(cid)] = parse_calendar(gzip.decompress(payload).decode("utf-8"))
+            pages[int(cid)] = parse_calendar(gzip.decompress(payload).decode("utf-8"))
+    with _PARSED_LOCK:
+        for cid in sorted(pages):
+            _PARSED[cid] = pages[cid]
+            _PARSED.move_to_end(cid)
+        while len(_PARSED) > _PARSED_MAX:
+            _PARSED.popitem(last=False)
     latest: dict[tuple[str, date], float] = {}
     days: set[date] = set()
     unparsed = 0
     for cid, observed_at, markers in captures:
-        page = _PARSED[int(cid)]
+        page = pages[int(cid)]
         unparsed += page.unparsed
         if page_is_complete(page, markers):
             days.add(observed_at.astimezone(UTC).date())

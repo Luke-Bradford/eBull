@@ -173,6 +173,11 @@ class Settings(BaseSettings):
     # job-pool conns. Clamped to >=1 by the concurrency driver.
     sec_filer_ingest_concurrency: int = 8
 
+    # #3979: the jobs worker stops itself for a restart when its memory, as
+    # ``top`` counts it (compressed and swapped pages included), passes this.
+    # It reached 59 GB over three weeks and filled the disk with swap. 0 = off.
+    jobs_memory_ceiling_mb: int = 2048
+
     anthropic_api_key: str | None = None
 
     # BYO-LLM (#1919): optional bearer key for the OpenAI-compatible
