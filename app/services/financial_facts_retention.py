@@ -32,7 +32,9 @@ an explicit ``database_url`` (tests / isolated cluster).
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
 
 import psycopg
 
@@ -95,6 +97,41 @@ USING to_evict e
 WHERE f.instrument_id    = e.instrument_id
   AND f.accession_number = e.accession_number
 """
+
+
+def accessions_outside_retention(
+    rows: Iterable[tuple[str, str, date]],
+    *,
+    keep_10k: int = KEEP_10K,
+    keep_10q: int = KEEP_10Q,
+) -> set[str]:
+    """Return the accessions :data:`_DELETE_SQL` would delete, from one instrument's
+    ``(accession_number, form_type, filed_date)`` rows (#1620).
+
+    Ingest uses it to skip accessions the sweep would delete again, ending a
+    write-then-delete loop (measured in
+    ``docs/proposals/infra/2026-09-17-1620-facts-raw-footprint.md``). It mirrors the SQL rule exactly:
+    only rows of a swept form rank an accession; an accession takes its latest
+    ``filed_date`` and the text-MAX of its families, so a mixed accession ranks as
+    ``QUARTERLY``; ties break on accession descending; an evicted accession goes whole.
+    """
+    filed: dict[str, date] = {}
+    family: dict[str, str] = {}
+    for accession, form_type, filed_date in rows:
+        if form_type in ANNUAL_FORMS:
+            fam = "ANNUAL"
+        elif form_type in QUARTERLY_FORMS:
+            fam = "QUARTERLY"
+        else:
+            continue
+        filed[accession] = max(filed.get(accession, filed_date), filed_date)
+        family[accession] = max(family.get(accession, fam), fam)
+    keep = {"ANNUAL": keep_10k, "QUARTERLY": keep_10q}
+    evicted: set[str] = set()
+    for fam, limit in keep.items():
+        ranked = sorted((a for a in family if family[a] == fam), key=lambda a: (filed[a], a), reverse=True)
+        evicted.update(ranked[limit:])
+    return evicted
 
 
 def sweep_retention_for_instrument(

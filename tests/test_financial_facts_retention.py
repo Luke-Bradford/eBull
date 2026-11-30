@@ -18,6 +18,7 @@ import psycopg
 from app.services.financial_facts_retention import (
     KEEP_10K,
     KEEP_10Q,
+    accessions_outside_retention,
     sweep_retention_all_instruments,
     sweep_retention_for_instrument,
 )
@@ -358,3 +359,59 @@ def test_orchestrator_commits_per_instrument_autocommit_contract(
             )
             counts = dict(cur.fetchall())
     assert counts == {50001: 12, 50002: 12}, f"expected each instrument at 3 accessions × 4 facts = 12, got {counts}"
+
+
+def test_pure_rule_picks_exactly_what_the_sql_sweep_deletes(
+    ebull_test_conn: psycopg.Connection[tuple],
+) -> None:
+    """#1620: ``accessions_outside_retention`` mirrors ``_DELETE_SQL``. Seeds annual and
+    quarterly overflow, an amendment, a filed_date tie, a mixed-form accession and a
+    non-swept form, then compares the pure pick with the accessions the SQL removed."""
+    iid = 20009
+    _seed_instrument(ebull_test_conn, instrument_id=iid)
+    seeds: list[tuple[str, str, date]] = [
+        *[(f"10K-{i:02d}", "10-K", date(2025, 1, 1) - timedelta(days=365 * i)) for i in range(4)],
+        ("10KA-old", "10-K/A", date(2019, 6, 1)),
+        *[(f"10Q-{i:02d}", "10-Q", date(2025, 2, 1) - timedelta(days=91 * i)) for i in range(9)],
+        ("TIE-A", "10-Q", date(2022, 11, 1)),
+        ("TIE-B", "10-Q", date(2022, 11, 1)),
+        ("8K-old", "8-K", date(2001, 1, 1)),
+    ]
+    for accession, form_type, filed in seeds:
+        _seed_accession(
+            ebull_test_conn,
+            instrument_id=iid,
+            accession_number=accession,
+            form_type=form_type,
+            filed_date=filed,
+            n_facts=2,
+        )
+    # MIX carries a 10-K row and a 10-Q row; distinct concepts keep identity unique.
+    for concept, form_type in (("MixA", "10-K"), ("MixB", "10-Q")):
+        ebull_test_conn.execute(
+            """
+            INSERT INTO financial_facts_raw (instrument_id, taxonomy, concept, unit, period_end,
+                                             val, accession_number, form_type, filed_date)
+            VALUES (%s, 'us-gaap', %s, 'USD', %s, 1, 'MIX', %s, %s)
+            """,
+            (iid, concept, date(2024, 12, 31), form_type, date(2025, 3, 1)),
+        )
+    ebull_test_conn.commit()
+
+    rows = ebull_test_conn.execute(
+        "SELECT accession_number, form_type, filed_date FROM financial_facts_raw WHERE instrument_id = %s",
+        (iid,),
+    ).fetchall()
+    expected = accessions_outside_retention(rows)
+    before = {r[0] for r in rows}
+
+    sweep_retention_for_instrument(ebull_test_conn, instrument_id=iid)
+    ebull_test_conn.commit()
+    after = {
+        r[0]
+        for r in ebull_test_conn.execute(
+            "SELECT DISTINCT accession_number FROM financial_facts_raw WHERE instrument_id = %s", (iid,)
+        ).fetchall()
+    }
+    assert expected, "the seed must overflow at least one family"
+    assert before - after == expected
