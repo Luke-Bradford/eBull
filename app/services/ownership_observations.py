@@ -663,6 +663,142 @@ _INSIDER_SUPERSEDED_KEY_DROP: Final[LiteralString] = """
             )
 """
 
+
+def insider_entity_key(expr: LiteralString) -> LiteralString:
+    """SQL that reduces a Table I "Nature of Indirect Ownership" text to the entity it names.
+
+    Lower-cased, a leading "by" / "held by" / "held through" / "directly held by" dropped, and
+    everything but letters and digits removed: "by Mini Investment Limited" and "Held by MINI
+    Investment Limited." are one key. An empty result means no name, and the caller treats it as
+    unnamed. ``expr`` is a fixed column expression or a ``%s`` placeholder, never user text."""
+    return (
+        "regexp_replace(lower(regexp_replace(btrim("
+        + expr
+        + "), '^((directly|indirectly)[[:space:]]+)?(held[[:space:]]+)?(by|through)[[:space:]]+', '', 'i')),"
+        " '[^a-z0-9]', '', 'g')"
+    )
+
+
+# #3981 — an earlier I-marked ``:NDH:`` line is dropped from the ``direct`` key once the same holder
+# has a LATER ``indirect`` total that names its entity. ``AND``-fragment appended after
+# ``_INSIDER_SUPERSEDED_KEY_DROP`` in both refreshers (winner alias ``w``, CTE ``winners``).
+#
+# Why. A ``:NDH:`` line sits on the holder's relationship key (``direct`` for an officer or
+# director), not on its own D/I (sec-edgar skill §2.3). With an ``indirect`` row on file the line sum
+# refuses (``INSIDER_HOLDING_LINE_SUM_LATERAL``'s last guard), so one I line wins ``direct``, and the
+# rollup ADDS ``direct`` + ``indirect`` (#905). MNSO's founder: the Form 3 line "by Mini Investment
+# Limited" (314,290,482) stood beside the Form 4 indirect total (791,641,061) that already holds it —
+# 1,105,931,543, 89% of shares outstanding. The same-accession de-collision cannot see it: the Form
+# 3's own XML ``indirect`` row lost its key to the Form 4.
+#
+# Source rule. Forms 3/4/5 Instr. 4(b)(iii) / 5(b)(iii): each form of indirect ownership is its own
+# line, and column 5 names it ("by ..."). Form 4 Instr. 4(a)(i): the balance column is the total
+# holding of the class AFTER the filing. So a later filing that reports a line "by X" reports X's
+# whole current holding, and the earlier line for X is superseded. A vehicle the later filing does not
+# name is not in its figures, so the earlier line is a separate holding and stays.
+#
+# Why the key is not changed to D/I instead. ``_current`` holds one row per (holder, nature); an I
+# line moved to ``indirect`` would lose to ANY Form 4 indirect row on source priority, an older one
+# included, so a separate vehicle could never be kept. And it would move the ``beneficial`` rows the
+# deemed-chain test reads. The clause reads the line's own ``direct_indirect`` instead.
+#
+# Every condition holds or the line stays:
+#   * the winner is a ``:NDH:`` line on the ``direct`` key and is itself I. ``beneficial`` is MAXed
+#     against the additive sum, never added, so it cannot double-count;
+#   * no line of its accession under its key is anything but I: the key carries the holder's D line
+#     too, and dropping it would lose that;
+#   * the holder has an XML ``indirect`` winner (bare accession, Table I D/I) filed LATER;
+#   * that winner's filing has a non-derivative I line for the same filer whose entity key
+#     (:func:`insider_entity_key`) equals the line's. The line's name is read from the XML line of
+#     its own accession with the same title, D/I and shares where there is one — DERA's
+#     ``NATURE_OF_OWNERSHIP`` is positionally compacted (see ``INSIDER_HOLDING_LINE_SUM_LATERAL``) —
+#     else from the row's own column. Every such name must match, and a blank name never does.
+# Re-derive the population with
+#   PYTHONPATH=. uv run python -m scripts.ab_3981_superseded_indirect_line
+_INSIDER_SUPERSEDED_INDIRECT_LINE_DROP: Final[LiteralString] = (
+    """
+            AND NOT (
+                w.ownership_nature = 'direct'
+                AND w.source_document_id ~ ':NDH:[0-9]+$'
+                AND NOT EXISTS (
+                    SELECT 1
+                      FROM ownership_insiders_observations d
+                     WHERE d.instrument_id       = w.instrument_id
+                       AND d.holder_identity_key = w.holder_identity_key
+                       AND d.ownership_nature    = w.ownership_nature
+                       AND d.known_to IS NULL
+                       AND d.source_document_id LIKE split_part(w.source_document_id, ':', 1) || ':NDH:%%'
+                       AND d.direct_indirect IS DISTINCT FROM 'I'
+                )
+                AND EXISTS (
+                    SELECT 1
+                      FROM ownership_insiders_observations wl
+                      JOIN winners p
+                        ON p.instrument_id       = wl.instrument_id
+                       AND p.holder_identity_key = wl.holder_identity_key
+                       AND p.ownership_nature    = 'indirect'
+                       AND p.source_document_id !~ ':'
+                       AND p.filed_at > w.filed_at
+                     CROSS JOIN LATERAL (
+                        SELECT COALESCE(
+                            (SELECT array_agg(h.nature_of_ownership)
+                               FROM (SELECT accession_number, filer_cik, is_derivative, direct_indirect,
+                                            security_title, shares, nature_of_ownership
+                                       FROM insider_initial_holdings
+                                     UNION ALL
+                                     SELECT accession_number, filer_cik, is_derivative, direct_indirect,
+                                            security_title, shares, nature_of_ownership
+                                       FROM insider_form4_holdings) h
+                              WHERE h.accession_number = w.source_accession
+                                AND h.filer_cik IS NOT DISTINCT FROM w.holder_cik
+                                AND NOT h.is_derivative
+                                AND h.direct_indirect = 'I'
+                                AND h.security_title = wl.security_title
+                                AND h.shares = wl.shares),
+                            ARRAY[wl.nature_of_ownership]
+                        ) AS names
+                     ) ln
+                     WHERE wl.instrument_id       = w.instrument_id
+                       AND wl.holder_identity_key = w.holder_identity_key
+                       AND wl.ownership_nature    = w.ownership_nature
+                       AND wl.source_document_id  = w.source_document_id
+                       AND wl.known_to IS NULL
+                       AND wl.direct_indirect = 'I'
+                       AND NOT EXISTS (
+                           SELECT 1
+                             FROM unnest(ln.names) AS nm(name)
+                            WHERE COALESCE("""
+    + insider_entity_key("nm.name")
+    + """, '') = ''
+                               OR NOT EXISTS (
+                                   SELECT 1
+                                     FROM (SELECT accession_number, filer_cik, is_derivative, direct_indirect,
+                                                  nature_of_ownership
+                                             FROM insider_transactions
+                                           UNION ALL
+                                           SELECT accession_number, filer_cik, is_derivative, direct_indirect,
+                                                  nature_of_ownership
+                                             FROM insider_form4_holdings
+                                           UNION ALL
+                                           SELECT accession_number, filer_cik, is_derivative, direct_indirect,
+                                                  nature_of_ownership
+                                             FROM insider_initial_holdings) l
+                                    WHERE l.accession_number = p.source_accession
+                                      AND l.filer_cik IS NOT DISTINCT FROM p.holder_cik
+                                      AND NOT l.is_derivative
+                                      AND l.direct_indirect = 'I'
+                                      AND """
+    + insider_entity_key("l.nature_of_ownership")
+    + " = "
+    + insider_entity_key("nm.name")
+    + """
+                               )
+                       )
+                )
+            )
+"""
+)
+
 # #3227 item 3a — a winning ``:NDH:`` (holdings) line is replaced by the SUM of its
 # accession's Table I lines for that owner, when those lines are separate Table I lines of ONE
 # class (not proof they never nest: an unequal line that includes another still sums, the
@@ -906,6 +1042,7 @@ def refresh_insiders_current(
                 {INSIDER_HOLDING_LINE_SUM_LATERAL}
                 {_INSIDER_DUAL_PIPELINE_DECOLLISION}
                 {_INSIDER_SUPERSEDED_KEY_DROP}
+                {_INSIDER_SUPERSEDED_INDIRECT_LINE_DROP}
             ) AS src
             ON tgt.instrument_id = %(iid)s
                AND tgt.holder_identity_key = src.holder_identity_key
@@ -2644,6 +2781,7 @@ def refresh_insiders_current_batch(
                 {INSIDER_HOLDING_LINE_SUM_LATERAL}
                 {_INSIDER_DUAL_PIPELINE_DECOLLISION}
                 {_INSIDER_SUPERSEDED_KEY_DROP}
+                {_INSIDER_SUPERSEDED_INDIRECT_LINE_DROP}
             ) AS src
             ON tgt.instrument_id = src.instrument_id
                AND tgt.holder_identity_key = src.holder_identity_key
