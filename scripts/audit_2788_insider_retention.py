@@ -28,10 +28,11 @@ Sections:
     pre-retention Form 4 rows into ``ownership_insiders_observations`` — the table
     ``ownership_insiders_current`` projects.
 
-⚠ Form 3 is reported but never gated. #1233 §4.3 exempts it deliberately ("Form 3
-rows are NOT gated here"), because the initial statement is the only evidence for a
-holder who has never transacted. Its stale rows are a SEPARATE, pre-existing
-question; this script prints them so they are not mistaken for part of the fix.
+⚠ Form 3 rows are reported here without the #2226 split. #1233 §4.3 exempts Form 3
+("Form 3 rows are NOT gated here"), because the initial statement is the only evidence
+for a holder who has never transacted; since #2226 the rollup gates a beyond-cutoff
+Form 3 once the same holder has a later Form 4 on the instrument. This script's
+retention split counts every beyond-cutoff Form 3, gated or not.
 
 Usage:
 
@@ -122,7 +123,7 @@ def census() -> int:
         cur.execute(PROVENANCE_SQL)
         _print("provenance of ownership_insiders_current", cur)
         cur.execute(RETENTION_SQL, {"cutoff": cutoff})
-        _print("retention split (form3 shown but NEVER gated — #1233 §4.3)", cur)
+        _print("retention split (form3 rows: all beyond-cutoff, gated or not — #2226)", cur)
         cur.execute(INGEST_DAY_SQL, {"cutoff": cutoff, "min_rows": INGEST_DAY_MIN_ROWS})
         _print(f"backing-observation ingest day (days with >= {INGEST_DAY_MIN_ROWS} rows only)", cur)
     return 0
