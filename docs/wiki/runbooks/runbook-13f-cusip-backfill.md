@@ -17,8 +17,10 @@ and `cusip_extid_sweep`). Symptom: an instrument's `institutional_holdings` coun
 ## 1. Dry run
 
 ```bash
-PYTHONPATH=. uv run python -m scripts.backfill_2328_13f_resolved_cusips --plan --limit 2000
+PYTHONPATH=. uv run python -m scripts.backfill_2328_13f_resolved_cusips --plan --limit 100
 ```
+
+Keep the dry run small: it holds one transaction for the whole walk.
 
 Runs the real writer in one transaction and rolls it back. It prints the outcome counts,
 the instruments with the most recovered rows, and before → after holdings per quarter
@@ -31,8 +33,12 @@ PYTHONPATH=. uv run python -m scripts.backfill_2328_13f_resolved_cusips --apply
 ```
 
 It walks every `partial` accession inside the 13F retention window, using the stored
-infotable bodies: no SEC fetch. It commits every 500 accessions. If it stops, re-run
+infotable bodies: no SEC fetch. It commits every 50 accessions. If it stops, re-run
 with the `--start-after` it printed. Every write is an upsert, so a re-run is safe.
+
+Each statement is capped by `--statement-timeout` (default `60s`). A statement that runs
+past it rolls back the current page and ends the run with `STOPPED` and the resume
+point, exit code 1. Re-run from there, with a larger timeout if the same page stops again.
 
 ## What it changes
 

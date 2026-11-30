@@ -16,7 +16,10 @@ Usage::
 would land. ``--apply`` commits per accession; if it stops, re-run with the printed
 ``--start-after``. No SEC fetch; every write is an upsert, so a re-run is safe.
 
-Exits 1 if any accession failed.
+``--statement-timeout`` (default 60s) caps each statement; a hit ends the walk with
+``STOPPED`` and the resume point instead of letting the run grind on.
+
+Exits 1 if any accession failed or the walk stopped early.
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ def main() -> int:
     mode.add_argument("--apply", action="store_true")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--start-after")
+    parser.add_argument("--statement-timeout", default="60s", help="per-statement cap; a hit stops the walk")
     parser.add_argument("--symbols", default="GOOGL,GOOG,XOM,TSLA,KO", help="instruments to show by quarter")
     args = parser.parse_args()
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
@@ -63,7 +67,8 @@ def main() -> int:
         # An accession whose lock a live ingest holds fails fast and is counted, so the walk
         # never queues behind the scheduler; a re-run picks it up.
         conn.execute("SET lock_timeout = '10s'")
-        conn.execute("SET statement_timeout = '10min'")
+        # A statement past this ends the walk cleanly with a resume point (report.stopped).
+        conn.execute("SELECT set_config('statement_timeout', %s, false)", (args.statement_timeout,))
         before = {s: _quarters(conn, s) for s in symbols}
         started = time.monotonic()
         report = backfill_resolved_cusip_holdings(
@@ -95,8 +100,10 @@ def main() -> int:
         print(f"{s} holdings by quarter (before -> after):")
         for period in sorted(set(before[s]) | set(after[s]), reverse=True):
             print(f"  {period}: {before[s].get(period, 0)} -> {after[s].get(period, 0)}")
+    if report.stopped:
+        print(f"STOPPED: {report.stopped}")
     print(f"resume: --start-after {report.last_accession}")
-    return 1 if report.failed else 0
+    return 1 if report.failed or report.stopped else 0
 
 
 if __name__ == "__main__":

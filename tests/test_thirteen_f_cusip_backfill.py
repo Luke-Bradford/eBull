@@ -318,3 +318,30 @@ def test_driver_walks_every_partial_accession_with_keyset_resume(
         "SELECT count(*) FROM ownership_institutions_current WHERE instrument_id = %s", (_IID_NEW,)
     ).fetchone()
     assert current is not None and current[0] >= 1
+
+
+def test_driver_stops_cleanly_when_page_refresh_times_out(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A statement timeout in the page's _current refresh ends the walk: the page rolls
+    back, the resume point stays at the last committed page, and the connection is usable."""
+    conn = ebull_test_conn
+    filer_id = _seed_world(conn)
+    accession = "0000952800-26-000020"
+    _seed_partial_accession(conn, filer_id=filer_id, accession=accession, period=_in_retention())
+    monkeypatch.setattr(
+        _PARSE, with_controls(lambda _x: [_holding("OLDCUSIP1", 1000, 50), _holding("NEWCUSIP1", 700, 30)])
+    )
+
+    def timed_out(*_a: object, **_k: object) -> int:
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+    monkeypatch.setattr("app.services.thirteen_f_cusip_backfill.refresh_institutions_current_batch", timed_out)
+
+    report = backfill_resolved_cusip_holdings(conn, start_after="0000952800-26-000019")
+
+    assert report.stopped is not None and "timeout" in report.stopped
+    assert report.last_accession == "0000952800-26-000019"
+    assert report.written == 0
+    assert _holdings(conn, accession) == {_IID_OLD: Decimal(1000)}

@@ -53,7 +53,11 @@ OUTCOME_NO_BODY: Final = "no_body"
 OUTCOME_NO_LOG: Final = "no_log"
 OUTCOME_OUT_OF_RETENTION: Final = "out_of_retention"
 
-_PAGE: Final = 500
+_PAGE: Final = 50
+# Instruments per ``_current`` refresh MERGE: a widely held instrument carries tens of
+# thousands of observations, so one MERGE over a whole page's instruments can outrun any
+# sane statement timeout.
+_REFRESH_CHUNK: Final = 10
 
 
 @dataclass(frozen=True)
@@ -66,7 +70,8 @@ class AccessionOutcome:
 class BackfillReport:
     """``rows_by_instrument`` counts holdings rows written per instrument (one per
     accession the instrument was recovered in). ``last_accession`` is the resume point
-    for ``start_after``."""
+    for ``start_after``: only committed pages count. ``stopped`` says why the walk ended
+    early (a statement timeout), or is None."""
 
     accessions_seen: int = 0
     written: int = 0
@@ -74,6 +79,7 @@ class BackfillReport:
     outcomes: Counter[str] = field(default_factory=Counter)
     rows_by_instrument: Counter[int] = field(default_factory=Counter)
     last_accession: str | None = None
+    stopped: str | None = None
 
 
 def load_target_cusips(conn: psycopg.Connection[Any], cusip_map: dict[str, int]) -> frozenset[str]:
@@ -263,9 +269,10 @@ def backfill_resolved_cusip_holdings(
     ``start_after``, at most ``limit`` of them.
 
     Each accession runs in its own savepoint, so one bad body cannot undo the rest.
-    The ``ownership_institutions_current`` refresh runs once per page over every
-    instrument the page recovered, then (with ``commit``) the page commits, so a
-    stopped run keeps its progress and resumes from ``report.last_accession``.
+    The ``ownership_institutions_current`` refresh runs per page, in chunks of
+    instruments, then (with ``commit``) the page commits, so a stopped run keeps its
+    progress and resumes from ``report.last_accession``. A statement timeout in the
+    refresh rolls the page back and ends the walk with ``report.stopped`` set.
     ``commit=False`` leaves everything in the caller's transaction (the script's
     ``--plan`` rolls it back)."""
     from app.services.cusip_resolver import load_bulk_cusip_map
@@ -282,33 +289,61 @@ def backfill_resolved_cusip_holdings(
         page = _partial_accessions_page(conn, after=after, size=size)
         if not page:
             break
-        touched: set[int] = set()
-        for accession in page:
-            report.accessions_seen += 1
-            try:
-                with conn.transaction():
-                    outcome = backfill_accession(
-                        conn,
-                        accession_number=accession,
-                        target_cusips=targets,
-                        cusip_map=cusip_map,
-                        refresh_current=False,
-                    )
-            except Exception:  # noqa: BLE001 — one accession's failure must not stop the walk
-                logger.exception("13F cusip backfill: accession=%s failed", accession)
-                report.failed += 1
-                report.outcomes["failed"] += 1
-            else:
-                report.outcomes[outcome.status] += 1
-                if outcome.status == OUTCOME_WRITTEN:
-                    report.written += 1
-                    report.rows_by_instrument.update(outcome.instrument_ids)
-                    touched.update(outcome.instrument_ids)
-        # Not in a savepoint: a failed refresh must take the page's writes down with it
-        # rather than commit holdings whose projection was never rebuilt.
-        refresh_institutions_current_batch(conn, instrument_ids=sorted(touched))
+        page_report = BackfillReport()
+        try:
+            # The page is one unit: a failed refresh takes the page's writes down with it
+            # rather than commit holdings whose projection was never rebuilt.
+            with conn.transaction():
+                touched = _backfill_page(conn, page, targets, cusip_map, page_report)
+                for i in range(0, len(touched), _REFRESH_CHUNK):
+                    refresh_institutions_current_batch(conn, instrument_ids=touched[i : i + _REFRESH_CHUNK])
+        except psycopg.errors.QueryCanceled as exc:
+            # A statement timeout (the script sets one) ends the walk cleanly so the
+            # operator can resume from ``last_accession`` rather than the run grinding on.
+            logger.warning("13F cusip backfill: page after %s stopped: %s", after or "<start>", exc)
+            report.stopped = f"statement timeout in the page after {after or '<start>'}: {exc}".strip()
+            break
         if commit:
             conn.commit()
+        report.accessions_seen += page_report.accessions_seen
+        report.written += page_report.written
+        report.failed += page_report.failed
+        report.outcomes.update(page_report.outcomes)
+        report.rows_by_instrument.update(page_report.rows_by_instrument)
         report.last_accession = page[-1]
         after = page[-1]
     return report
+
+
+def _backfill_page(
+    conn: psycopg.Connection[Any],
+    page: list[str],
+    targets: frozenset[str],
+    cusip_map: dict[str, int],
+    page_report: BackfillReport,
+) -> list[int]:
+    """Back-fill each accession of ``page`` in its own savepoint; return the instruments
+    whose ``_current`` projection needs a refresh."""
+    touched: set[int] = set()
+    for accession in page:
+        page_report.accessions_seen += 1
+        try:
+            with conn.transaction():
+                outcome = backfill_accession(
+                    conn,
+                    accession_number=accession,
+                    target_cusips=targets,
+                    cusip_map=cusip_map,
+                    refresh_current=False,
+                )
+        except Exception:  # noqa: BLE001 — one accession's failure must not stop the walk
+            logger.exception("13F cusip backfill: accession=%s failed", accession)
+            page_report.failed += 1
+            page_report.outcomes["failed"] += 1
+        else:
+            page_report.outcomes[outcome.status] += 1
+            if outcome.status == OUTCOME_WRITTEN:
+                page_report.written += 1
+                page_report.rows_by_instrument.update(outcome.instrument_ids)
+                touched.update(outcome.instrument_ids)
+    return sorted(touched)
