@@ -26,7 +26,7 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import psycopg
 
@@ -41,6 +41,9 @@ from app.services.institutional_holdings import (
 from app.services.ownership_observations import refresh_institutions_current_batch
 from app.services.thirteen_f_capture import recapture_from_stored
 from app.services.thirteen_f_normalise import merge_resolved_by_instrument, normalise_13f_holdings
+
+if TYPE_CHECKING:
+    from app.providers.implementations.sec_13f import ThirteenFHolding
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +159,7 @@ def backfill_accession(
     # Same normalise → resolve → merge chain as ``_ingest_single_accession``, so a
     # recovered row equals the row the live ingest would have written.
     normalised = normalise_13f_holdings(holdings, filed_at=filed_at)
-    pre_merge = []
+    pre_merge: list[tuple[int, ThirteenFHolding]] = []
     target_instruments: set[int] = set()
     skipped = 0
     for holding in normalised:

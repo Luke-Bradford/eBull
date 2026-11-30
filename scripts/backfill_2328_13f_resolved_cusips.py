@@ -60,7 +60,10 @@ def main() -> int:
 
     with psycopg.connect(settings.database_url) as conn:
         # Open the transaction first: conn.transaction() on an idle connection commits.
-        conn.execute("SELECT 1")
+        # An accession whose lock a live ingest holds fails fast and is counted, so the walk
+        # never queues behind the scheduler; a re-run picks it up.
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("SET statement_timeout = '10min'")
         before = {s: _quarters(conn, s) for s in symbols}
         started = time.monotonic()
         report = backfill_resolved_cusip_holdings(
