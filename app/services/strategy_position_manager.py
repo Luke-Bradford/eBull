@@ -350,15 +350,16 @@ _LOAD_OWNED_SQL = f"""
                    t.core_rebalance_intent_id,
                    pre.stop_loss_rate AS entry_stop,
                    pre.take_profit_rate AS entry_take_profit,
+                   -- #3615: units-weighted over every entry execution of this position, so a position
+                   -- opened by more than one execution compares against its true opening rate.
                    (
-                     SELECT e.average_price
+                     SELECT sum(e.opening_units * e.average_price) / NULLIF(sum(e.opening_units), 0)
                      FROM strategy_order_position_executions e
                      JOIN strategy_trade_orders entry_order
                        ON entry_order.order_id=e.order_id AND entry_order.purpose='entry'
                      WHERE entry_order.strategy_trade_id=own.strategy_trade_id
                        AND e.broker_position_id=own.broker_position_id
-                     ORDER BY e.order_id
-                     LIMIT 1
+                       AND e.opening_units > 0 AND e.average_price > 0
                    ) AS entry_open_price,
                    manager.max_position_age_seconds,
                    execution.max_quote_age_seconds,
@@ -1400,6 +1401,24 @@ def _record_resumed_repair_visit(
     )
 
 
+#: #3615: the relative gap between the broker's open rate and the reconciled opening price above which a position's
+#: basis is taken to have changed. BY CONSTRUCTION, between the two things it separates: on dev the two are equal
+#: on 13 of 13 held strategy positions (2026-11-30), so precision noise is far below it, while a split or stock
+#: dividend that rescales the price moves it by at least 2% (a 51:50 stock dividend).
+BASIS_CHANGE_TOLERANCE: Final = Decimal("0.01")
+
+
+def _basis_refusal(*, broker_open_price: Decimal, entry_open_price: Decimal | None) -> str | None:
+    """``basis_unknown`` without a usable opening price, ``basis_changed`` past the tolerance, else ``None``."""
+    if entry_open_price is None or not entry_open_price.is_finite() or entry_open_price <= 0:
+        return "basis_unknown"
+    if not broker_open_price.is_finite() or broker_open_price <= 0:
+        return "basis_changed"
+    if abs(broker_open_price - entry_open_price) > BASIS_CHANGE_TOLERANCE * entry_open_price:
+        return "basis_changed"
+    return None
+
+
 def _repair_fixed_exit(
     conn: psycopg.Connection[Any],
     *,
@@ -1422,12 +1441,12 @@ def _repair_fixed_exit(
     # #3615: the signal arm's desired levels are the entry preflight's, in the basis the position opened at. After a
     # split the broker rescales the open rate (and its levels), so a repair would send pre-split levels: a stop above
     # the bid, or a target below it that closes the position at once. Refused before any broker call, and alerted at
-    # once (`REFUSAL_BUDGET_BY_REASON`): rescaling the levels is an operator's call. Exact equality, as the v1 spec's
-    # split check: on dev every held strategy position's open rate equals its reconciled average price (13 of 13,
-    # 2026-11-30). A missing opening price is unknown basis, refused the same way. The core arm derives its levels
+    # once (`REFUSAL_BUDGET_BY_REASON`): rescaling the levels is an operator's call. The core arm derives its levels
     # from the broker's own open rate, so a split cannot strand it.
-    if not owned.is_core and (owned.entry_open_price is None or broker_open_price != owned.entry_open_price):
-        return PositionManagerResult(owned.strategy_trade_id, owned.broker_position_id, "rejected", "basis_changed")
+    if not owned.is_core:
+        basis = _basis_refusal(broker_open_price=broker_open_price, entry_open_price=owned.entry_open_price)
+        if basis is not None:
+            return PositionManagerResult(owned.strategy_trade_id, owned.broker_position_id, "rejected", basis)
     eligibility = _eligibility_for_owned(broker, owned)
     arms = [
         arm

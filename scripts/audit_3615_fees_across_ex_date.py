@@ -52,7 +52,7 @@ _CLOSED_ACROSS_EX_DATE: Final = """
 _EVERY_CLOSE: Final = """
     SELECT i.symbol, o.executed_at::date, cl.executed_at::date, cl.raw_payload
     FROM trade_events cl
-    JOIN trade_events o ON o.position_id = cl.position_id AND o.event_kind = 'open'
+    LEFT JOIN trade_events o ON o.position_id = cl.position_id AND o.event_kind = 'open'
     LEFT JOIN instruments i ON i.instrument_id = cl.instrument_id
     WHERE cl.event_kind = 'close'
     ORDER BY cl.executed_at
@@ -98,14 +98,22 @@ def main() -> None:
         # own payload: netProfit − (closeRate − openRate) × units. A non-zero residual is whatever eToro nets in
         # beyond the price move (fees, dividends); the operator reads it beside the instrument's public ex-dates.
         print("every close: symbol, open → close, fees, netProfit, price-only P&L, residual")
+        incomplete = 0
         for symbol, opened, closed, payload in conn.execute(_EVERY_CLOSE).fetchall():
-            units = Decimal(str(payload["units"]))
-            price_pnl = (Decimal(str(payload["closeRate"])) - Decimal(str(payload["openRate"]))) * units
-            net = Decimal(str(payload["netProfit"]))
+            # A payload missing a field is counted and shown, never allowed to stop the audit.
+            fields = [payload.get(k) for k in ("units", "closeRate", "openRate", "netProfit")]
+            if any(f is None for f in fields):
+                incomplete += 1
+                print(f"  {symbol} {opened}→{closed} incomplete payload: {[k for k in payload if k in _FEE_KEYS]}")
+                continue
+            units, close_rate, open_rate, net = (Decimal(str(f)) for f in fields)
+            price_pnl = (close_rate - open_rate) * units
             print(
                 f"  {symbol} {opened}→{closed} fees={payload.get('fees')} netProfit={net}"
                 f" price_pnl={price_pnl:.4f} residual={net - price_pnl:.4f}"
             )
+
+        print(f"closes with an incomplete payload: {incomplete}")
 
         held: list[Any] = conn.execute(_OPEN_ACROSS_EX_DATE).fetchall()
         open_across = [r for r in held if r[4]]

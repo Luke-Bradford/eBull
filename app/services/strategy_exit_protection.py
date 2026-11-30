@@ -147,6 +147,8 @@ REFUSAL_BUDGET_BY_REASON: dict[str, int] = {
     # #3615: a split rescaled the position, so every retry would carry the same pre-split levels. Only an operator
     # rescaling them changes it.
     "basis_changed": 1,
+    # #3615: no reconciled opening price to compare against; no retry can supply one.
+    "basis_unknown": 1,
 }
 
 
