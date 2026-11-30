@@ -14,6 +14,10 @@ Subcommands (accession-level rows go to ``--out`` as JSON lines; a counter goes 
 
 ``manifest``  seeded random sample of ``sec_filing_manifest`` rows with ``accepted_at`` set (``--since`` limits
               it to rows created after a timestamp), vs header.
+``baseline``  the spec's final Acceptance gate: seeded random sample of the frozen ``sec_acceptance_legacy``
+              population (NOT of non-NULL rows, so a row the header cleared stays in the denominator); each row's
+              CURRENT ``accepted_at`` vs header. Passes when ``found`` >= 90% of the sample and every ``found`` row's
+              ``accepted_at`` equals the header (NULL counts as a mismatch).
 ``captures``  for the accessions in a ``manifest`` output: each ``submissions.zip`` capture's
               ``acceptanceDateTime`` vs header (``recent`` plus every ``files[]`` page).
 ``cik``       the live ``data.sec.gov`` submissions JSON for one CIK, ``--n`` accessions spread over its history.
@@ -33,10 +37,11 @@ import random
 import re
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import httpx
 import psycopg
@@ -114,6 +119,72 @@ def manifest(settings: Settings, n: int, seed: float, since: str | None, out: Pa
     print(f"population={len(rows)} sampled={len(sample)}")
     for key, value in sorted(counts.items(), key=lambda kv: -kv[1]):
         print(key, value)
+
+
+#: The baseline gate's ``found`` floor: 270 of the spec's 300.
+BASELINE_FOUND_SHARE: Final = 0.9
+
+
+class BaselineRow(NamedTuple):
+    accession: str
+    cik: str
+    source: str
+    accepted_at: datetime | None
+    header_status: str
+    header: datetime | None
+
+
+@dataclass(frozen=True)
+class BaselineGate:
+    sampled: int
+    found: int
+    mismatched: int  # ``found`` rows whose current ``accepted_at`` is not the header value
+    passed: bool
+
+
+def baseline_population(conn: psycopg.Connection[Any]) -> list[tuple[str, str, str, datetime | None]]:
+    """Every frozen-baseline row with its CURRENT ``accepted_at`` (NULL included), in accession order."""
+    rows = conn.execute(
+        """
+        SELECT l.accession_number, m.cik, l.source, m.accepted_at
+        FROM sec_acceptance_legacy l
+        JOIN sec_filing_manifest m ON m.accession_number = l.accession_number
+        ORDER BY l.accession_number
+        """
+    ).fetchall()
+    return [(str(a), str(c), str(s), v) for a, c, s, v in rows]
+
+
+def baseline_gate(rows: Sequence[BaselineRow]) -> BaselineGate:
+    found = [row for row in rows if row.header_status == "found"]
+    mismatched = sum(1 for row in found if row.accepted_at != row.header)
+    floor = BASELINE_FOUND_SHARE * len(rows)
+    return BaselineGate(len(rows), len(found), mismatched, bool(rows) and len(found) >= floor and mismatched == 0)
+
+
+def baseline(settings: Settings, n: int, seed: float, out: Path | None) -> None:
+    with psycopg.connect(settings.database_url) as conn:
+        population = baseline_population(conn)
+    sample = random.Random(seed).sample(population, min(n, len(population)))
+    rows: list[BaselineRow] = []
+    with _client(settings) as client:
+        for accession, cik, source, accepted in sample:
+            status, header = header_acceptance(client, int(cik), accession)
+            rows.append(BaselineRow(accession, cik, source, accepted, status, header))
+    _write(out, [row._asdict() for row in rows])
+    counts = collections.Counter(
+        (
+            row.header_status,
+            "accepted_at=NULL" if row.accepted_at is None else "accepted_at=set",
+            None if row.accepted_at is None or row.header is None else _seconds(row.accepted_at, row.header),
+        )
+        for row in rows
+    )
+    print(f"population={len(population)} sampled={len(sample)}")
+    for key, value in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(key, value)
+    gate = baseline_gate(rows)
+    print(f"gate found={gate.found}/{gate.sampled} mismatched={gate.mismatched} passed={gate.passed}")
 
 
 def _blocks(archive: zipfile.ZipFile, cik: str) -> Iterator[dict[str, Any]]:
@@ -236,6 +307,10 @@ def main() -> None:
     m.add_argument("--seed", type=float, default=0.3714)
     m.add_argument("--since", help="only rows created after this ISO timestamp")
     m.add_argument("--out", type=Path)
+    b = sub.add_parser("baseline")
+    b.add_argument("--n", type=int, default=300)
+    b.add_argument("--seed", type=float, default=0.3714)
+    b.add_argument("--out", type=Path)
     c = sub.add_parser("captures")
     c.add_argument("sample", type=Path)
     c.add_argument("archives", type=Path, nargs="+")
@@ -250,6 +325,8 @@ def main() -> None:
     settings = Settings()
     if args.command == "manifest":
         manifest(settings, args.n, args.seed, args.since, args.out)
+    elif args.command == "baseline":
+        baseline(settings, args.n, args.seed, args.out)
     elif args.command == "captures":
         captures(args.sample, args.archives)
     elif args.command == "cik":
