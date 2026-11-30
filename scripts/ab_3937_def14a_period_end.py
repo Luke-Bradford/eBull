@@ -162,7 +162,7 @@ def _compare(before_path: str, after_path: str) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(description="#3937 as-of-less DEF 14A period_end census + repair.")
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("census")
     c.add_argument("--out", required=True)
