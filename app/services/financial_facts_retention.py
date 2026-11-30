@@ -110,7 +110,11 @@ def accessions_outside_retention(
 
     ``upsert_facts_for_instrument(retention_window=True)`` uses it to skip accessions the
     sweep would delete again, ending a write-then-delete loop (measured in the #1620
-    proposal under ``docs/proposals/infra/``). It mirrors the SQL rule exactly:
+    proposal under ``docs/proposals/infra/``). The flag is set by
+    ``store_and_normalise_payload``, which the daily refresh, force-refresh (and the
+    backfill script) and the #3947 refill write through, and directly by #3947 discovery,
+    which does not normalise. Bulk archive ingest stores the whole payload. It mirrors the
+    SQL rule exactly:
     only rows of a swept form rank an accession; an accession takes its latest
     ``filed_date`` and the text-MAX of its families, so a mixed accession ranks as
     ``QUARTERLY``; ties break on accession descending; an evicted accession goes whole.

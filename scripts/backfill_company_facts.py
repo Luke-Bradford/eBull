@@ -215,17 +215,19 @@ def main(argv: list[str] | None = None) -> int:
             facts_summary.symbols_failed,
         )
 
-        # Approximate normalize-failure probe: count instruments with
-        # raw facts on file but no canonical rows at all. Catches the
-        # "every period rolled back" case that
-        # ``NormalizationSummary`` hides (codex review High #2).
+        # Two failure sources feed the exit code. ``symbols_failed`` counts every
+        # instrument whose fetch, write or normalisation failed; since #1620 a failed
+        # normalisation rolls its write back, so an instrument that already had periods
+        # shows up only there. The probe below catches the older shape: raw facts on file
+        # but no canonical rows at all (codex review High #2).
         normalize_failed = count_facts_without_periods(conn, [r.instrument_id for r in cohort])
         conn.commit()
         logger.info(
             "backfill_company_facts: normalised from payloads — raw_periods_upserted=%d "
-            "canonical_upserted=%d normalize_failed=%d",
+            "canonical_upserted=%d symbols_failed=%d facts_without_periods=%d",
             facts_summary.periods.periods_raw_upserted,
             facts_summary.periods.periods_canonical_upserted,
+            facts_summary.symbols_failed,
             normalize_failed,
         )
         if normalize_failed > 0:
@@ -240,16 +242,19 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _exit_code_from_failures(
-    fetch_failed: int,
+    symbols_failed: int,
     fetch_total: int,
     *,
     normalize_failed: int,
 ) -> int:
-    """Return shell-friendly exit status: 0 clean, 1 total fetch
-    failure, 2 partial / normalize failure.
+    """Return shell-friendly exit status: 0 clean, 1 every symbol
+    failed, 2 partial / normalize failure.
 
     Three input states feed into the decision:
-      * ``fetch_failed`` — count of CIKs whose SEC fetch raised.
+      * ``symbols_failed`` — ``FactsRefreshSummary.symbols_failed``: CIKs
+        whose fetch, write or normalisation failed. A failed normalisation
+        rolls its write back (#1620), so it counts here even when the
+        instrument already had canonical periods.
       * ``fetch_total`` — cohort size at fetch phase.
       * ``normalize_failed`` — instruments with raw facts but no
         canonical rows after normalize (apparent rollback).
@@ -260,9 +265,9 @@ def _exit_code_from_failures(
     automation wrapper can distinguish a clean backfill from one that
     needs the application log read.
     """
-    if fetch_failed == 0 and normalize_failed == 0:
+    if symbols_failed == 0 and normalize_failed == 0:
         return 0
-    if fetch_failed == fetch_total and fetch_total > 0:
+    if symbols_failed == fetch_total and fetch_total > 0:
         return 1
     return 2
 
