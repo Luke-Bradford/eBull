@@ -44,7 +44,7 @@ from pathlib import Path
 from app.config import DEV_LIKE_ENVS, settings
 from app.security.master_key import resolve_data_dir
 from app.system.git_identity import app_tree_hash
-from app.system.served_build import SIDECAR_FILENAME
+from app.system.served_build import sidecar_path
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ def probe(base_url: str, path: str, timeout_s: float) -> ProbeResult:
 def read_sidecar(data_dir: Path) -> dict[str, object] | None:
     """Load the served-build sidecar, or ``None`` if absent/unreadable/not JSON."""
     try:
-        return json.loads((data_dir / SIDECAR_FILENAME).read_text(encoding="utf-8"))
+        return json.loads(sidecar_path(data_dir).read_text(encoding="utf-8"))
     except Exception:
         return None
 

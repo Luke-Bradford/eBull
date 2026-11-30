@@ -259,3 +259,31 @@ recur, which is wall-clock, not work. ⚠ And one dump may not be enough:
 idle loop, and a native blocker shows no Python frame at all. Slice 2 is the
 diagnosis and starts from whatever the first dump does show — including, per §2,
 the reload **parent's** stack, which nothing has ever captured.
+
+## First dump review, and one record per checkout (2026-11-30)
+
+The shared dump file held 161 thread dumps by 2026-11-30. None of them shows the
+wedge:
+
+- In all 161 the event-loop thread is idle in the loop's C code (the top Python
+  frame is the stdlib asyncio runner, nothing above it), and no AnyIO worker
+  thread is busy. So the blocking frame still cannot be named.
+- **105 of the 161 came from seat-worktree APIs**, not the dev API on `:8000`.
+
+⛔ The cause of the second point is a detector defect. Every API on the machine
+shares one data dir, and each seat's app pane serves its own worktree on its own
+port. With one shared sidecar, the `:8000` probe read whichever API booted last.
+It then compared that checkout's `app_tree` with the main checkout's (a false
+STALE or a false fresh), and on a hang it signalled the seat's pid. The next
+real wedge would have dumped the wrong process.
+
+The sidecar and the dump file are now named per checkout:
+`api_served_build.<key>.json` and `api_faulthandler.<key>.log`, where `<key>` is
+the first 12 hex digits of the SHA-256 of the checkout root
+(`served_build.sidecar_path` / `served_build.dump_path`). The prober runs from
+the same checkout as the API it probes, so it reads that API's own record.
+Test: `test_sidecar_is_scoped_to_the_checkout`.
+
+The old shared `api_served_build.json` and `api_faulthandler.log` are no longer
+written or read; they can be deleted. The ticket's acceptance (a dump of a real
+wedge, naming the blocking frame) is still open and waits for a recurrence.

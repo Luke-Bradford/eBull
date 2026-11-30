@@ -29,6 +29,7 @@ feature must never be able to fail a boot.
 from __future__ import annotations
 
 import faulthandler
+import hashlib
 import json
 import logging
 import os
@@ -41,12 +42,36 @@ from pathlib import Path
 from typing import IO, Any
 
 from app.security.master_key import resolve_data_dir
-from app.system.git_identity import app_tree_hash, head_commit, is_dirty
+from app.system.git_identity import REPO_ROOT, app_tree_hash, head_commit, is_dirty
 
 logger = logging.getLogger(__name__)
 
-SIDECAR_FILENAME = "api_served_build.json"
-DUMP_FILENAME = "api_faulthandler.log"
+SIDECAR_STEM = "api_served_build"
+DUMP_STEM = "api_faulthandler"
+
+
+def _checkout_key() -> str:
+    """Short, stable name for the checkout this code was imported from.
+
+    ⚠ The data dir is shared by every API on the machine, and each seat's app
+    pane serves its own worktree on its own port. With one shared sidecar the
+    ``:8000`` probe read whichever API booted last — judging freshness against
+    the wrong checkout and, on a hang, signalling a seat's pid. 105 of the first
+    161 captured dumps were seat APIs. The prober runs from the same checkout as
+    the API it probes, so keying by checkout pairs each probe with its worker.
+    """
+    return hashlib.sha256(str(REPO_ROOT).encode("utf-8")).hexdigest()[:12]
+
+
+def sidecar_path(data_dir: Path) -> Path:
+    """This checkout's served-build record inside ``data_dir``."""
+    return data_dir / f"{SIDECAR_STEM}.{_checkout_key()}.json"
+
+
+def dump_path(data_dir: Path) -> Path:
+    """This checkout's thread-dump file inside ``data_dir``."""
+    return data_dir / f"{DUMP_STEM}.{_checkout_key()}.log"
+
 
 # ``faulthandler`` keeps writing to whatever fd it was handed. CPython holds a
 # strong reference to the file object, so this global is NOT about garbage
@@ -76,8 +101,8 @@ def started_at() -> datetime:
     return _started_at
 
 
-def _register_faulthandler(dump_path: Path) -> bool:
-    """Point ``SIGUSR1`` at a thread dump in ``dump_path``. Never raises.
+def _register_faulthandler(target: Path) -> bool:
+    """Point ``SIGUSR1`` at a thread dump in ``target``. Never raises.
 
     ⚠ POSIX only. ``faulthandler.register`` does not exist on Windows and
     neither does ``SIGUSR1``; ``.vscode/tasks.json`` carries a pwsh arm, so the
@@ -92,8 +117,8 @@ def _register_faulthandler(dump_path: Path) -> bool:
         logger.info("served_build: SIGUSR1 thread dumps unavailable on this platform")
         return False
     try:
-        dump_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = dump_path.open("ab", buffering=0)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handle = target.open("ab", buffering=0)
         faulthandler.register(signal.SIGUSR1, file=handle, all_threads=True, chain=False)
     except Exception:
         logger.warning("served_build: could not register SIGUSR1 thread dump", exc_info=True)
@@ -111,7 +136,7 @@ def build_record(*, data_dir: Path, faulthandler_ready: bool) -> dict[str, Any]:
         "dirty": is_dirty(),
         "started_at": _started_at.isoformat(),
         "executable": sys.executable,
-        "dump_path": str(data_dir / DUMP_FILENAME),
+        "dump_path": str(dump_path(data_dir)),
         "faulthandler": faulthandler_ready,
     }
 
@@ -164,7 +189,7 @@ def register_dump_handler(data_dir: Path | None = None) -> bool:
     """
     try:
         resolved = data_dir if data_dir is not None else resolve_data_dir()
-        return _register_faulthandler(resolved / DUMP_FILENAME)
+        return _register_faulthandler(dump_path(resolved))
     except Exception:
         logger.warning("served_build: could not register the thread-dump handler", exc_info=True)
         return False
@@ -179,7 +204,7 @@ def publish_identity(data_dir: Path | None = None, *, faulthandler_ready: bool =
     try:
         resolved = data_dir if data_dir is not None else resolve_data_dir()
         record = build_record(data_dir=resolved, faulthandler_ready=faulthandler_ready)
-        _write_sidecar(resolved / SIDECAR_FILENAME, record)
+        _write_sidecar(sidecar_path(resolved), record)
     except Exception:
         logger.warning("served_build: could not publish served-build sidecar", exc_info=True)
         return None

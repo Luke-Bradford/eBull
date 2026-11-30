@@ -30,7 +30,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport
 
 from app.system import served_build
-from app.system.api_wedge_probe import _parse_etime, dump_threads, freshness, probe
+from app.system.api_wedge_probe import _parse_etime, dump_threads, freshness, probe, read_sidecar
 from app.system.git_identity import WATCHED_SUBTREE, app_tree_hash, head_commit, is_dirty
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -93,12 +93,35 @@ def test_activate_writes_a_complete_sidecar(tmp_path) -> None:
     record = served_build.activate(tmp_path)
     assert record is not None
 
-    on_disk = json.loads((tmp_path / served_build.SIDECAR_FILENAME).read_text(encoding="utf-8"))
+    on_disk = json.loads(served_build.sidecar_path(tmp_path).read_text(encoding="utf-8"))
     assert on_disk == record
     assert on_disk["pid"] == os.getpid()
     assert on_disk["app_tree"] == app_tree_hash()
-    assert on_disk["dump_path"] == str(tmp_path / served_build.DUMP_FILENAME)
+    assert on_disk["dump_path"] == str(served_build.dump_path(tmp_path))
     assert isinstance(on_disk["faulthandler"], bool)
+
+
+def test_sidecar_is_scoped_to_the_checkout(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A seat-worktree API booting later must not replace the dev API's record.
+
+    Every API shares one data dir, and each seat's app pane serves its own
+    worktree on its own port. With one shared sidecar the ``:8000`` probe read
+    whichever API booted last: it judged freshness against the wrong checkout
+    and, on a hang, signalled a seat's pid. 105 of the first 161 captured dumps
+    were seat APIs for that reason.
+    """
+    ours = served_build.activate(tmp_path)
+    assert ours is not None
+
+    # A worker from another checkout publishes into the same data dir, later.
+    monkeypatch.setattr(served_build, "REPO_ROOT", tmp_path / "other-worktree", raising=False)
+    monkeypatch.setattr(served_build.os, "getpid", lambda: 1)
+    theirs = served_build.publish_identity(tmp_path)
+    assert theirs is not None and theirs["pid"] == 1
+    monkeypatch.undo()
+
+    assert read_sidecar(tmp_path) == ours
+    assert theirs["dump_path"] != ours["dump_path"]
 
 
 def test_activate_never_raises_on_an_unwritable_data_dir(tmp_path) -> None:
@@ -114,7 +137,7 @@ def test_sigusr1_appends_a_thread_dump(tmp_path) -> None:
     record = served_build.activate(tmp_path)
     assert record is not None and record["faulthandler"] is True
 
-    dump = tmp_path / served_build.DUMP_FILENAME
+    dump = served_build.dump_path(tmp_path)
     os.kill(os.getpid(), signal.SIGUSR1)
 
     deadline = time.monotonic() + 5.0
