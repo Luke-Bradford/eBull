@@ -13,6 +13,7 @@ from app.services.fundamentals import (
     _fact_period_ended_by_filing,
     _is_plausible_fiscal_year,
     _per_share_value_is_representable,
+    _q4_on_fy_basis,
     _resolve_period_fiscal_year,
 )
 
@@ -2897,3 +2898,161 @@ class TestShareCountCoverBracket3922:
         [row] = [p for p in _derive_periods_from_facts([*q1, *q2, stray]) if p.period_type == "Q2"]
         assert row.period_end_date == date(2026, 7, 20)
         assert row.shares_outstanding == Decimal("29000000")
+
+
+class TestQ4OnFyFilingBasis3914:
+    """#3914: a derived Q4 is FY minus the nine-month YTD on the FY filing's basis, not FY minus the stored quarters.
+
+    The stored quarters are as first filed. When the 10-K's FY is restated (a reverse merger, a correction) or a stored
+    quarter is mis-scaled, FY − Q1 − Q2 − Q3 puts the whole difference into Q4 (BBT, MCHB, DHX, SNWV, SMID on dev).
+    """
+
+    @staticmethod
+    def _quarters(q2: str = "30") -> list[FactRow]:
+        return [
+            _fact(
+                concept="NetIncomeLoss",
+                fiscal_period=fp,
+                fiscal_year=2025,
+                val=Decimal(v),
+                period_end=end,
+                period_start=start,
+                accession_number=f"q-{fp}",
+            )
+            for fp, v, start, end in (
+                ("Q1", "20", "2025-01-01", "2025-03-31"),
+                ("Q2", q2, "2025-04-01", "2025-06-30"),
+                ("Q3", "-50", "2025-07-01", "2025-09-30"),
+            )
+        ]
+
+    @staticmethod
+    def _fy(val: str = "90", accession: str = "10k") -> FactRow:
+        return _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="FY",
+            fiscal_year=2025,
+            val=Decimal(val),
+            period_end="2025-12-31",
+            period_start="2025-01-01",
+            form_type="10-K",
+            accession_number=accession,
+            filed_date="2026-03-02",
+        )
+
+    @staticmethod
+    def _q4(periods: list[PeriodRow]) -> PeriodRow:
+        return next(p for p in periods if p.period_type == "Q4")
+
+    def test_the_10k_own_q4_fact_wins_over_fy_minus_stored_quarters(self) -> None:
+        # BBT's shape: the 10-K tags its Q4 (fp=FY, 91 days); the stored quarters are the pre-merger first filings.
+        own_q4 = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="FY",
+            fiscal_year=2025,
+            val=Decimal("53"),
+            period_end="2025-12-31",
+            period_start="2025-10-01",
+            form_type="10-K",
+            accession_number="10k",
+            filed_date="2026-03-02",
+        )
+        periods = _derive_periods_from_facts([*self._quarters(), self._fy(), own_q4])
+        assert self._q4(periods).net_income == Decimal("53")  # not 90 − (20 + 30 − 50) = 90
+
+    def test_fy_minus_the_nine_month_fact_filed_with_or_before_the_fy(self) -> None:
+        # SMID's shape: the stored Q2 is mis-scaled (0.03 for 30); the Q3 10-Q's nine-month fact is right.
+        nine = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="Q3",
+            fiscal_year=2025,
+            val=Decimal("10"),
+            period_end="2025-09-30",
+            period_start="2025-01-01",
+            accession_number="q-Q3",
+        )
+        # A later 10-Q recasts the nine months on a basis the FY does not share (MCHB): it must not be used.
+        recast = replace(nine, val=Decimal("40"), accession_number="q-2026-Q3", filed_date=date(2026, 11, 6))
+        periods = _derive_periods_from_facts([*self._quarters(q2="0.03"), self._fy(), nine, recast])
+        assert self._q4(periods).net_income == Decimal("80")  # 90 − 10
+
+    def test_without_a_filing_figure_q4_stays_fy_minus_the_quarters(self) -> None:
+        periods = _derive_periods_from_facts([*self._quarters(), self._fy()])
+        assert self._q4(periods).net_income == Decimal("90")  # 90 − (20 + 30 − 50)
+
+    def test_a_nine_month_fact_older_than_an_amended_quarter_is_not_used(self) -> None:
+        # LWLG's shape: a 10-Q/A restates Q2 after the Q3 10-Q, so that 10-Q's nine months sit on the old basis.
+        quarters = self._quarters()
+        amended_q2 = replace(quarters[1], val=Decimal("25"), accession_number="q2-a", filed_date=date(2026, 1, 20))
+        nine = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="Q3",
+            fiscal_year=2025,
+            val=Decimal("0"),
+            period_end="2025-09-30",
+            period_start="2025-01-01",
+            accession_number="q-Q3",
+        )
+        periods = _derive_periods_from_facts([*quarters, amended_q2, self._fy(), nine])
+        assert self._q4(periods).net_income == Decimal("95")  # 90 − (20 + 25 − 50), not 90 − 0
+
+    def test_a_mis_stamped_later_quarter_does_not_block_the_nine_month_fact(self) -> None:
+        # ORCL's shape: next year's Q1 10-Q is stamped with this fiscal year, so its row stands in as "Q1".
+        quarters = self._quarters()
+        next_q1 = replace(
+            quarters[0],
+            val=Decimal("70"),
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 3, 31),
+            accession_number="q1-next",
+            filed_date=date(2026, 5, 8),
+        )
+        nine = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="Q3",
+            fiscal_year=2025,
+            val=Decimal("10"),
+            period_end="2025-09-30",
+            period_start="2025-01-01",
+            accession_number="q-Q3",
+        )
+        periods = _derive_periods_from_facts([*quarters[1:], next_q1, self._fy(), nine])
+        assert self._q4(periods).net_income == Decimal("80")  # 90 − 10, not 90 − (70 + 30 − 50)
+
+    def test_two_different_own_q4_values_are_not_used(self) -> None:
+        # The 10-K tags two quarter-length values ending at FY end: no basis to pick one, so the rule falls through.
+        own_q4 = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="FY",
+            fiscal_year=2025,
+            val=Decimal("53"),
+            period_end="2025-12-31",
+            period_start="2025-10-01",
+            form_type="10-K",
+            accession_number="10k",
+            filed_date="2026-03-02",
+        )
+        other = replace(own_q4, val=Decimal("54"))
+        periods = _derive_periods_from_facts([*self._quarters(), self._fy(), other, own_q4])
+        assert self._q4(periods).net_income == Decimal("90")  # FY − ΣQ, not the first-listed own fact
+        same = replace(own_q4)
+        periods = _derive_periods_from_facts([*self._quarters(), self._fy(), same, own_q4])
+        assert self._q4(periods).net_income == Decimal("53")  # duplicates of one value still count
+
+    def test_fy_and_nine_month_operands_must_have_their_own_durations(self) -> None:
+        # A fact used as FY that is not a year long gives no nine-month operand, even with a same-start fact
+        # ending one quarter before it.
+        short_fy = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="FY",
+            val=Decimal("90"),
+            period_start="2025-06-01",
+            period_end="2025-12-31",
+            accession_number="10k",
+            filed_date="2026-03-02",
+        )
+        same_start = replace(short_fy, val=Decimal("10"), period_end=date(2025, 9, 30), accession_number="q-Q3")
+        assert _q4_on_fy_basis(short_fy, [short_fy, same_start], date.min) is None
+        nine = replace(same_start, period_start=date(2025, 1, 1))
+        fy = replace(short_fy, period_start=date(2025, 1, 1))
+        assert _q4_on_fy_basis(fy, [fy, nine], date.min) == Decimal("80")
