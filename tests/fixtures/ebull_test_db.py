@@ -429,6 +429,8 @@ _PLANNER_TABLES: tuple[str, ...] = (
     "instrument_symbol_history",
     "ingest_backfill_queue",
     "filing_raw_documents",
+    # #2774 — append-only receipts; no FK, so the closure cannot reach it.
+    "filing_processing_receipts",
     "data_reconciliation_findings",
     "data_reconciliation_runs",
     "cik_raw_documents",

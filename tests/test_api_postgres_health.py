@@ -391,3 +391,49 @@ class TestDbDownReturns503:
                 headers={"Authorization": f"Bearer {self._VALID_TOKEN}"},
             )
         assert resp.status_code == 503, resp.text
+
+
+def test_raw_payload_by_kind_passthrough() -> None:
+    # #2774 — per-kind raw-payload size and 7-day growth reach the endpoint.
+    from app.services.postgres_health import RawPayloadKindSize
+
+    kinds = [
+        RawPayloadKindSize(
+            document_kind="infotable_13f",
+            retention_class="re-read",
+            live_rows=10,
+            swept_rows=2,
+            logical_bytes=5_000_000,
+            physical_bytes=1_000_000,
+            fetched_7d_logical_bytes=40_000,
+        )
+    ]
+    with patch(
+        "app.services.postgres_health.collect_postgres_health",
+        return_value=_snapshot(raw_payload_relation_bytes=27 * 1024**3, raw_payload_by_kind=kinds),
+    ):
+        resp = client.get("/system/postgres-health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["raw_payload_relation_bytes"] == 27 * 1024**3
+    assert body["raw_payload_by_kind"] == [
+        {
+            "document_kind": "infotable_13f",
+            "retention_class": "re-read",
+            "live_rows": 10,
+            "swept_rows": 2,
+            "logical_bytes": 5_000_000,
+            "physical_bytes": 1_000_000,
+            "fetched_7d_logical_bytes": 40_000,
+        }
+    ]
+
+
+def test_raw_payload_by_kind_null_when_probe_failed() -> None:
+    with patch(
+        "app.services.postgres_health.collect_postgres_health",
+        return_value=_snapshot(raw_payload_by_kind=None, metric_errors=["raw_payload_by_kind: QueryCanceled"]),
+    ):
+        resp = client.get("/system/postgres-health")
+    assert resp.status_code == 200
+    assert resp.json()["raw_payload_by_kind"] is None
