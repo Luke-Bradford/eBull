@@ -56,10 +56,14 @@ from psycopg.types.json import Jsonb
 
 from app.providers.concurrent_fetch import FetchOutcome, fetch_document_texts_classified
 from app.services import raw_filings
-from app.services.filings import reconcile_mislinked_ownership_filing_events
+from app.services.filings import (
+    delete_foreign_ownership_filing_events,
+    reconcile_mislinked_ownership_filing_events,
+)
 from app.services.ownership_observations import (
     record_insider_observation,
     refresh_insiders_current,
+    tombstone_insider_observations_for_accession,
     tombstone_non_sibling_insider_observations,
 )
 from app.services.sec_identity import resolve_insider_writer_routing
@@ -1445,6 +1449,20 @@ def upsert_filing(
     # lock auto-releases at each accession's row boundary on all paths.
     raw_filings.acquire_filing_accession_write_lock(conn, accession_number)
 
+    if routing.is_foreign:
+        retire_foreign_insider_filing(
+            conn,
+            discovery_instrument_id=instrument_id,
+            accession_number=accession_number,
+            document_type=parsed.document_type or _TOMBSTONE_DOC_TYPE,
+            primary_document_url=primary_document_url,
+            parser_version=_PARSER_VERSION,
+            issuer_cik=parsed.issuer_cik,
+            issuer_name=parsed.issuer_name,
+            issuer_trading_symbol=parsed.issuer_trading_symbol,
+        )
+        return
+
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -2742,6 +2760,86 @@ def _write_tombstone(
                 _PARSER_VERSION,
             ),
         )
+
+
+def retire_foreign_insider_filing(
+    conn: psycopg.Connection[Any],
+    *,
+    discovery_instrument_id: int,
+    accession_number: str,
+    document_type: str,
+    primary_document_url: str,
+    parser_version: int,
+    issuer_cik: str | None,
+    issuer_name: str | None,
+    issuer_trading_symbol: str | None,
+) -> None:
+    """#3854 — keep a foreign Form 3/4/5 off every instrument.
+
+    A Form 3/4/5 reports holdings or transactions in the ISSUER's securities.
+    When the issuer is outside the universe (``routing.is_foreign``: BofA's
+    Form 4 on a muni trust, found in BofA's own submissions feed) the filing
+    belongs to no instrument we hold. Shared by the Form 4/5 and Form 3
+    writers; the caller holds the accession write lock.
+
+    Leaves one ``insider_filings`` tombstone that keeps the issuer identity
+    (the audit trail, and the row the legacy candidate selectors and the
+    filing_events guard key on). Removes the accession's child rows, soft-
+    deletes its live observations (refreshing ``_current`` for each affected
+    instrument) and drops its ownership filing_events bindings.
+    """
+    logger.info(
+        "insider writer (#3854): accession=%s issuer CIK %s (%s) is outside the universe; "
+        "not attributed to discovery instrument %s",
+        accession_number,
+        issuer_cik,
+        issuer_name,
+        discovery_instrument_id,
+    )
+    with conn.cursor() as cur:
+        # insider_initial_holdings has no FK to insider_filings, so every
+        # child table is cleared explicitly rather than by cascade.
+        for table in (
+            "insider_transactions",
+            "insider_transaction_footnotes",
+            "insider_form4_holdings",
+            "insider_initial_holdings",
+            "insider_filers",
+        ):
+            cur.execute(f"DELETE FROM {table} WHERE accession_number = %s", (accession_number,))  # noqa: S608 — fixed table names
+        cur.execute(
+            """
+            INSERT INTO insider_filings (
+                accession_number, instrument_id, document_type,
+                issuer_cik, issuer_name, issuer_trading_symbol,
+                primary_document_url, parser_version, is_tombstone
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE)
+            ON CONFLICT (accession_number) DO UPDATE SET
+                instrument_id         = EXCLUDED.instrument_id,
+                document_type         = EXCLUDED.document_type,
+                issuer_cik            = EXCLUDED.issuer_cik,
+                issuer_name           = EXCLUDED.issuer_name,
+                issuer_trading_symbol = EXCLUDED.issuer_trading_symbol,
+                primary_document_url  = EXCLUDED.primary_document_url,
+                parser_version        = EXCLUDED.parser_version,
+                is_tombstone          = TRUE
+            """,
+            (
+                accession_number,
+                discovery_instrument_id,
+                document_type,
+                issuer_cik,
+                issuer_name,
+                issuer_trading_symbol,
+                primary_document_url,
+                parser_version,
+            ),
+        )
+    # Refreshed here even under a caller's ``refresh_current=False``: a bulk
+    # replay batch-refreshes only the issuer siblings it wrote, never these.
+    for stale_iid in tombstone_insider_observations_for_accession(conn, source_accession=accession_number):
+        refresh_insiders_current(conn, instrument_id=stale_iid)
+    delete_foreign_ownership_filing_events(conn, accession_number=accession_number)
 
 
 # ---------------------------------------------------------------------

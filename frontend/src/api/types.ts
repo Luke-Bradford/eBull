@@ -2983,6 +2983,30 @@ export interface StrategyOverview {
    * ⚠ Advisory: the transaction re-checks everything, so a stale page gets a 409. */
   next_operator_action: StrategyOperatorAction | null;
   next_operator_action_refusals: string[];
+  /** Where this version is proven to work and when it abstains (#2508).
+   *  ⚠ Research only: never an allocation control. */
+  operating_domain: StrategyOperatingDomain;
+}
+
+/** Source: `app/services/strategy_operating_domain.py` via `GET /strategies/overview`.
+ *
+ * `proven_cohorts` lists only declared cohorts that stayed economically positive in
+ * two walk-forward folds and a later untouched or prospective interval. No such
+ * evidence is stored yet, so today every card is `not_proven` with
+ * `no_stored_cohort_evidence`. Decision counts are point-in-time decision contexts
+ * for the current scan version; `abstention_conditions` counts decisions refused
+ * for each named missing input (one decision can carry several). */
+export interface StrategyOperatingDomain {
+  status: "proven" | "not_proven";
+  not_proven_reason: "no_stored_cohort_evidence" | "no_cohort_stable" | null;
+  /** `all` for the whole population, else `dimension=value|...`. */
+  proven_cohorts: string[];
+  failed_cohorts: { cohort: string; refusals: string[] }[];
+  decisions_recorded: number;
+  eligible_decisions: number;
+  refused_decisions: number;
+  abstention_conditions: { reason: string; decision_count: number }[];
+  research_only: true;
 }
 
 export type StrategyOperatorAction =

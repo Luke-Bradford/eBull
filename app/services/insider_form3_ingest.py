@@ -51,6 +51,7 @@ from app.services.insider_transactions import (
     form4_title_match,
     lookup_sec_filed_at,
     parse_form_3_xml,
+    retire_foreign_insider_filing,
 )
 from app.services.ownership_observations import (
     record_insider_observation,
@@ -135,6 +136,19 @@ def upsert_form_3_filing(
             routing.sibling_instrument_ids,
             entity_instrument_id,
         )
+    if routing.is_foreign:
+        retire_foreign_insider_filing(
+            conn,
+            discovery_instrument_id=instrument_id,
+            accession_number=accession_number,
+            document_type=parsed.document_type or "3",
+            primary_document_url=primary_document_url,
+            parser_version=_FORM3_PARSER_VERSION,
+            issuer_cik=parsed.issuer_cik,
+            issuer_name=parsed.issuer_name,
+            issuer_trading_symbol=parsed.issuer_trading_symbol,
+        )
+        return
 
     with conn.cursor() as cur:
         cur.execute(

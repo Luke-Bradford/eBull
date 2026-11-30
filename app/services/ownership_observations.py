@@ -1139,6 +1139,32 @@ def tombstone_non_sibling_insider_observations(
         return sorted({int(r[0]) for r in cur.fetchall()})
 
 
+def tombstone_insider_observations_for_accession(
+    conn: psycopg.Connection[Any],
+    *,
+    source_accession: str,
+) -> list[int]:
+    """#3854 — soft-delete EVERY live insider observation of an accession.
+
+    For a foreign insider filing (issuer outside the universe) no instrument
+    may carry its rows. Same ``known_to`` tombstone as
+    :func:`tombstone_non_sibling_insider_observations`; the caller refreshes
+    ``_current`` for every returned instrument.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE ownership_insiders_observations
+            SET known_to = NOW()
+            WHERE source_accession = %(acc)s
+              AND known_to IS NULL
+            RETURNING instrument_id
+            """,
+            {"acc": source_accession},
+        )
+        return sorted({int(r[0]) for r in cur.fetchall()})
+
+
 # ---------------------------------------------------------------------------
 # Institutions — record + refresh (#840.B)
 # ---------------------------------------------------------------------------

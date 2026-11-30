@@ -132,6 +132,16 @@ def test_a_reason_code_nobody_has_classified_still_alerts() -> None:
     assert _one(_streak(refusals=2, reason="some_refusal_shipped_next_year")).is_alerting is True
 
 
+def test_a_changed_basis_alerts_on_its_first_refusal() -> None:
+    """#3615: a split changed the position's basis, so every retry sends the same stale levels.
+
+    Nothing short of an operator rescaling the levels closes it, so it alerts at once."""
+    assert refusal_budget_for("basis_changed") == 1
+    assert _one(_streak(refusals=1, reason="basis_changed")).is_alerting is True
+    assert refusal_budget_for("basis_unknown") == 1
+    assert _one(_streak(refusals=1, reason="basis_unknown")).is_alerting is True
+
+
 def test_a_present_but_wrong_stop_still_alerts_because_the_streak_is_the_witness() -> None:
     """⛔ The handoff design's second conjunct, falsified.
 

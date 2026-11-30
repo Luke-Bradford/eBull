@@ -138,6 +138,14 @@ from app.services.strategy_monitoring import (
     load_owned_pnl,
     pool_owned_pnl_by_strategy,
 )
+from app.services.strategy_operating_domain import (
+    EMPTY_COUNTS,
+    DecisionContextCounts,
+    DomainStatus,
+    NotProvenReason,
+    derive_operating_domain,
+    load_decision_context_counts,
+)
 from app.services.strategy_operator_promotion import (
     EvidenceRow,
     OperatorAction,
@@ -534,6 +542,40 @@ class WalkForwardSplit(BaseModel):
     unavailable_reason: SplitUnavailableReason | None
 
 
+class AbstentionConditionView(BaseModel):
+    #: A named input the candidate refused without, e.g. ``as_traded_price_basis``.
+    reason: str
+    decision_count: int
+
+
+class FailedCohortView(BaseModel):
+    #: ``all`` for the unpooled population, else ``dimension=value|...``.
+    cohort: str
+    refusals: list[str]
+
+
+class StrategyOperatingDomainView(BaseModel):
+    """Where this version is proven to work and when it abstains (#2508).
+
+    Source: ``app/services/strategy_operating_domain.py``. Proven cohorts come
+    only from stored two-fold-plus-untouched stability evidence; none is stored
+    yet, so every card reads ``not_proven`` / ``no_stored_cohort_evidence``.
+    Decision counts are on the SCAN basis, from ``strategy_decision_contexts``.
+
+    ⚠ RESEARCH ONLY: never read by ``allocation_ready`` or ``allocation_refusals``.
+    """
+
+    status: DomainStatus
+    not_proven_reason: NotProvenReason | None
+    proven_cohorts: list[str]
+    failed_cohorts: list[FailedCohortView]
+    decisions_recorded: int
+    eligible_decisions: int
+    refused_decisions: int
+    abstention_conditions: list[AbstentionConditionView]
+    research_only: Literal[True] = True
+
+
 class StrategyOverview(BaseModel):
     strategy_id: str
     strategy_version: str
@@ -571,6 +613,7 @@ class StrategyOverview(BaseModel):
     #: the transaction stays authoritative and a stale page gets a 409 to render.
     next_operator_action: OperatorAction | None
     next_operator_action_refusals: list[str]
+    operating_domain: StrategyOperatingDomainView
 
 
 class StrategyAttributionView(BaseModel):
@@ -2427,6 +2470,27 @@ def build_prior_versions(
     return by_strategy
 
 
+def _operating_domain_view(counts: DecisionContextCounts) -> StrategyOperatingDomainView:
+    # No producer stores cohort stability evidence yet, so no verdicts are
+    # passed: the domain reads `no_stored_cohort_evidence` rather than a guess.
+    domain = derive_operating_domain((), counts)
+    return StrategyOperatingDomainView(
+        status=domain.status,
+        not_proven_reason=domain.not_proven_reason,
+        proven_cohorts=list(domain.proven_cohorts),
+        failed_cohorts=[
+            FailedCohortView(cohort=item.cohort, refusals=list(item.refusals)) for item in domain.failed_cohorts
+        ],
+        decisions_recorded=domain.decisions_recorded,
+        eligible_decisions=domain.eligible_decisions,
+        refused_decisions=domain.refused_decisions,
+        abstention_conditions=[
+            AbstentionConditionView(reason=item.reason, decision_count=item.decision_count)
+            for item in domain.abstention_conditions
+        ],
+    )
+
+
 @router.get("/overview", response_model=StrategyOverviewResponse)
 def get_strategy_overview(
     conn: psycopg.Connection[object] = Depends(get_conn),
@@ -2525,6 +2589,8 @@ def get_strategy_overview(
     # Current versions only: a strategy_version is a rule set, so pooling two
     # would average two arithmetics into one rate (#2670's lesson).
     fire_rate_by_strategy = load_fire_rate(conn, versions=scan_version_values)
+    # Scan basis: a decision context hangs off `strategy_signals`.
+    decision_counts = load_decision_context_counts(conn, versions=scan_versions)
     # ⚠⚠ THE DEPLOYMENT VERSIONS STAY IN THE FILTER. The per-strategy card
     # below still pools owned P&L over every deployed version, including retired
     # ones. Dropping them would not raise: a missing key defaults to
@@ -2878,6 +2944,9 @@ def get_strategy_overview(
                 allocation_refusals=allocation_refusals,
                 next_operator_action=next_operator_action,
                 next_operator_action_refusals=list(next_operator_action_refusals),
+                operating_domain=_operating_domain_view(
+                    decision_counts.get((strategy_id, scan_versions[strategy_id]), EMPTY_COUNTS)
+                ),
             )
         )
     reserved_total = (

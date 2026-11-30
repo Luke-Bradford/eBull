@@ -2865,6 +2865,44 @@ class TestReservedLaneSchedulerExecutors:
             "the connection budget and must be reviewed against it (dev: usable 27, demand 27)"
         )
 
+    def test_an_etoro_outage_cannot_hold_the_quote_lane_past_the_halt_feed_slack(self) -> None:
+        """#3189 finding 2 — the slack must cover the peers' COMBINED hold, not one peer.
+
+        The peers serialise, so a halt-feed fire can wait for every body ahead of it.
+        Healthy bodies fit (30 d on dev: ``quotes_refresh`` max 89 s, the core quote job
+        24 s). An eToro 5xx outage did not: ``quotes_refresh`` retried all 28 chunks and
+        held the permit 286 s, and the halt feed waited 175 s behind it (2026-11-22).
+
+        This pins the outage half from constants: the breaker's chunk count times one
+        chunk's retry backoff, charged once for EACH eToro peer, must leave room in the
+        slack. ⚠ It counts backoff sleeps, not request latency, and a transport TIMEOUT
+        outage costs up to 30 s per attempt: that residual is stated at
+        ``_RATES_CONSECUTIVE_FAILURE_LIMIT``, not hidden here.
+        """
+        from app.providers.implementations.etoro import _RATES_CONSECUTIVE_FAILURE_LIMIT
+        from app.providers.resilient_client import _DEFAULT_BACKOFF
+        from app.services.strategy_core_preflight import CORE_MAX_HALT_FEED_AGE_SECONDS
+        from app.workers.scheduler import (
+            JOB_CORE_CANDIDATE_QUOTE_REFRESH,
+            JOB_QUOTES_REFRESH,
+            JOB_STRATEGY_HALT_FEED_REFRESH,
+            SCHEDULED_JOBS,
+        )
+
+        job = next(j for j in SCHEDULED_JOBS if j.name == JOB_STRATEGY_HALT_FEED_REFRESH)
+        assert job.cadence.interval_minutes is not None
+        slack = CORE_MAX_HALT_FEED_AGE_SECONDS - job.cadence.interval_minutes * 60
+        etoro_peers = [
+            name
+            for name in (JOB_QUOTES_REFRESH, JOB_CORE_CANDIDATE_QUOTE_REFRESH)
+            if runtime.execution_lane_for(name) == runtime.execution_lane_for(JOB_STRATEGY_HALT_FEED_REFRESH)
+        ]
+        outage_hold = len(etoro_peers) * _RATES_CONSECUTIVE_FAILURE_LIMIT * sum(_DEFAULT_BACKOFF)
+        assert outage_hold < slack / 2, (
+            f"an eToro outage can hold the quote lane for {outage_hold}s of backoff alone, which "
+            f"leaves under half of the {slack}s halt-feed slack for request latency"
+        )
+
     def test_the_core_quote_grace_cannot_reach_the_next_fire(self) -> None:
         """DERIVED from the interval, so a re-cadence cannot leave it overlapping.
 

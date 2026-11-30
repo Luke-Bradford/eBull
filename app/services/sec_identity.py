@@ -131,11 +131,19 @@ class InsiderWriterRouting:
     non-empty sibling set: the filing was discovered via the reporting
     OWNER's EDGAR stream (a Form 4 for BAC surfacing in Berkshire's
     submissions feed) and must not bind to the owner's instrument.
+
+    ``is_foreign`` (#3854) — TRUE when the issuer CIK is valid but maps to no
+    in-universe instrument, the discovery instrument has an SEC CIK of its
+    own, and the issuer CIK is not one of its historical CIKs: the discovery instrument's company filed as a reporting
+    owner of ANOTHER issuer (BofA's Form 4 on a muni trust). A Form 3/4/5
+    reports a transaction in the issuer's securities, so the filing belongs
+    to no instrument we hold and nothing may be written under the filer.
     """
 
     entity_instrument_id: int
     sibling_instrument_ids: list[int]
     is_mislink: bool
+    is_foreign: bool = False
 
 
 def pick_entity_instrument(
@@ -178,9 +186,11 @@ def resolve_insider_writer_routing(
 ) -> InsiderWriterRouting:
     """Resolve the #828 PR-1 writer routing for one parsed insider filing.
 
-    Fail-open on unusable CIKs (missing / non-numeric / no in-universe
-    sibling): the discovery linkage is preserved exactly as pre-#828 —
-    the 24.7k-row unroutable cohort keeps today's behaviour.
+    Fail-open on a missing or non-numeric issuer CIK: the discovery linkage
+    is preserved. A valid issuer CIK with no in-universe sibling is foreign
+    (#3854) when the discovery instrument has an SEC CIK of its own and the
+    issuer CIK is not one of its historical CIKs (``instrument_cik_history``);
+    otherwise the discovery linkage is kept.
     """
     cik = (issuer_cik or "").strip()
     if not cik:
@@ -189,15 +199,38 @@ def resolve_insider_writer_routing(
         siblings = siblings_for_issuer_cik(conn, cik)
     except ValueError:
         return InsiderWriterRouting(int(discovery_instrument_id), [], False)
-    if not siblings or int(discovery_instrument_id) in siblings:
+    if siblings and int(discovery_instrument_id) in siblings:
         return InsiderWriterRouting(int(discovery_instrument_id), siblings, False)
     history = _history_instruments_for_cik(conn, cik)
+    if not siblings:
+        is_foreign = int(discovery_instrument_id) not in history and _has_sec_cik(conn, discovery_instrument_id)
+        return InsiderWriterRouting(int(discovery_instrument_id), [], False, is_foreign)
     entity, is_mislink = pick_entity_instrument(
         discovery_instrument_id=discovery_instrument_id,
         sibling_instrument_ids=siblings,
         history_instrument_ids=history,
     )
     return InsiderWriterRouting(entity, siblings, is_mislink)
+
+
+def _has_sec_cik(conn: psycopg.Connection[Any], instrument_id: int) -> bool:
+    """Whether the instrument has any SEC CIK of its own (#3854).
+
+    A filing is foreign only when the discovery instrument has an SEC identity
+    that differs from the issuer's; without one there is nothing to compare.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM external_identifiers
+                WHERE provider = 'sec' AND identifier_type = 'cik' AND instrument_id = %s
+            )
+            """,
+            (int(instrument_id),),
+        )
+        row = cur.fetchone()
+    return bool(row and row[0])
 
 
 def _history_instruments_for_cik(conn: psycopg.Connection[Any], cik: str) -> list[int]:
