@@ -24,6 +24,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from app.providers.implementations.sec_def14a import (
     _SCHEDULE_13D_COVER_LABEL_RE,
     Def14ABeneficialHolder,
@@ -41,10 +43,12 @@ from app.providers.implementations.sec_def14a import (
     _is_name_then_address,
     _is_owner_identity,
     _is_percent_caption,
+    _is_total_caption,
     _item403_value_signature,
     _layout_name_key,
     _layout_percent_by_row,
     _layout_rows,
+    _layout_total_by_row,
     _looks_like_label_row,
     _looks_like_subheader,
     _parse_percent,
@@ -3375,3 +3379,214 @@ class TestLayoutAttestedPercent:
         )
         holders = _extract_table_holders(table, rows=[], seen=set())
         assert [(h.shares, h.percent_of_class) for h in holders] == [(Decimal("33.6"), None)]
+
+
+# ---------------------------------------------------------------------------
+# #3936 — layout-attested Total column (229.403(b) amount)
+# ---------------------------------------------------------------------------
+#
+# Fixture markup is taken from 0001193125-25-245150 (Microsoft, 2025 proxy),
+# styles stripped, reduced to two named holders and the 403(b) group row. The
+# header's captions are ``colspan="2"`` cells, which the flat grid emits ONCE,
+# so the header flattens to 12 cells against 15 data cells: the flat index of
+# ``Total`` (11) is the data rows' Stock Units value, and the real Total sits at
+# flat index 14.
+
+_MSFT_TOTAL_OFFSET_TABLE = """
+<table cellspacing="0" cellpadding="0">
+<tr> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/> <td/></tr>
+<tr>
+<td> &#160;<p>&#160;</p></td>
+<td>&#160;&#160;</td>
+<td colspan="6">
+<p>Beneficial Ownership</p></td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td colspan="2"> &#160;<p>&#160;</p></td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td> &#160;<p>&#160;</p></td></tr>
+<tr>
+<td>
+<p>Name</p>
+<p>&#160;</p></td>
+<td>&#160;&#160;</td>
+<td colspan="2">
+<p>Common</p>
+<p>Stock<sup>1,2</sup></p>
+<p>&#160;</p>
+<p>&#160;</p></td>
+<td>&#160;</td>
+<td>&#160;</td>
+<td colspan="2">
+<p>Percent&#160;of</p>
+<p>Common</p>
+<p>Stock</p></td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td colspan="2">
+<p>Additional</p>
+<p>Underlying&#160;Shares</p>
+<p>or Stock Units<sup>3,4</sup></p>
+<p>&#160;</p></td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>
+<p>&#8195;&#8195;&#8195;Total<sup>5</sup></p>
+<p>&#160;</p></td></tr>
+<tr> <td/> <td colspan="4"/> <td colspan="4"/> <td colspan="4"/> <td colspan="2"/></tr>
+<tr>
+<td>
+<p><span><span>Satya Nadella</span></span></p></td>
+<td>&#160;&#160;</td>
+<td>&#160;</td>
+<td>900,572</td>
+<td><sup>12</sup>&#160;</td>
+<td>&#160;</td>
+<td>&#160;</td>
+<td>*</td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>&#160;</td>
+<td>0</td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>900,572</td></tr>
+<tr> <td/> <td colspan="4"/> <td colspan="4"/> <td colspan="4"/> <td colspan="2"/></tr>
+<tr>
+<td>
+<p><span><span>Amy E. Hood</span></span></p></td>
+<td>&#160;&#160;</td>
+<td>&#160;</td>
+<td>465,746</td>
+<td>&#160;</td>
+<td>&#160;</td>
+<td>&#160;</td>
+<td>*</td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>&#160;</td>
+<td>65,398</td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>531,144</td></tr>
+<tr> <td/> <td colspan="4"/> <td colspan="4"/> <td colspan="4"/> <td colspan="2"/></tr>
+<tr>
+<td>
+<p><span><span>Directors and Executive Officers as a Group (18 people)</span></span></p></td>
+<td>&#160;&#160;</td>
+<td>&#160;</td>
+<td>2,279,620</td>
+<td><sup>13</sup>&#160;</td>
+<td>&#160;</td>
+<td>&#160;</td>
+<td>*</td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>&#160;</td>
+<td>N/A</td>
+<td>&#160;</td>
+<td>&#160;&#160;</td>
+<td>N/A</td></tr>
+</table>
+"""
+
+
+class TestLayoutAttestedTotal:
+    """#3936 — 17 CFR 229.403(b): the amount beneficially owned includes shares
+    acquirable within 60 days, so where the issuer prints a ``Total`` column,
+    that column IS the 403 amount. Microsoft's Total is read off the grid it
+    sits in, not off a flat index that a colspan header shifted."""
+
+    def test_flat_total_index_lands_on_the_stock_units_value(self) -> None:
+        """The defect, pinned at the grid: ``_resolve_columns`` picks the Total
+        caption correctly, but the data row's cell at that index is Stock Units."""
+        table = _parse_table_html(_MSFT_TOTAL_OFFSET_TABLE)
+        assert table is not None
+        _, shares_idx, _ = _resolve_columns(table.column_headers)
+        assert table.column_headers[shares_idx] == "Total 5"
+        nadella = next(r for r in table.rows if r[0] == "Satya Nadella")
+        assert nadella[shares_idx] == "0"
+        assert nadella[14] == "900,572"
+
+    def test_total_column_is_the_stored_amount(self) -> None:
+        """The ticket's symptom: Nadella stored at 0, Hood at her Stock Units."""
+        parsed = parse_beneficial_ownership_table(_proxy_html(body=_MSFT_TOTAL_OFFSET_TABLE))
+        by_name = {r.holder_name: r for r in parsed.rows}
+        assert by_name["Satya Nadella"].shares == Decimal("900572")
+        assert by_name["Amy E. Hood"].shares == Decimal("531144")
+        # The group row's Total reads N/A; its Common Stock amount stays.
+        assert by_name["Directors and Executive Officers as a Group (18 people)"].shares == Decimal("2279620")
+        assert by_name["Satya Nadella"].percent_of_class == Decimal("0.5")
+
+    def test_layout_total_by_row_reads_only_the_total_caption(self) -> None:
+        assert _layout_total_by_row(_MSFT_TOTAL_OFFSET_TABLE, caption="Total 5") == {
+            _layout_name_key("Satya Nadella"): Decimal("900572"),
+            _layout_name_key("Amy E. Hood"): Decimal("531144"),
+        }
+
+    def test_an_aligned_total_table_is_unchanged(self) -> None:
+        """Sole | Shared | Total laid out cell-for-cell: the flat read was already
+        right, and the layout agrees with it."""
+        html = (
+            "<table><tr><td>Name of Beneficial Owner</td><td>Sole</td><td>Shared</td>"
+            "<td>Total</td><td>Percent of Class</td></tr>"
+            "<tr><td>Jane Q. Director</td><td>1,000</td><td>500</td><td>1,500</td><td>*</td></tr>"
+            "<tr><td>John R. Officer</td><td>2,000</td><td>—</td><td>2,000</td><td>*</td></tr></table>"
+        )
+        parsed = parse_beneficial_ownership_table(_proxy_html(body=html))
+        assert {r.holder_name: r.shares for r in parsed.rows} == {
+            "Jane Q. Director": Decimal("1500"),
+            "John R. Officer": Decimal("2000"),
+        }
+
+    def test_two_total_runs_attest_nothing(self) -> None:
+        """A dual-class table prints a Total per class; the helper cannot say
+        which one the extractor's caption meant, so it fails closed."""
+        html = (
+            "<table><tr><td>Name</td><td>Class A Shares</td><td>Total</td>"
+            "<td>Class B Shares</td><td>Total</td></tr>"
+            "<tr><td>Jane Q. Director</td><td>1,000</td><td>1,500</td><td>7</td><td>9</td></tr></table>"
+        )
+        assert _layout_total_by_row(html, caption="Total") == {}
+
+    @pytest.mark.parametrize(
+        ("caption", "is_amount"),
+        [
+            ("Total 5", True),
+            ("Total Shares Beneficially Owned (#)", True),
+            # A percent of the vote, not the 403 amount: BlackRock read as 1.0
+            # (0001104659-24-036703), William Caragol as 0 (0001213900-26-063589).
+            ("Total Voting Power (3)", False),
+            ("of Total Voting", False),
+            # Votes, not shares: 0001477932-24-005275.
+            ("Total Voting Shares (3)", False),
+            ("Total as a Percentage of Shares Outstanding", False),
+        ],
+    )
+    def test_only_an_amount_total_turns_the_rescue_on(self, caption: str, is_amount: bool) -> None:
+        assert _is_total_caption(caption) is is_amount
+
+    def test_a_shared_name_key_with_a_fractional_total_attests_nothing(self) -> None:
+        """Four trustee rows share one 16-character key (0001206774-24-000955).
+        A fractional Total still claims the key, so the whole one cannot speak
+        for the others."""
+        html = (
+            "<table><tr><td>Name of Beneficial Owner</td><td>Direct</td><td>Total</td></tr>"
+            "<tr><td>Lloyd J. Shulman as Trustee FBO Gail S. Koster</td><td>—</td><td>55,149.33</td></tr>"
+            "<tr><td>Lloyd J. Shulman as Trustee FBO Linda B. Felmus</td><td>42,201.00</td><td>42,201.00</td></tr>"
+            "</table>"
+        )
+        assert _layout_total_by_row(html, caption="Total") == {}
+
+    def test_a_misprinted_total_attests_nothing(self) -> None:
+        """ "27,085,05" (Pershing Square, 0001193125-25-091549) is not a count;
+        dropping its commas would read 2,708,505."""
+        html = (
+            "<table><tr><td>Name of Beneficial Owner</td><td>Common Shares</td><td>Total Shares</td></tr>"
+            "<tr><td>Pershing Square Funds</td><td>23,142,542</td><td>27,085,05</td></tr>"
+            "<tr><td>Jill Granat</td><td>530,615</td><td>583,580 (15)</td></tr></table>"
+        )
+        assert _layout_total_by_row(html, caption="Total Shares") == {
+            _layout_name_key("Jill Granat"): Decimal("583580"),
+        }

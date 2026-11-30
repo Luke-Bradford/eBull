@@ -1499,17 +1499,7 @@ def _layout_percent_by_row(table_html: str) -> dict[str, Decimal]:
         # class label costs nothing: it is either never looked up, or it repeats
         # across rows with different percents and the ambiguity guard below drops
         # it — which is the same mechanism, not a second one.
-        name_keys: list[str] = []
-        for column in sorted(row):
-            text = row[column].strip()
-            if not text or column in percent_columns:
-                continue
-            if _NUMERIC_VALUE_CELL_RE.match(_FOOTNOTE_RE.sub("", text).strip()):
-                continue
-            if (key := _layout_name_key(text)) and key not in name_keys:
-                name_keys.append(key)
-            if len(name_keys) == 2:
-                break
+        name_keys = _layout_row_name_keys(row, skip=percent_columns)
         if not name_keys:
             continue
         percent: Decimal | None = None
@@ -1549,6 +1539,131 @@ def _layout_percent_by_row(table_html: str) -> dict[str, Decimal]:
     for key in ambiguous:
         found.pop(key, None)
     return found
+
+
+def _layout_row_name_keys(row: dict[int, str], *, skip: set[int]) -> list[str]:
+    """The join keys of a layout data row: its first TWO text cells outside SKIP.
+
+    Two, not one, because 17 CFR 229.403(a) puts column 1 "Title of class" ahead
+    of the holder's name — see :func:`_layout_percent_by_row` for the worked case.
+    """
+    name_keys: list[str] = []
+    for column in sorted(row):
+        text = row[column].strip()
+        if not text or column in skip:
+            continue
+        if _NUMERIC_VALUE_CELL_RE.match(_FOOTNOTE_RE.sub("", text).strip()):
+            continue
+        if (key := _layout_name_key(text)) and key not in name_keys:
+            name_keys.append(key)
+        if len(name_keys) == 2:
+            break
+    return name_keys
+
+
+def _is_total_caption(text: str) -> bool:
+    """True when TEXT is an Item 403 amount caption naming a TOTAL column.
+
+    Source rule — 17 CFR 229.403(b) and Rule 13d-3(d)(1): the amount
+    beneficially owned includes shares the holder can acquire within 60 days.
+    Issuers that split the amount into ``Shares | Stock Units | Total`` print
+    the 403 amount in the Total column. A percent caption is excluded for the
+    reason :func:`_resolve_columns` records — "Total as a Percentage of Shares
+    Outstanding" is column 4, not column 3. So is a VOTING caption: "Total
+    Voting Power" is a percent (BlackRock read as 1.0 share in
+    0001104659-24-036703), and "Total Voting Shares" counts votes, not the
+    shares 403 asks for (0001477932-24-005275).
+    """
+    lowered = text.lower()
+    return "total" in lowered and not any(word in lowered for word in ("percent", "%", "voting"))
+
+
+def _layout_caption_key(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _layout_total_by_row(table_html: str, *, caption: str) -> dict[str, Decimal]:
+    """Whole share counts under CAPTION in the TABLE MODEL, keyed by :func:`_layout_name_key`.
+
+    #3936. CAPTION is the header text :func:`_resolve_columns` chose for the
+    amount. The flat grid emits a ``colspan`` caption once, so a header built
+    from ``colspan="2"`` cells is NARROWER than its data rows and the flat index
+    of ``Total`` lands on a value to its left. Microsoft (0001193125-25-245150)
+    is the worked case: flat index 11 is the Stock Units column, and Satya
+    Nadella's 0 was stored for his 900,572-share Total.
+
+    Fails closed, because a wrong amount is worse than the flat read it replaces:
+
+    * CAPTION absent from every caption row, or in more than ONE contiguous run
+      (a dual-class table printing a Total per class) -> empty result;
+    * a name key on rows with DIFFERENT values -> that key is dropped;
+    * a cell that is not a well-formed whole share count (``N/A``, a dash, a
+      fraction, a misprint) -> that key is dropped, so the row keeps its
+      existing reading.
+    """
+    want = _layout_caption_key(caption)
+    if not want:
+        return {}
+    rows = _layout_rows(table_html)
+    total_columns: set[int] = set()
+    header_index = -1
+    for index, row in enumerate(rows):
+        populated = [text for text in row.values() if text.strip()]
+        if not populated:
+            continue
+        if any(_NUMERIC_VALUE_CELL_RE.match(_FOOTNOTE_RE.sub("", text).strip()) for text in populated):
+            continue
+        columns = {column for column, text in row.items() if _layout_caption_key(text) == want}
+        if columns:
+            total_columns |= columns
+            header_index = max(header_index, index)
+    if not total_columns:
+        return {}
+    if max(total_columns) - min(total_columns) + 1 != len(total_columns):
+        return {}
+
+    found: dict[str, Decimal] = {}
+    ambiguous: set[str] = set()
+    for row in rows[header_index + 1 :]:
+        name_keys = _layout_row_name_keys(row, skip=total_columns)
+        if not name_keys:
+            continue
+        text = next((cell for column in sorted(total_columns) if (cell := row.get(column, "").strip())), "")
+        if not text:
+            continue
+        amount = _layout_whole_count(text)
+        for name_key in name_keys:
+            # A row whose Total is NOT a whole count still claims its key: the
+            # key is a 16-character prefix, so four "Lloyd J. Shulman as Trustee
+            # ..." rows share one (0001206774-24-000955), and three of them carry
+            # fractional Totals. Skipping those let the fourth's 42,201 attest
+            # for all of them.
+            if amount is None or (name_key in found and found[name_key] != amount):
+                ambiguous.add(name_key)
+            else:
+                found[name_key] = amount
+    for key in ambiguous:
+        found.pop(key, None)
+    return found
+
+
+# A well-formed whole share count: digits in thousands groups, or bare digits,
+# with an optional all-zero decimal tail ("367,350.00").
+_WHOLE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?$")
+
+
+def _layout_whole_count(text: str) -> Decimal | None:
+    """TEXT as a whole share count, or ``None`` when it is anything else.
+
+    Stricter than :func:`_parse_share_count`, which drops every comma and so
+    reads a misprinted ``27,085,05`` (Pershing Square, 0001193125-25-091549) as
+    2,708,505. The layout rescue replaces a flat reading, so it only acts on a
+    value it can read exactly.
+    """
+    cleaned = _TRAILING_FOOTNOTE_RE.sub("", _FOOTNOTE_RE.sub("", _ZERO_WIDTH_RE.sub("", text)).strip()).strip()
+    if not _WHOLE_COUNT_RE.match(cleaned):
+        return None
+    return Decimal(cleaned.replace(",", ""))
 
 
 # Footnote / asterisk markers stripped from holder-name cells. The
@@ -3326,6 +3441,11 @@ def _extract_holder_rows(
     # layout-attested rescue below — rebuilding the grid costs a second cell
     # parse, and the rewash path is the surface #2171 was about.
     layout_percents: dict[str, Decimal] | None = None
+    # #3936 — when the amount caption is a 229.403(b) Total, the table model says
+    # which cell sits under it; built lazily, at most once per table.
+    shares_caption = table.column_headers[shares_idx] if 0 <= shares_idx < len(table.column_headers) else ""
+    attest_total = bool(table.table_html) and _is_total_caption(shares_caption)
+    layout_totals: dict[str, Decimal] | None = None
     # One-<tr>-N-holders expansion (#2169), BEFORE the loop rather than inside
     # it: the stacked-name/address recovery above looks at ``raw_rows[idx + 1]``,
     # so the sequence it walks must already be the expanded one or a split row's
@@ -3442,16 +3562,29 @@ def _extract_holder_rows(
             pending_owner_name = None
             continue
         shares = _parse_share_count(shares_raw)
-        # #2163 — 17 CFR 229.403 column 3 is a COUNT, column 4 is a PERCENT.
-        # A percent-signatured value at shares_idx is not a holding; hold it
-        # back so the recovery scan below runs and finds the real count. See
-        # ``_shares_cell_percent_signature`` for the two signature strengths.
-        percent_signature = (
-            _shares_cell_percent_signature(cells, shares_idx, table.column_headers) if shares is not None else None
-        )
-        if percent_signature is not None:
-            shares = None
-        shares_src_idx = shares_idx if shares is not None else -1
+        # #3936 — a Total read off the table model outranks the flat cell at
+        # shares_idx, which a colspan-narrowed header can point at the column
+        # to its left (Microsoft's Stock Units). See ``_layout_total_by_row``.
+        attested_total: Decimal | None = None
+        if attest_total:
+            if layout_totals is None:
+                layout_totals = _layout_total_by_row(table.table_html or "", caption=shares_caption)
+            attested_total = layout_totals.get(_layout_name_key(holder_name))
+        if attested_total is not None:
+            percent_signature = None
+            shares_src_idx = shares_idx if shares == attested_total else -1
+            shares = attested_total
+        else:
+            # #2163 — 17 CFR 229.403 column 3 is a COUNT, column 4 is a PERCENT.
+            # A percent-signatured value at shares_idx is not a holding; hold it
+            # back so the recovery scan below runs and finds the real count. See
+            # ``_shares_cell_percent_signature`` for the two signature strengths.
+            percent_signature = (
+                _shares_cell_percent_signature(cells, shares_idx, table.column_headers) if shares is not None else None
+            )
+            if percent_signature is not None:
+                shares = None
+            shares_src_idx = shares_idx if shares is not None else -1
         # Parse the positional percent BEFORE recovering shares, so the
         # recovery knows whether percent_idx actually yielded a percent. When
         # it did, that cell is off limits; when it did not (a header narrower
