@@ -116,6 +116,9 @@ class _OwnedPosition:
     deployment_id: int | None
     entry_stop: Decimal | None
     entry_take_profit: Decimal | None
+    # #3615: the broker's own opening rate for this position, as reconciled from its entry order. The preflight
+    # levels above are in this basis; a broker open rate that differs from it means a split rescaled the position.
+    entry_open_price: Decimal | None
     max_position_age_seconds: int | None
     max_quote_age_seconds: int | None
     ratchet_variant_id: int | None
@@ -347,6 +350,16 @@ _LOAD_OWNED_SQL = f"""
                    t.core_rebalance_intent_id,
                    pre.stop_loss_rate AS entry_stop,
                    pre.take_profit_rate AS entry_take_profit,
+                   (
+                     SELECT e.average_price
+                     FROM strategy_order_position_executions e
+                     JOIN strategy_trade_orders entry_order
+                       ON entry_order.order_id=e.order_id AND entry_order.purpose='entry'
+                     WHERE entry_order.strategy_trade_id=own.strategy_trade_id
+                       AND e.broker_position_id=own.broker_position_id
+                     ORDER BY e.order_id
+                     LIMIT 1
+                   ) AS entry_open_price,
                    manager.max_position_age_seconds,
                    execution.max_quote_age_seconds,
                    manager.ratchet_variant_id,
@@ -425,6 +438,7 @@ def _load_owned(conn: psycopg.Connection[Any], *, strategy_trade_id: int, broker
         deployment_id=int(row["deployment_id"]) if row["deployment_id"] is not None else None,
         entry_stop=Decimal(str(row["entry_stop"])) if row["entry_stop"] is not None else None,
         entry_take_profit=(Decimal(str(row["entry_take_profit"])) if row["entry_take_profit"] is not None else None),
+        entry_open_price=(Decimal(str(row["entry_open_price"])) if row["entry_open_price"] is not None else None),
         max_position_age_seconds=(
             int(row["max_position_age_seconds"]) if row["max_position_age_seconds"] is not None else None
         ),
@@ -1392,6 +1406,7 @@ def _repair_fixed_exit(
     broker: BrokerProvider,
     owned: _OwnedPosition,
     observed_at: datetime,
+    broker_open_price: Decimal,
     current_stop: Decimal | None,
     desired_stop: Decimal,
     desired_take: Decimal | None,
@@ -1404,6 +1419,15 @@ def _repair_fixed_exit(
     ``record_repair_visit`` call at the caller.  The gap detection stays with the caller
     because it is the part that differs between the core and signal arms.
     """
+    # #3615: the signal arm's desired levels are the entry preflight's, in the basis the position opened at. After a
+    # split the broker rescales the open rate (and its levels), so a repair would send pre-split levels: a stop above
+    # the bid, or a target below it that closes the position at once. Refused before any broker call, and alerted at
+    # once (`REFUSAL_BUDGET_BY_REASON`): rescaling the levels is an operator's call. Exact equality, as the v1 spec's
+    # split check: on dev every held strategy position's open rate equals its reconciled average price (13 of 13,
+    # 2026-11-30). A missing opening price is unknown basis, refused the same way. The core arm derives its levels
+    # from the broker's own open rate, so a split cannot strand it.
+    if not owned.is_core and (owned.entry_open_price is None or broker_open_price != owned.entry_open_price):
+        return PositionManagerResult(owned.strategy_trade_id, owned.broker_position_id, "rejected", "basis_changed")
     eligibility = _eligibility_for_owned(broker, owned)
     arms = [
         arm
@@ -1860,6 +1884,7 @@ def manage_owned_position(
                 broker=broker,
                 owned=owned,
                 observed_at=observed_at,
+                broker_open_price=position.open_price,
                 current_stop=intent.current_stop,
                 desired_stop=intent.desired_stop,
                 desired_take=intent.desired_take,
