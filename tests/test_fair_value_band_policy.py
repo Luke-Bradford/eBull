@@ -78,12 +78,33 @@ def test_dual_class_financial_keeps_pe_drops_pb():
     assert select_multiples(t) == ["pe"]
 
 
-@pytest.mark.parametrize("basis", ["fpi_adr_unavailable", "fpi_adr_ratio"])
-def test_fpi_adr_bases_fail_closed_no_band(basis: str):
-    # #1939/#2117: an FPI ADR/ADS target yields NO multiples — even the pe leg
-    # is wrong (per-ADS price vs per-ordinary EPS differ by the ADS ratio) and
-    # FVB's own price bases are not ADS-adjusted (#2136). Band absent.
-    t = _t(net_income_ttm=500.0, eps_diluted_ttm=2.0, revenue_ttm=9_000.0, target_basis=basis)
+def test_fpi_adr_unavailable_fails_closed_no_band():
+    # #1939: an FPI ADR/ADS target with NO curated ratio yields NO multiples —
+    # even the pe leg is wrong (per-ADS price vs per-ordinary EPS differ by the
+    # unknown ADS ratio). Band absent.
+    t = _t(net_income_ttm=500.0, eps_diluted_ttm=2.0, revenue_ttm=9_000.0, target_basis="fpi_adr_unavailable")
+    assert select_multiples(t) == []
+
+
+def test_fpi_adr_ratio_selects_all_legs():
+    # #2136: a curated-ratio ADR is priced per ordinary share (close / ratio)
+    # throughout FVB, so every leg is basis-consistent — NOT narrowed to pe-only
+    # like a dual-class target.
+    t = _t(
+        net_income_ttm=500.0,
+        eps_diluted_ttm=2.0,
+        revenue_ttm=9_000.0,
+        target_basis="fpi_adr_ratio",
+        ads_ratio=13.0,
+    )
+    assert select_multiples(t) == ["pe", "ps"]
+
+
+def test_fpi_adr_ratio_without_ratio_fails_closed():
+    # #2136: the basis says a ratio exists, but none reached the inputs — no
+    # per-ADS conversion is possible, so fail closed rather than publish a
+    # per-ordinary value as a per-ADS band.
+    t = _t(net_income_ttm=500.0, eps_diluted_ttm=2.0, revenue_ttm=9_000.0, target_basis="fpi_adr_ratio")
     assert select_multiples(t) == []
 
 
@@ -270,6 +291,44 @@ def test_compute_band_cap_bounds_peer_only_tail_base_neutral():
     assert res.basis["multiples"]["ps"]["capped_high"] is True
     assert res.basis["multiples"]["ps"]["capped_low"] is False
     assert res.basis["multiples"]["ps"]["precap_high_mult"] == 100.0  # pre-cap audit
+
+
+def test_compute_band_ads_ratio_scales_per_ordinary_to_per_ads():
+    # #2136: multiples are per-ordinary (close / ratio), so to_per_share yields a
+    # per-ORDINARY value; the band is published per ADS (the quoted unit) =
+    # per-ordinary x ratio, on every value of the triple.
+    def _run(target_basis: str, ads_ratio: float | None):
+        return compute_band(
+            TargetInputs(
+                eps_diluted_ttm=None,
+                revenue_ttm=1000.0,
+                shareholders_equity=None,
+                net_income_ttm=None,
+                shares_outstanding=100.0,
+                sic="3571",
+                reported_currency="USD",
+                instrument_currency="USD",
+                target_basis=target_basis,
+                ads_ratio=ads_ratio,
+            ),
+            peer_by_multiple={"ps": PeerPct(p25=5.0, p50=10.0, p75=15.0)},
+            own_by_multiple={"ps": OwnPct(6.0, 9.0, 12.0)},
+            own_points_by_multiple={"ps": 8},
+            cohort_meta={"ps": {"cohort_n": 40, "excluded_stale_n": 0}},
+            sic_level=4,
+        )
+
+    plain = _run("not_multiclass", None)
+    adr = _run("fpi_adr_ratio", 13.0)
+    assert plain.reason == adr.reason == "ok"
+    assert plain.bear is not None and plain.base is not None and plain.bull is not None
+    assert adr.bear == pytest.approx(plain.bear * 13.0)
+    assert adr.base == pytest.approx(plain.base * 13.0)
+    assert adr.bull == pytest.approx(plain.bull * 13.0)
+    assert adr.quality_status == plain.quality_status
+    assert adr.basis["ads_ratio"] == 13.0
+    assert adr.basis["multiples"]["ps"]["base_value"] == pytest.approx(plain.base * 13.0)
+    assert "ads_ratio" not in plain.basis
 
 
 def test_compute_band_cap_two_legs_base_unchanged_when_nonbase_leg_capped():
