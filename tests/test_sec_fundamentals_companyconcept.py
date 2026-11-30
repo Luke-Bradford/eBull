@@ -514,7 +514,11 @@ def test_fetch_concept_throttles_back_to_back_calls() -> None:
     call_times: list[float] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        call_times.append(time.monotonic())
+        # #3750: read the throttle's own stamp; a handler-clock gap is short
+        # by however long the first request took to reach here (the sleep).
+        if not call_times:
+            time.sleep(0.01)
+        call_times.append(sec_edgar._PROCESS_RATE_LIMIT_CLOCK[0])  # noqa: SLF001
         return httpx.Response(
             200,
             json=_make_payload(tag="Revenues", entries=[]),
@@ -526,14 +530,19 @@ def test_fetch_concept_throttles_back_to_back_calls() -> None:
     try:
         # Reset shared clock so the first call is unimpeded.
         sec_edgar._PROCESS_RATE_LIMIT_CLOCK[0] = 0.0  # noqa: SLF001
+        started = time.monotonic()
         provider.fetch_concept("320193", "us-gaap", "Revenues")
         provider.fetch_concept("320193", "us-gaap", "NetIncomeLoss")
+        elapsed = time.monotonic() - started
 
         assert len(call_times) == 2
         delta = call_times[1] - call_times[0]
         assert delta >= _MIN_REQUEST_INTERVAL_S, (
             f"expected delta >= {_MIN_REQUEST_INTERVAL_S:.3f}s (got {delta:.3f}s) — rate-limit clock not engaged"
         )
+        # Both stamps fall inside this window, so the calls really waited,
+        # not just stamped spaced values.
+        assert elapsed >= _MIN_REQUEST_INTERVAL_S, f"two calls took {elapsed:.3f}s — throttle did not wait"
     finally:
         provider._client.close()  # noqa: SLF001
         # Restore baseline so subsequent unit tests are not slowed.
