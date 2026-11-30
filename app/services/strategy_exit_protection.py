@@ -144,6 +144,11 @@ REFUSAL_BUDGET_BY_REASON: dict[str, int] = {
     # #3471 O10: a demo-trial leg whose repair failed AND whose protection close was refused.
     # The trial is halted, so no retry will run: nothing short of an operator changes it.
     "trial_protection_close_refused": 1,
+    # #3615: a split rescaled the position, so every retry would carry the same pre-split levels. Only an operator
+    # rescaling them changes it.
+    "basis_changed": 1,
+    # #3615: no reconciled opening price to compare against; no retry can supply one.
+    "basis_unknown": 1,
 }
 
 

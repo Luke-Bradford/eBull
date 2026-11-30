@@ -137,6 +137,7 @@ def _owned(*, is_core: bool) -> _OwnedPosition:
         deployment_id=None if is_core else 7,
         entry_stop=None if is_core else Decimal("379.93"),
         entry_take_profit=None if is_core else Decimal("2279.58"),
+        entry_open_price=None if is_core else Decimal("759.86"),
         max_position_age_seconds=None,
         max_quote_age_seconds=None if is_core else 750,
         ratchet_variant_id=None,

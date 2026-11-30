@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -232,6 +233,77 @@ def test_fixed_exit_gap_is_repaired_once_and_manual_position_is_untouched(
     assert conn.execute("SELECT broker_response_json->>'operationId' FROM strategy_position_operations").fetchone() == (
         str(_EDIT_OPERATION_ID),
     )
+
+
+def test_a_split_position_is_refused_basis_changed_and_never_patched(
+    ebull_test_conn: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3615: a 2:1 split halves the broker's open rate; the preflight levels are pre-split.
+
+    Repairing would send the pre-split stop and target (here a stop of 95 above a bid near 52), so the manager
+    refuses ``basis_changed`` before any broker edit, and the refusal is counted in the repair streak."""
+    conn = ebull_test_conn
+    trade_id, _, broker, manual = _opened_trade(conn, monkeypatch)
+    split = replace(
+        _position(_POSITION_ID, stop=Decimal("47.5"), take=Decimal("55")), open_price=Decimal("50"), units=Decimal("2")
+    )
+    broker.get_portfolio.return_value = BrokerPortfolio(
+        positions=(split, manual), available_cash=Decimal("500"), raw_payload={}
+    )
+
+    result = manage_owned_position(
+        conn,
+        broker=broker,
+        strategy_trade_id=trade_id,
+        broker_position_id=_POSITION_ID,
+        now=_NOW,
+    )
+
+    assert (result.state, result.reason_code) == ("rejected", "basis_changed")
+    broker.edit_demo_strategy_position.assert_not_called()
+    assert conn.execute("SELECT count(*) FROM strategy_position_operations").fetchone() == (0,)
+    assert conn.execute(
+        "SELECT consecutive_refusals, last_refusal_reason FROM strategy_position_repair_streaks"
+    ).fetchone() == (1, "basis_changed")
+
+
+def test_precision_noise_in_the_open_rate_is_not_a_basis_change(
+    ebull_test_conn: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3615: the broker's rate and the reconciled price may differ in their last places; only a rescale refuses."""
+    conn = ebull_test_conn
+    trade_id, _, broker, manual = _opened_trade(conn, monkeypatch)
+    noisy = replace(_position(_POSITION_ID, stop=None, take=None), open_price=Decimal("100.000001"))
+    broker.get_portfolio.return_value = BrokerPortfolio(
+        positions=(noisy, manual), available_cash=Decimal("500"), raw_payload={}
+    )
+
+    result = manage_owned_position(
+        conn, broker=broker, strategy_trade_id=trade_id, broker_position_id=_POSITION_ID, now=_NOW
+    )
+
+    assert result.state == "submitted"
+    broker.edit_demo_strategy_position.assert_called_once()
+
+
+def test_a_position_with_no_reconciled_opening_price_is_refused_basis_unknown(
+    ebull_test_conn: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3615: without an opening price the basis cannot be checked; that is its own reason, not a split."""
+    conn = ebull_test_conn
+    trade_id, _, broker, _ = _opened_trade(conn, monkeypatch)
+    conn.execute(
+        "UPDATE strategy_order_position_executions SET average_price=NULL WHERE broker_position_id=%s",
+        (_POSITION_ID,),
+    )
+    conn.commit()
+
+    result = manage_owned_position(
+        conn, broker=broker, strategy_trade_id=trade_id, broker_position_id=_POSITION_ID, now=_NOW
+    )
+
+    assert (result.state, result.reason_code) == ("rejected", "basis_unknown")
+    broker.edit_demo_strategy_position.assert_not_called()
 
 
 def test_an_accepted_edit_that_never_lands_keeps_accruing_refusals(
