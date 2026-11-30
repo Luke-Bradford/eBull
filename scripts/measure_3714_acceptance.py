@@ -17,7 +17,8 @@ Subcommands (accession-level rows go to ``--out`` as JSON lines; a counter goes 
 ``baseline``  the spec's final Acceptance gate: seeded random sample of the frozen ``sec_acceptance_legacy``
               population (NOT of non-NULL rows, so a row the header cleared stays in the denominator); each row's
               CURRENT ``accepted_at`` vs header. Passes when ``found`` >= 90% of the sample and every ``found`` row's
-              ``accepted_at`` equals the header (NULL counts as a mismatch).
+              ``accepted_at`` equals the header (NULL counts as a mismatch), over at least 300 rows; exits 1 when
+              the gate fails.
 ``captures``  for the accessions in a ``manifest`` output: each ``submissions.zip`` capture's
               ``acceptanceDateTime`` vs header (``recent`` plus every ``files[]`` page).
 ``cik``       the live ``data.sec.gov`` submissions JSON for one CIK, ``--n`` accessions spread over its history.
@@ -121,6 +122,8 @@ def manifest(settings: Settings, n: int, seed: float, since: str | None, out: Pa
         print(key, value)
 
 
+#: The spec's sample size; a smaller sample never passes the gate.
+BASELINE_SAMPLE_N: Final = 300
 #: The baseline gate's ``found`` floor: 270 of the spec's 300.
 BASELINE_FOUND_SHARE: Final = 0.9
 
@@ -159,10 +162,11 @@ def baseline_gate(rows: Sequence[BaselineRow]) -> BaselineGate:
     found = [row for row in rows if row.header_status == "found"]
     mismatched = sum(1 for row in found if row.accepted_at != row.header)
     floor = BASELINE_FOUND_SHARE * len(rows)
-    return BaselineGate(len(rows), len(found), mismatched, bool(rows) and len(found) >= floor and mismatched == 0)
+    passed = len(rows) >= BASELINE_SAMPLE_N and len(found) >= floor and mismatched == 0
+    return BaselineGate(len(rows), len(found), mismatched, passed)
 
 
-def baseline(settings: Settings, n: int, seed: float, out: Path | None) -> None:
+def baseline(settings: Settings, n: int, seed: float, out: Path | None) -> BaselineGate:
     with psycopg.connect(settings.database_url) as conn:
         population = baseline_population(conn)
     sample = random.Random(seed).sample(population, min(n, len(population)))
@@ -185,6 +189,7 @@ def baseline(settings: Settings, n: int, seed: float, out: Path | None) -> None:
         print(key, value)
     gate = baseline_gate(rows)
     print(f"gate found={gate.found}/{gate.sampled} mismatched={gate.mismatched} passed={gate.passed}")
+    return gate
 
 
 def _blocks(archive: zipfile.ZipFile, cik: str) -> Iterator[dict[str, Any]]:
@@ -308,7 +313,7 @@ def main() -> None:
     m.add_argument("--since", help="only rows created after this ISO timestamp")
     m.add_argument("--out", type=Path)
     b = sub.add_parser("baseline")
-    b.add_argument("--n", type=int, default=300)
+    b.add_argument("--n", type=int, default=BASELINE_SAMPLE_N)
     b.add_argument("--seed", type=float, default=0.3714)
     b.add_argument("--out", type=Path)
     c = sub.add_parser("captures")
@@ -326,7 +331,8 @@ def main() -> None:
     if args.command == "manifest":
         manifest(settings, args.n, args.seed, args.since, args.out)
     elif args.command == "baseline":
-        baseline(settings, args.n, args.seed, args.out)
+        if not baseline(settings, args.n, args.seed, args.out).passed:
+            raise SystemExit(1)
     elif args.command == "captures":
         captures(args.sample, args.archives)
     elif args.command == "cik":

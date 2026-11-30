@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime, timedelta
 
 import psycopg
+import pytest
 
+from scripts import measure_3714_acceptance as measure
 from scripts.measure_3714_acceptance import BaselineRow, baseline_gate, baseline_population
 
 HEADER = datetime(2026, 1, 29, 21, 30, 33, tzinfo=UTC)
@@ -69,6 +72,22 @@ def test_gate_fails_on_one_non_zero_offset() -> None:
     gate = baseline_gate(rows)
 
     assert (gate.mismatched, gate.passed) == (1, False)
+
+
+def test_gate_fails_on_a_sample_smaller_than_the_spec_size() -> None:
+    assert not baseline_gate(_found(299)).passed
+    assert not baseline_gate([]).passed
+
+
+def test_main_exits_non_zero_when_the_gate_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(measure, "Settings", lambda: None)
+    monkeypatch.setattr(measure, "baseline", lambda *args: baseline_gate([]))
+    monkeypatch.setattr(sys, "argv", ["measure_3714_acceptance", "baseline"])
+
+    with pytest.raises(SystemExit) as exited:
+        measure.main()
+
+    assert exited.value.code == 1
 
 
 def test_gate_fails_on_a_found_row_whose_accepted_at_is_null() -> None:
