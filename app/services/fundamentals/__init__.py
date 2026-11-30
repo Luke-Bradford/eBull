@@ -1674,37 +1674,48 @@ def _q4_on_fy_basis(fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: 
     Source rule: interim statements report the year to date (17 CFR 210.10-01(c)), so the fourth quarter is the
     year less its first nine months, the same de-cumulation :func:`_resolve_flow_leaves` applies to Q2 and Q3. Both
     operands must share one basis: a 10-K's FY restated (a reverse merger, an error correction) minus the quarters as
-    first filed puts the restatement of the earlier quarters into Q4. In order:
+    first filed puts the restatement of the earlier quarters into Q4. The FY fact must itself be a year long and the
+    nine-month fact a year less one quarter. In order:
 
-    1. the quarter-length fact ending at the FY end in the FY fact's own accession (the 10-K's own Q4);
+    1. the quarter-length fact ending at the FY end in the FY fact's own accession (the 10-K's own Q4), when that
+       accession gives it one value; two different values leave no basis to pick, so the rule falls through;
     2. FY minus the nine-month fact of the same concept, unit and start, filed with or before the FY fact (its own
        accession first, then the latest filed): a later filing may recast the nine months on a basis the FY lacks.
        Another filing's nine months count only when filed on or after ``quarters_filed``, the latest filing of the
        Q1–Q3 rows inside the FY: a 10-Q/A filed after it amends the quarters that nine-month figure was built on.
     """
     lo, hi = _FLOW_DURATION_DAYS["Q4"]
+    fy_lo, fy_hi = _FLOW_DURATION_DAYS["FY"]
+    if fy_fact.period_start is None or not fy_lo <= (fy_fact.period_end - fy_fact.period_start).days <= fy_hi:
+        return None
     same = [f for f in facts if f.concept == fy_fact.concept and f.unit == fy_fact.unit and f.period_start is not None]
-    own = [
-        f
+    own = {
+        f.val
         for f in same
         if f.accession_number == fy_fact.accession_number
         and f.period_end == fy_fact.period_end
         and lo <= (f.period_end - f.period_start).days <= hi  # type: ignore[operator]
-    ]
-    if own:
-        return own[0].val
+    }
+    if len(own) == 1:
+        return own.pop()
     nine = [
         f
         for f in same
         if f.period_start == fy_fact.period_start
         and lo <= (fy_fact.period_end - f.period_end).days <= hi
+        and fy_lo - hi <= (f.period_end - f.period_start).days <= fy_hi - lo  # type: ignore[operator]
         and f.filed_date <= fy_fact.filed_date
         and (f.accession_number == fy_fact.accession_number or f.filed_date >= quarters_filed)
     ]
     if not nine:
         return None
-    best = max(nine, key=lambda f: (f.accession_number == fy_fact.accession_number, f.filed_date, f.accession_number))
-    return fy_fact.val - best.val
+    rank = max((f.accession_number == fy_fact.accession_number, f.filed_date, f.accession_number) for f in nine)
+    best = {
+        f.val
+        for f in nine
+        if (f.accession_number == fy_fact.accession_number, f.filed_date, f.accession_number) == rank
+    }
+    return fy_fact.val - best.pop() if len(best) == 1 else None
 
 
 def _derive_periods_from_facts(

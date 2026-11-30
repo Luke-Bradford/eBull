@@ -95,15 +95,9 @@ def main() -> int:
     def traced(fy_fact: fundamentals.FactRow, facts: Any, quarters_filed: date) -> Decimal | None:
         value = real(fy_fact, facts, quarters_filed)
         if value is not None:
-            own = any(
-                f.accession_number == fy_fact.accession_number
-                and f.period_end == fy_fact.period_end
-                and f.concept == fy_fact.concept
-                and f.period_start is not None
-                and 60 <= (f.period_end - f.period_start).days <= 120
-                for f in facts
-            )
-            branch["own Q4" if own else "FY - nine months"] += 1
+            # Recompute with the nine-month branch disabled: a value that survives came from the 10-K's own Q4.
+            own = real(fy_fact, [f for f in facts if f.period_start != fy_fact.period_start or f is fy_fact], date.max)
+            branch["own Q4" if own is not None else "FY - nine months"] += 1
         return value
 
     changed_cells: Counter[str] = Counter()

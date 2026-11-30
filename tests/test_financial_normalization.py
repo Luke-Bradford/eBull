@@ -13,6 +13,7 @@ from app.services.fundamentals import (
     _fact_period_ended_by_filing,
     _is_plausible_fiscal_year,
     _per_share_value_is_representable,
+    _q4_on_fy_basis,
     _resolve_period_fiscal_year,
 )
 
@@ -3017,3 +3018,41 @@ class TestQ4OnFyFilingBasis3914:
         )
         periods = _derive_periods_from_facts([*quarters[1:], next_q1, self._fy(), nine])
         assert self._q4(periods).net_income == Decimal("80")  # 90 − 10, not 90 − (70 + 30 − 50)
+
+    def test_two_different_own_q4_values_are_not_used(self) -> None:
+        # The 10-K tags two quarter-length values ending at FY end: no basis to pick one, so the rule falls through.
+        own_q4 = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="FY",
+            fiscal_year=2025,
+            val=Decimal("53"),
+            period_end="2025-12-31",
+            period_start="2025-10-01",
+            form_type="10-K",
+            accession_number="10k",
+            filed_date="2026-03-02",
+        )
+        other = replace(own_q4, val=Decimal("54"))
+        periods = _derive_periods_from_facts([*self._quarters(), self._fy(), other, own_q4])
+        assert self._q4(periods).net_income == Decimal("90")  # FY − ΣQ, not the first-listed own fact
+        same = replace(own_q4)
+        periods = _derive_periods_from_facts([*self._quarters(), self._fy(), same, own_q4])
+        assert self._q4(periods).net_income == Decimal("53")  # duplicates of one value still count
+
+    def test_fy_and_nine_month_operands_must_have_their_own_durations(self) -> None:
+        # A fact used as FY that is not a year long gives no nine-month operand, even with a same-start fact
+        # ending one quarter before it.
+        short_fy = _fact(
+            concept="NetIncomeLoss",
+            fiscal_period="FY",
+            val=Decimal("90"),
+            period_start="2025-06-01",
+            period_end="2025-12-31",
+            accession_number="10k",
+            filed_date="2026-03-02",
+        )
+        same_start = replace(short_fy, val=Decimal("10"), period_end=date(2025, 9, 30), accession_number="q-Q3")
+        assert _q4_on_fy_basis(short_fy, [short_fy, same_start], date.min) is None
+        nine = replace(same_start, period_start=date(2025, 1, 1))
+        fy = replace(short_fy, period_start=date(2025, 1, 1))
+        assert _q4_on_fy_basis(fy, [fy, nine], date.min) == Decimal("80")
