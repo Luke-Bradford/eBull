@@ -978,16 +978,31 @@ _RESIDUAL_TOOLTIP = (
 # shipped that pairing as two hand-kept-in-step predicates and said so in a comment,
 # which is a drift hazard the constant removes.
 #
-# ``source = 'form4'`` only. Form 3 is deliberately NOT gated: #1233 §4.3 exempts it
+# Form 3 is gated only once its exemption's premise fails. #1233 §4.3 exempts it
 # ("Form 3 rows are NOT gated here — Form 3 is read-side latest-per-pair") because
 # the initial statement is the only evidence for a holder who has never transacted.
-# Form 5 has no separate ``source`` value in this layer —
+# #2226: a holder with a LATER Form 4 on the same instrument has transacted, and the
+# Form 3 stays frozen anyway — it is keyed by its own ownership nature, which the later
+# Form 4s (often DERA rows keyed on relationship role) never overwrite. OPCH rendered
+# 522% of outstanding from one 2019 sponsor Form 3. Such a Form 3 falls under the same
+# cutoff as a Form 4; one with no later Form 4 keeps the exemption. "Later Form 4" is
+# read from ``ownership_insiders_current`` at ANY nature and regardless of its own
+# retention: the question is only whether the holder transacted. Form 5 has no separate ``source`` value in this layer —
 # ``sec_insider_dataset_ingest._map_form_to_source`` folds 4/4-A/5/5-A into
 # ``form4`` — so a Form 5 row is bounded by the 3y Form 4 cutoff rather than its own
 # 18-month one. That is the conservative direction: the wider window removes fewer
 # rows.
 _INSIDER_BEYOND_RETENTION_SQL: Final = """
-    oc.source = 'form4' AND oc.filed_at::date < %(form4_cutoff)s
+    oc.filed_at::date < %(form4_cutoff)s
+    AND (
+        oc.source = 'form4'
+        OR (oc.source = 'form3'
+            AND EXISTS (SELECT 1 FROM ownership_insiders_current l4
+                         WHERE l4.instrument_id       = oc.instrument_id
+                           AND l4.holder_identity_key = oc.holder_identity_key
+                           AND l4.source              = 'form4'
+                           AND l4.filed_at            > oc.filed_at))
+    )
 """
 
 # The holder's TIP period — the newest ``period_end`` this holder has on this instrument
@@ -1452,7 +1467,8 @@ def _collect_canonical_holders_from_current(conn: psycopg.Connection[Any], instr
             WHERE oc.instrument_id = %(iid)s
               AND oc.shares IS NOT NULL
               AND NOT ({_INSIDER_DUAL_PIPELINE_DECOLLISION_SQL})
-              -- #2788 — beyond-retention Form 4 rows excluded; see
+              -- #2788 — beyond-retention Form 4 rows (and, #2226, Form 3 rows of
+              -- holders who later filed a Form 4) excluded; see
               -- _INSIDER_BEYOND_RETENTION_SQL and _read_beyond_retention_insiders,
               -- which lists exactly the rows this removes.
               AND NOT ({_INSIDER_BEYOND_RETENTION_SQL})
@@ -1833,7 +1849,7 @@ def _read_beyond_retention_insiders(conn: psycopg.Connection[Any], instrument_id
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         cur.execute(
             f"""
-            SELECT oc.holder_cik, oc.holder_name, oc.shares,
+            SELECT oc.holder_cik, oc.holder_name, oc.shares, oc.source,
                    oc.period_end, oc.filed_at::date AS filed_on,
                    oc.source_accession
             FROM ownership_insiders_current oc
@@ -1849,6 +1865,19 @@ def _read_beyond_retention_insiders(conn: psycopg.Connection[Any], instrument_id
             {"iid": instrument_id, "form4_cutoff": form4_retention_cutoff()},
         )
         for row in cur.fetchall():
+            # Narrowed explicitly, as in _read_section16_exit_insiders: the fragment only
+            # selects these two sources.
+            is_form3 = str(row["source"]) == "form3"
+            evidence = (
+                f"This holder's Form 3 initial statement was filed {row['filed_on']} "
+                f"(accession {row['source_accession']}); the holder has filed Form 4s on "
+                f"this instrument since, so it is no longer the only evidence of a holder "
+                f"who never transacted (#1233 §4.3's exemption, narrowed by #2226), and it "
+                f"predates the"
+                if is_form3
+                else f"Last Form 4 evidence for this holder was filed {row['filed_on']} "
+                f"(accession {row['source_accession']}), before the"
+            )
             rows.append(
                 CorrectionApplied(
                     kind="insider_beyond_form4_retention",
@@ -1856,11 +1885,9 @@ def _read_beyond_retention_insiders(conn: psycopg.Connection[Any], instrument_id
                     filer_name=str(row["holder_name"]),
                     shares_removed=Decimal(row["shares"]),
                     superseded_period=row["period_end"],
-                    source_channel="form4",
+                    source_channel="form3" if is_form3 else "form4",
                     detail=(
-                        f"Last Form 4 evidence for this holder was filed {row['filed_on']} "
-                        f"(accession {row['source_accession']}), before the "
-                        f"{form4_retention_cutoff()} Form 4 ingest retention cutoff "
+                        f"{evidence} {form4_retention_cutoff()} Form 4 ingest retention cutoff "
                         f"(#1233 §4.3). NOT evidence the holder sold — Form 4 is "
                         f"transaction-triggered, so silence proves nothing; we no longer "
                         f"hold in-retention evidence of the position."

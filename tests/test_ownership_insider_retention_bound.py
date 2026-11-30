@@ -80,9 +80,6 @@ def test_exclusion_and_telemetry_share_one_predicate() -> None:
     fragment = ownership_rollup._INSIDER_BEYOND_RETENTION_SQL
     assert "oc.source = 'form4'" in fragment
     assert "form4_cutoff" in fragment
-    # Form 3 must NOT appear: #1233 §4.3 exempts it, and gating it would drop the only
-    # evidence we hold for a holder who has never transacted.
-    assert "form3" not in fragment
 
     for fn in (
         ownership_rollup._collect_canonical_holders_from_current,
@@ -264,16 +261,17 @@ def test_filing_exactly_at_the_cutoff_is_retained(
 
 
 @pytest.mark.integration
-def test_form3_is_never_gated_by_the_form4_cutoff(
+def test_form3_of_a_holder_who_never_transacted_is_not_gated(
     ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
 ) -> None:
     """#1233 §4.3 exempts Form 3 from the retention cap deliberately — the initial
     statement is the only evidence we hold for a holder who has never transacted, so
     gating it would delete real positions rather than stale ones. A Form 3 filed well
-    before the cutoff therefore stays in the wedge.
+    before the cutoff, with no later Form 4 by the same holder, therefore stays.
 
     This is the case most likely to be 'fixed' by a future reader who sees an old row
-    surviving and assumes the bound leaks."""
+    surviving and assumes the bound leaks. #2226 narrowed the exemption to exactly this
+    holder; the next two cases pin the holder it no longer covers."""
     conn = ebull_test_conn
     iid = 2_788_003
     _seed_instrument(conn, iid=iid, symbol="RETF3")
@@ -291,6 +289,97 @@ def test_form3_is_never_gated_by_the_form4_cutoff(
     rollup = ownership_rollup.get_ownership_rollup(conn, symbol="RETF3", instrument_id=iid)
 
     assert _STALE_CIK in _insider_ciks(rollup)
+    assert [c for c in rollup.corrections_applied if c.kind == "insider_beyond_form4_retention"] == []
+
+
+@pytest.mark.integration
+def test_frozen_form3_of_a_holder_who_later_transacted_is_gated(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    """#2226 — the OPCH / PRVA shape. A sponsor's Form 3 (indirect, 5x outstanding on its
+    own) stays frozen in the wedge long after the same holder files Form 4s that report a
+    tiny balance under a different ownership nature, so no later row ever replaces it.
+    OPCH rendered 522% of outstanding from one 2019 Form 3; PRVA 187% from a 2021 Form 3
+    whose holder's later Form 4 showed 6 shares.
+
+    The §4.3 exemption rests on "the holder never transacted". A later Form 4 on the same
+    instrument falsifies that, so the Form 3 falls under the same retention bound as any
+    Form 4: beyond the cutoff it leaves the wedge, and the correction says so."""
+    conn = ebull_test_conn
+    iid = 2_788_007
+    _seed_instrument(conn, iid=iid, symbol="RETF3TX")
+    _seed_outstanding(conn, iid=iid, shares="1000")
+    _seed_insider_current(
+        conn,
+        iid=iid,
+        holder_cik=_STALE_CIK,
+        holder_name="SPONSOR FUND LP",
+        shares="5000",
+        filed_on=_BEYOND - timedelta(days=900),
+        source="form3",
+        nature="indirect",
+    )
+    _seed_insider_current(
+        conn,
+        iid=iid,
+        holder_cik=_STALE_CIK,
+        holder_name="SPONSOR FUND LP",
+        shares="6",
+        filed_on=_INSIDE,
+        source="form4",
+        nature="direct",
+    )
+
+    rollup = ownership_rollup.get_ownership_rollup(conn, symbol="RETF3TX", instrument_id=iid)
+
+    insiders = next(s for s in rollup.slices if s.category == "insiders")
+    assert insiders.total_shares == Decimal(6)
+    assert rollup.residual.oversubscribed is False
+    corrections = [c for c in rollup.corrections_applied if c.kind == "insider_beyond_form4_retention"]
+    assert len(corrections) == 1
+    correction = corrections[0]
+    assert correction.shares_removed == Decimal(5000)
+    assert correction.source_channel == "form3"
+    assert "Form 3" in correction.detail
+    assert "NOT evidence the holder sold" in correction.detail
+
+
+@pytest.mark.integration
+def test_in_retention_form3_stays_even_after_a_later_form4(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    """Losing the exemption puts a Form 3 under the retention bound, not under "any later
+    Form 4 replaces it". A Form 3 filed inside the window stays alongside the holder's
+    later Form 4 at another nature — the two rows can both be current."""
+    conn = ebull_test_conn
+    iid = 2_788_008
+    _seed_instrument(conn, iid=iid, symbol="RETF3IN")
+    _seed_outstanding(conn, iid=iid, shares="1000")
+    _seed_insider_current(
+        conn,
+        iid=iid,
+        holder_cik=_FRESH_CIK,
+        holder_name="NEW DIRECTOR",
+        shares="300",
+        filed_on=_INSIDE,
+        source="form3",
+        nature="indirect",
+    )
+    _seed_insider_current(
+        conn,
+        iid=iid,
+        holder_cik=_FRESH_CIK,
+        holder_name="NEW DIRECTOR",
+        shares="50",
+        filed_on=_INSIDE + timedelta(days=30),
+        source="form4",
+        nature="direct",
+    )
+
+    rollup = ownership_rollup.get_ownership_rollup(conn, symbol="RETF3IN", instrument_id=iid)
+
+    insiders = next(s for s in rollup.slices if s.category == "insiders")
+    assert insiders.total_shares == Decimal(350)
     assert [c for c in rollup.corrections_applied if c.kind == "insider_beyond_form4_retention"] == []
 
 
