@@ -32,14 +32,15 @@ person (mid-life name changes, suffix differences) fall through
 to the info-severity coverage gap, which the v2 curated holder→
 filer mapping seed table will resolve.
 
-For each matched filer we take:
-
-  1. Form 4 latest ``post_transaction_shares`` for the same
-     ``(instrument_id, filer)`` — the most recent cumulative
-     position post-transaction.
-  2. Falling back to Form 3 baseline ``shares`` when no Form 4 row
-     matches (officer who was granted shares on appointment and
-     never traded).
+The match (and the filer's CIK) comes from
+:func:`resolve_holder_to_filer`. The shares compared come from the
+filer's ``ownership_insiders_current`` Form 4 / Form 3 rows, summed
+over D/I (#3883): the observation layer has already summed a filer's
+trusts and holding lines where the filing's arithmetic allows it and
+refused the ambiguous groups. One raw line would measure a holder
+with a direct line and trusts, or several classes, against one of
+them. A refused or ambiguous group makes the comparison not evaluable
+(no drift, no alert) — see :func:`_filer_observed_total`.
 
 Match accepts ``filer_cik IS NULL`` rows: legacy / backfilled
 Form 4 rows can have NULL CIK and a zero-drift reconciliation on
@@ -70,6 +71,14 @@ import psycopg.rows
 from app.services.holder_name_resolver import (
     normalise_name,
     resolve_holder_to_filer,
+)
+from app.services.ownership_rollup import (
+    ADDITIVE_NATURES,
+    INSIDER_DUAL_PIPELINE_DECOLLISION_SQL,
+    TABLE_I_CODE_BY_NATURE,
+    InsiderLineBalances,
+    insider_line_balances,
+    line_components,
 )
 
 logger = logging.getLogger(__name__)
@@ -198,6 +207,79 @@ _resolve_holder_match = resolve_holder_to_filer
 # ``app.services.holder_name_resolver`` so the ownership-rollup
 # service (#789) shares the same match semantics. Codex spec review
 # flagged the duplication risk before #789 landed.
+
+
+@dataclass(frozen=True)
+class _InstrumentInsiders:
+    """One instrument's Form 4 / Form 3 ``_current`` rows plus their line balances, read once per
+    instrument for every DEF 14A holder of it."""
+
+    rows: list[dict[str, Any]]
+    line_balances: InsiderLineBalances
+
+
+def _read_instrument_insiders(conn: psycopg.Connection[tuple], instrument_id: int) -> _InstrumentInsiders:
+    """The rows the ownership page's insiders read starts from: ``form4`` / ``form3`` winners per
+    (filer, ownership nature), with the dual-pipeline de-collision applied."""
+    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+        cur.execute(
+            f"""
+            SELECT oc.holder_cik, oc.holder_name, oc.ownership_nature, oc.source_accession, oc.shares,
+                   (oc.source_document_id !~ ':(NDT|NDH):') AS nature_from_table_i
+            FROM ownership_insiders_current oc
+            WHERE oc.instrument_id = %(iid)s
+              AND oc.source IN ('form4', 'form3')
+              AND oc.shares IS NOT NULL
+              AND NOT ({INSIDER_DUAL_PIPELINE_DECOLLISION_SQL})
+            """,
+            {"iid": instrument_id},
+        )
+        rows = list(cur.fetchall())
+    return _InstrumentInsiders(rows=rows, line_balances=insider_line_balances(conn, instrument_id))
+
+
+def _filer_observed_total(
+    insiders: _InstrumentInsiders,
+    *,
+    matched_cik: str | None,
+    holder_name: str,
+) -> Decimal | None:
+    """The matched filer's shares as the observation layer holds them (#3883), or ``None`` when
+    they are not evaluable.
+
+    The total is the ownership rollup's for a Form 4 / Form 3 owner
+    (``ownership_rollup._source_rows_and_total``): the ``direct`` + ``indirect`` rows SUM, and a
+    ``beneficial`` row (a DERA row labelled by the reporting relationship, not D/I) restates the
+    same stake, so the total is the larger of that sum and the largest such row.
+
+    The writers compute each (filer, D/I) value from the filing's lines and refuse an ambiguous
+    group: a refused holding group writes nothing, a refused vehicle sum keeps its latest line. So
+    the comparison is not evaluable when:
+
+      * the filer has no row (a refused group, or no observation at all);
+      * a row is one line of several its writer did not sum: its (accession, filer, D/I) has two
+        or more line balances and none of the writers' sums of them equals the row
+        (:func:`line_components`, as the rollup decomposes it).
+    """
+    if matched_cik is not None:
+        rows = [r for r in insiders.rows if r["holder_cik"] == matched_cik]
+    else:
+        normalised = normalise_name(holder_name)
+        rows = [
+            r for r in insiders.rows if r["holder_cik"] is None and normalise_name(str(r["holder_name"])) == normalised
+        ]
+    if not rows:
+        return None
+    for r in rows:
+        code = TABLE_I_CODE_BY_NATURE.get(str(r["ownership_nature"]))
+        if not (r["nature_from_table_i"] and r["holder_cik"] and code):
+            continue
+        lines = insiders.line_balances.get((str(r["source_accession"] or ""), str(r["holder_cik"]), code))
+        if lines and len(lines) >= 2 and not line_components(lines, Decimal(r["shares"])):
+            return None
+    additive = [Decimal(r["shares"]) for r in rows if r["ownership_nature"] in ADDITIVE_NATURES]
+    overlap = [Decimal(r["shares"]) for r in rows if r["ownership_nature"] not in ADDITIVE_NATURES]
+    return max(sum(additive, Decimal(0)), max(overlap, default=Decimal(0)))
 
 
 def _delete_alert(
@@ -385,6 +467,9 @@ def detect_drift(
     holders_evaluated = 0
     alerts_emitted = 0
     by_severity: dict[str, int] = {"info": 0, "warning": 0, "critical": 0}
+    # Holders arrive ordered by instrument, so one instrument's insider read serves all of them.
+    insiders_iid: int | None = None
+    insiders: _InstrumentInsiders | None = None
 
     for row in holders:
         holders_evaluated += 1
@@ -394,7 +479,14 @@ def detect_drift(
         accession = str(row["accession_number"])
         as_of: date | None = row["as_of_date"]
 
-        matched, matched_cik, form4_cumulative = _resolve_holder_match(conn, instrument_id=iid, holder_name=holder_name)
+        # The resolver decides the match and the filer; the shares come from the filer's
+        # observations, not the one raw line the resolver found (#3883).
+        matched, matched_cik, _line_shares = _resolve_holder_match(conn, instrument_id=iid, holder_name=holder_name)
+        form4_cumulative: Decimal | None = None
+        if matched:
+            if insiders is None or insiders_iid != iid:
+                insiders, insiders_iid = _read_instrument_insiders(conn, iid), iid
+            form4_cumulative = _filer_observed_total(insiders, matched_cik=matched_cik, holder_name=holder_name)
 
         drift_pct = _compute_drift_pct(def14a_shares=def14a_shares, form4_cumulative=form4_cumulative)
         severity = _classify_severity(matched=matched, drift_pct=drift_pct)
