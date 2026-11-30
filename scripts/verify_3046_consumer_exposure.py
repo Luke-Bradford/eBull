@@ -330,7 +330,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     Occurrence("app/services/thesis_outcomes.py", 282, "scoreboard max(price_date)", "METADATA"),
     Occurrence(
         "app/services/fair_value_band.py",
-        1369,
+        1393,
         "_OWN_HISTORY_SQL",
         "WINDOWED",
         ("fvb_own_history",),
@@ -434,8 +434,8 @@ INVENTORY: tuple[Occurrence, ...] = (
     Occurrence("app/services/xbrl_derived_stats.py", 289, "period-end close", "SINGLE_BAR"),
     Occurrence("app/services/fcf_yield.py", 117, "quarterly period-end close", "SINGLE_BAR"),
     Occurrence("app/services/fcf_yield.py", 136, "annual period-end close", "SINGLE_BAR"),
-    Occurrence("app/services/fair_value_band.py", 888, "as-of close", "SINGLE_BAR"),
-    Occurrence("app/services/fair_value_band.py", 1407, "_TARGET_PRICE_SQL", "SINGLE_BAR"),
+    Occurrence("app/services/fair_value_band.py", 900, "as-of close", "SINGLE_BAR"),
+    Occurrence("app/services/fair_value_band.py", 1431, "_TARGET_PRICE_SQL", "SINGLE_BAR"),
     # --- metadata / freshness ----------------------------------------------
     Occurrence(
         "app/services/ai_trial_pack_reader.py",
@@ -452,7 +452,7 @@ INVENTORY: tuple[Occurrence, ...] = (
         note="#2842: counts valid last-session bars (an outage gate); snapshot bars come via price_masked_bars",
     ),
     Occurrence("app/services/portfolio_eod.py", 337, "_resolve_snapshot_date", "METADATA"),
-    Occurrence("app/services/fair_value_band.py", 853, "corpus frontier", "METADATA"),
+    Occurrence("app/services/fair_value_band.py", 865, "corpus frontier", "METADATA"),
     Occurrence("app/services/strategy_scan_freshness.py", 119, "frontier", "METADATA"),
     Occurrence("app/services/strategy_scan_freshness.py", 121, "prior trading day walk", "METADATA"),
     Occurrence("app/services/sync_orchestrator/content_predicates.py", 35, "candle content predicate", "METADATA"),
