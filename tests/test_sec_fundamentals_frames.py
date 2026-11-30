@@ -462,7 +462,14 @@ def test_fetch_frame_throttles_back_to_back_calls() -> None:
     call_times: list[float] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        call_times.append(time.monotonic())
+        # Record the stamp the throttle wrote for this request, not the
+        # handler's own clock (#3750): the throttle enforces its interval
+        # between its stamps, and time spent between a stamp and the handler
+        # shortens a handler-measured gap. The sleep stands in for that slow
+        # first request, so a handler-clock measurement fails every run.
+        if not call_times:
+            time.sleep(0.01)
+        call_times.append(sec_edgar._PROCESS_RATE_LIMIT_CLOCK[0])  # noqa: SLF001
         return httpx.Response(200, json=_make_frames_payload())
 
     provider = _make_provider()
