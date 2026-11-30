@@ -75,6 +75,20 @@ logger = logging.getLogger(__name__)
 # eToro returns 500 on a chunk containing a problematic ID.
 _RATES_BATCH_SIZE = 50
 
+#: ``get_quotes`` stops asking once this many chunks IN A ROW have failed after the
+#: client's own retries (#3189 finding 2). Two consecutive exhausted chunks are an
+#: outage, not a bad id, and every further chunk only holds the caller's lane.
+#: ``quotes_refresh`` shares one permit with the two producers the core preflight's
+#: halt and quote bounds depend on: on 2026-11-22 an eToro 503 outage made it retry all
+#: 28 chunks for 286 s, and the halt feed waited 175 s against 150 s of slack. A
+#: success resets the count, so isolated failures are asked through as before.
+#:
+#: ⚠ Residual: a transport TIMEOUT outage costs up to ``timeout`` (30 s) per attempt,
+#: so two chunks can still hold ~2 x 127 s. The measured outage was 5xx, which fails
+#: fast; the composed check is
+#: ``test_an_etoro_outage_cannot_hold_the_quote_lane_past_the_halt_feed_slack``.
+_RATES_CONSECUTIVE_FAILURE_LIMIT = 2
+
 # eToro's market-data endpoints share 120 requests per rolling minute.  Keep
 # the older conservative pacing here because other processes use the same user
 # key and ResilientClient's gate is process-local, not account-global.
@@ -380,7 +394,9 @@ class EtoroMarketDataProvider(MarketDataProvider):
         request (OpenAPI ``maxItems: 100``).  We chunk at 50 to reduce
         blast radius.  If a chunk fails after retries, the error is
         logged and the remaining chunks continue — partial results are
-        returned rather than failing the entire batch.
+        returned rather than failing the entire batch — until
+        ``_RATES_CONSECUTIVE_FAILURE_LIMIT`` chunks fail in a row, which is
+        an outage and stops the batch (#3189 finding 2).
         """
         if not instrument_ids:
             return []
@@ -392,11 +408,14 @@ class EtoroMarketDataProvider(MarketDataProvider):
         # Retained so an all-chunks-failed batch can re-raise the real cause
         # (and keep its FailureCategory) instead of returning a silent [].
         last_exc: Exception | None = None
+        consecutive_failures = 0
+        chunks_asked = 0
         total_chunks = (len(instrument_ids) + _RATES_BATCH_SIZE - 1) // _RATES_BATCH_SIZE
 
         for batch_num, i in enumerate(range(0, len(instrument_ids), _RATES_BATCH_SIZE)):
             chunk = instrument_ids[i : i + _RATES_BATCH_SIZE]
             ids_param = ",".join(str(id_) for id_ in chunk)
+            chunks_asked += 1
             try:
                 # Build the query string inline instead of via params={}
                 # so the comma in "1181,1699" is not percent-encoded.
@@ -421,6 +440,9 @@ class EtoroMarketDataProvider(MarketDataProvider):
                 )
                 failed_chunks += 1
                 last_exc = exc
+                consecutive_failures += 1
+                if consecutive_failures >= _RATES_CONSECUTIVE_FAILURE_LIMIT:
+                    break
                 continue
             except httpx.RequestError as exc:
                 # Network-level failure (timeout, connection reset) — no response to persist.
@@ -432,7 +454,11 @@ class EtoroMarketDataProvider(MarketDataProvider):
                 )
                 failed_chunks += 1
                 last_exc = exc
+                consecutive_failures += 1
+                if consecutive_failures >= _RATES_CONSECUTIVE_FAILURE_LIMIT:
+                    break
                 continue
+            consecutive_failures = 0
             raw = response.json()
             chunk_quotes = _normalise_rates(raw)
             # #2312 review round 1 (WARNING) --- an AGGREGATE tell beside the
@@ -452,6 +478,19 @@ class EtoroMarketDataProvider(MarketDataProvider):
             entries_returned += len(rates_entries(raw))
             entries_accepted += len(chunk_quotes)
             all_quotes.extend(chunk_quotes)
+
+        unasked = total_chunks - chunks_asked
+        if unasked:
+            # #3189 finding 2 — the breaker stopped the batch as an outage. The chunks
+            # not asked count as failed, so a batch where nothing succeeded still
+            # takes the all-failed raise below.
+            failed_chunks += unasked
+            logger.warning(
+                "Rates fetch: %d consecutive chunks failed — treating it as an outage "
+                "and not asking the remaining %d chunk(s)",
+                consecutive_failures,
+                unasked,
+            )
 
         if last_exc is not None and failed_chunks == total_chunks:
             # EVERY chunk failed — that is an outage, not "these instruments

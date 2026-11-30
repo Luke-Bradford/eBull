@@ -694,6 +694,85 @@ class TestGetQuotesChunking:
             # is complete. Error diagnostics live in the log line via
             # exc_info instead.
 
+    @staticmethod
+    def _503_resp() -> MagicMock:
+        fail_resp = MagicMock()
+        fail_resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "503",
+            request=httpx.Request("GET", "https://x"),
+            response=httpx.Response(503, content=b"Service Unavailable"),
+        )
+        return fail_resp
+
+    def test_an_outage_stops_after_consecutive_failed_chunks(self) -> None:
+        """#3189 finding 2 — an upstream outage must not hold the quote lane's permit.
+
+        Measured 2026-11-22: every chunk 503'd, ``quotes_refresh`` asked all 28 of them
+        and held the lane's single permit for 286 s, so the halt feed waited 175 s behind
+        it, beyond the 150 s of slack its 450 s bound leaves. The breaker stops asking
+        once ``_RATES_CONSECUTIVE_FAILURE_LIMIT`` chunks in a row have failed, and the
+        all-failed raise still reports the outage.
+        """
+        from app.providers.implementations.etoro import (
+            _RATES_CONSECUTIVE_FAILURE_LIMIT,
+            EtoroMarketDataProvider,
+        )
+
+        with EtoroMarketDataProvider(api_key="k", user_key="u") as provider:
+            provider._http = MagicMock()  # noqa: SLF001
+            provider._http.get.return_value = self._503_resp()  # noqa: SLF001
+
+            ids = list(range(1, 50 * 28 + 1))  # 28 chunks, the measured population
+            with pytest.raises(httpx.HTTPStatusError):
+                provider.get_quotes(ids)
+
+            assert provider._http.get.call_count == _RATES_CONSECUTIVE_FAILURE_LIMIT  # noqa: SLF001
+
+    def test_a_success_resets_the_breaker(self) -> None:
+        """Isolated failures are not an outage: every chunk is still asked and the
+        successful ones are returned, exactly as before the breaker."""
+        from app.providers.implementations.etoro import (
+            _RATES_CONSECUTIVE_FAILURE_LIMIT,
+            EtoroMarketDataProvider,
+        )
+
+        ok_resp = MagicMock()
+        ok_resp.json.return_value = {"rates": [FIXTURE_RATE]}
+        ok_resp.raise_for_status = MagicMock()
+        run = [self._503_resp()] * (_RATES_CONSECUTIVE_FAILURE_LIMIT - 1) + [ok_resp]
+        side_effect = run * 3
+
+        with EtoroMarketDataProvider(api_key="k", user_key="u") as provider:
+            provider._http = MagicMock()  # noqa: SLF001
+            provider._http.get.side_effect = side_effect  # noqa: SLF001
+
+            ids = list(range(1, 50 * len(side_effect) + 1))
+            result = provider.get_quotes(ids)
+
+            assert provider._http.get.call_count == len(side_effect)  # noqa: SLF001
+            assert len(result) == 3
+
+    def test_a_breaker_after_a_success_returns_the_partial_quotes(self) -> None:
+        """An outage that starts mid-batch keeps what was fetched before it."""
+        from app.providers.implementations.etoro import (
+            _RATES_CONSECUTIVE_FAILURE_LIMIT,
+            EtoroMarketDataProvider,
+        )
+
+        ok_resp = MagicMock()
+        ok_resp.json.return_value = {"rates": [FIXTURE_RATE]}
+        ok_resp.raise_for_status = MagicMock()
+
+        with EtoroMarketDataProvider(api_key="k", user_key="u") as provider:
+            provider._http = MagicMock()  # noqa: SLF001
+            provider._http.get.side_effect = [ok_resp] + [self._503_resp()] * 10  # noqa: SLF001
+
+            ids = list(range(1, 50 * 11 + 1))
+            result = provider.get_quotes(ids)
+
+            assert len(result) == 1
+            assert provider._http.get.call_count == 1 + _RATES_CONSECUTIVE_FAILURE_LIMIT  # noqa: SLF001
+
 
 class TestGetBroadMarketSnapshot:
     def test_one_page_uses_live_page_parameter_and_tracks_discarded_rows(self) -> None:
