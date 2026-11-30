@@ -9,6 +9,8 @@ holds exactly what the observation layer computes per (filer, D/I). Shapes:
   is one line of several, so the comparison is not evaluable.
 * UMH ``0000752642-26-000124``: holdings-only ``D`` lines of two classes, the last a preferred class.
   The holding group refuses and writes nothing, so the comparison is not evaluable.
+* Hagedorn Partnership at SMG: one block reported ``D`` in one filing and ``I`` in another, neither
+  filing reporting the other nature. The rows would double the stake, so it is not evaluable.
 """
 
 from __future__ import annotations
@@ -226,3 +228,45 @@ def test_refused_multi_class_holding_group_is_not_evaluable(
 
     assert report.alerts_emitted == 0
     assert list(iter_alerts(conn, instrument_id=_IID)) == []
+
+
+def _row(nature: str, accession: str, shares: str) -> dict[str, Any]:
+    return {
+        "holder_cik": _CIK,
+        "holder_name": "Holder Jane",
+        "ownership_nature": nature,
+        "source_accession": accession,
+        "shares": Decimal(shares),
+        "nature_from_table_i": True,
+    }
+
+
+_OLD_ACCESSION = "0003883001-24-000001"
+
+
+def test_one_block_labelled_d_in_one_filing_and_i_in_another_is_not_evaluable() -> None:
+    """Hagedorn Partnership at SMG on dev: a 2026 Form 4 reports the block as ``D`` 13,137,641, a
+    2024 one as ``I`` 13,444,724, and neither filing reports the other nature. The two rows are one
+    stake under two labels; adding them doubles it (proxy 13,217,641), so no drift is measured."""
+    insiders = _InstrumentInsiders(
+        rows=[_row("direct", _ACCESSION, "13137641"), _row("indirect", _OLD_ACCESSION, "13444724")],
+        line_balances={
+            (_ACCESSION, _CIK, "D"): [("T", Decimal("13137641"), True, True)],
+            (_OLD_ACCESSION, _CIK, "I"): [("T", Decimal("13444724"), True, True)],
+        },
+    )
+    assert _filer_observed_total(insiders, matched_cik=_CIK, holder_name="Holder Jane") is None
+
+
+def test_d_and_i_from_different_filings_sum_when_one_filing_reports_both() -> None:
+    """The newer filing reports only a direct line; the indirect row is an older filing's that
+    reported both natures. The labels are the filer's own split, so the rows add."""
+    insiders = _InstrumentInsiders(
+        rows=[_row("direct", _ACCESSION, "1000"), _row("indirect", _OLD_ACCESSION, "800")],
+        line_balances={
+            (_ACCESSION, _CIK, "D"): [("T", Decimal("1000"), True, True)],
+            (_OLD_ACCESSION, _CIK, "D"): [("T", Decimal("900"), True, True)],
+            (_OLD_ACCESSION, _CIK, "I"): [("T", Decimal("800"), True, True)],
+        },
+    )
+    assert _filer_observed_total(insiders, matched_cik=_CIK, holder_name="Holder Jane") == Decimal("1800")

@@ -259,7 +259,9 @@ def _filer_observed_total(
       * the filer has no row (a refused group, or no observation at all);
       * a row is one line of several its writer did not sum: its (accession, filer, D/I) has two
         or more line balances and none of the writers' sums of them equals the row
-        (:func:`line_components`, as the rollup decomposes it).
+        (:func:`line_components`, as the rollup decomposes it);
+      * the ``direct`` and ``indirect`` rows may be one block under two labels
+        (:func:`_label_flipped`).
     """
     if matched_cik is not None:
         rows = [r for r in insiders.rows if r["holder_cik"] == matched_cik]
@@ -277,9 +279,32 @@ def _filer_observed_total(
         lines = insiders.line_balances.get((str(r["source_accession"] or ""), str(r["holder_cik"]), code))
         if lines and len(lines) >= 2 and not line_components(lines, Decimal(r["shares"])):
             return None
+    if _label_flipped(rows, insiders.line_balances):
+        return None
     additive = [Decimal(r["shares"]) for r in rows if r["ownership_nature"] in ADDITIVE_NATURES]
     overlap = [Decimal(r["shares"]) for r in rows if r["ownership_nature"] not in ADDITIVE_NATURES]
     return max(sum(additive, Decimal(0)), max(overlap, default=Decimal(0)))
+
+
+def _label_flipped(rows: list[dict[str, Any]], line_balances: InsiderLineBalances) -> bool:
+    """Whether the filer's ``direct`` and ``indirect`` rows come from different filings, neither of
+    which reports the other nature (#3883).
+
+    Hagedorn Partnership at SMG on dev: a 2026 Form 4 reports its block as ``D`` 13,137,641, a 2024
+    one as ``I`` 13,444,724. Each row is the latest of its nature, so both survive and their sum
+    doubles the stake. The ownership page folds this later, in its control-group pass; here the
+    comparison is skipped. Each filing must have line balances for the filer, so a dataset-only
+    row (no lines read) never trips it.
+    """
+    by_nature = {str(r["ownership_nature"]): r for r in rows if r["nature_from_table_i"] and r["holder_cik"]}
+    direct, indirect = by_nature.get("direct"), by_nature.get("indirect")
+    if direct is None or indirect is None or direct["source_accession"] == indirect["source_accession"]:
+        return False
+    cik = str(direct["holder_cik"])
+    d_acc, i_acc = str(direct["source_accession"] or ""), str(indirect["source_accession"] or "")
+    if (d_acc, cik, "D") not in line_balances or (i_acc, cik, "I") not in line_balances:
+        return False
+    return (d_acc, cik, "I") not in line_balances and (i_acc, cik, "D") not in line_balances
 
 
 def _delete_alert(
