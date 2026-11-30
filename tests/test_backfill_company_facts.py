@@ -18,7 +18,6 @@ import psycopg
 from scripts.backfill_company_facts import (
     _exit_code_from_failures,
     count_facts_without_periods,
-    select_all_primary_sec_instrument_ids,
     select_cohort,
 )
 
@@ -166,25 +165,17 @@ def test_exit_code_from_failures_normalize_failure_alone_flips_to_2() -> None:
     assert _exit_code_from_failures(0, 10, normalize_failed=2) == 2
 
 
+def test_exit_code_from_failures_rolled_back_normalisation_alone_flips_to_2() -> None:
+    # #1620: a failed normalisation rolls its write back, so an instrument that already had
+    # canonical periods passes the facts-without-periods probe and shows up only in
+    # symbols_failed. One such instrument must still fail the run.
+    assert _exit_code_from_failures(1, 10, normalize_failed=0) == 2
+
+
 def test_exit_code_from_failures_total_with_zero_cohort_is_clean() -> None:
     # Edge: empty cohort with zero failures must not trip the
     # "fetch_failed == fetch_total" branch.
     assert _exit_code_from_failures(0, 0, normalize_failed=0) == 0
-
-
-def test_select_all_primary_returns_every_primary_cik(
-    ebull_test_conn: psycopg.Connection[tuple],
-) -> None:
-    _seed(ebull_test_conn, 9901, "BCF_AP_A", cik="0000900001", is_primary_cik=True)
-    _seed(ebull_test_conn, 9902, "BCF_AP_B", cik="0000900002", is_primary_cik=True)
-    _seed(ebull_test_conn, 9903, "BCF_AP_C", cik="0000900003", is_primary_cik=False)
-    _seed(ebull_test_conn, 9904, "BCF_AP_D", cik=None)
-
-    ids = select_all_primary_sec_instrument_ids(ebull_test_conn)
-    assert 9901 in ids
-    assert 9902 in ids
-    assert 9903 not in ids
-    assert 9904 not in ids
 
 
 def test_count_facts_without_periods_flags_instruments_with_no_canonical(

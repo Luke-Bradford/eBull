@@ -20,8 +20,9 @@ Pipeline:
      ``refresh_financial_facts``. SEC public-key tier is 10 req/sec —
      provider's internal throttle handles spacing. ~5000 issuers ≈
      10 min wall clock.
-  3. Re-derive canonical ``financial_periods`` from the refreshed raw
-     store via ``normalize_financial_periods``.
+  3. Each instrument is normalised from its fetched payload as it is
+     stored (#1620: raw keeps only the retention window, so a second
+     pass over raw would derive from the window and lose periods).
 
 Both writes are idempotent: ``upsert_facts_for_instrument`` and the
 canonical merge both use ON CONFLICT DO UPDATE WHERE IS DISTINCT FROM,
@@ -52,10 +53,7 @@ import psycopg
 
 from app.config import settings
 from app.providers.implementations.sec_fundamentals import SecFundamentalsProvider
-from app.services.fundamentals import (
-    normalize_financial_periods,
-    refresh_financial_facts,
-)
+from app.services.fundamentals import refresh_financial_facts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -98,38 +96,6 @@ def select_cohort(
         params["limit"] = limit
     rows = conn.execute(sql, params).fetchall()
     return [CohortRow(symbol=str(r[0]), instrument_id=int(r[1]), cik=str(r[2])) for r in rows]
-
-
-def select_all_primary_sec_instrument_ids(
-    conn: psycopg.Connection[tuple],
-) -> list[int]:
-    """Return EVERY primary-SEC-CIK instrument_id, ignoring
-    ``--start-from`` / ``--limit``.
-
-    Used by the normalize phase to re-derive the canonical store for
-    the entire SEC universe, not just this invocation's fetch cohort
-    (codex review High #1). Without this, a script run with
-    ``--start-from N`` would fetch IDs > N but only normalize IDs > N,
-    leaving a prior run's fetched-but-unnormalized prefix stranded
-    under a stale canonical row.
-
-    Idempotent — ``normalize_financial_periods`` no-ops on rows whose
-    derived values are unchanged, so re-normalizing IDs that were
-    already current adds no DB churn.
-    """
-    rows = conn.execute(
-        """
-        SELECT DISTINCT i.instrument_id
-        FROM instruments i
-        JOIN external_identifiers ei
-            ON ei.instrument_id = i.instrument_id
-            AND ei.provider = 'sec'
-            AND ei.identifier_type = 'cik'
-            AND ei.is_primary = TRUE
-        ORDER BY i.instrument_id ASC
-        """,
-    ).fetchall()
-    return [int(r[0]) for r in rows]
 
 
 def count_facts_without_periods(
@@ -196,13 +162,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--skip-normalize",
         action="store_true",
-        help=(
-            "Run only the SEC re-fetch phase. Use when chaining with a "
-            "separate normalize-only run, or when the cohort is being "
-            "split across multiple invocations."
-        ),
+        help="No effect since #1620: each instrument is normalised from its payload as it is stored.",
     )
     args = parser.parse_args(argv)
+    if args.skip_normalize:
+        logger.warning(
+            "backfill_company_facts: --skip-normalize has no effect since #1620; each instrument is "
+            "normalised from its fetched payload as it is stored"
+        )
 
     with psycopg.connect(settings.database_url) as conn:
         cohort = select_cohort(conn, start_from=args.start_from, limit=args.limit)
@@ -237,12 +204,6 @@ def main(argv: list[str] | None = None) -> int:
         started = time.monotonic()
         with SecFundamentalsProvider(user_agent=settings.sec_user_agent) as provider:
             facts_summary = refresh_financial_facts(provider, conn, symbols_for_refresh)
-        # Commit the fetch phase before normalize so the per-instrument
-        # transactions inside ``normalize_financial_periods`` are
-        # top-level (not nested savepoints under any outer ledger tx
-        # that ``refresh_financial_facts`` may still hold open). Same
-        # boundary pattern ``force_refresh_fundamentals`` uses (codex
-        # review #2 on PR #680).
         conn.commit()
         fetch_elapsed = time.monotonic() - started
 
@@ -254,39 +215,19 @@ def main(argv: list[str] | None = None) -> int:
             facts_summary.symbols_failed,
         )
 
-        if args.skip_normalize:
-            logger.info("backfill_company_facts: --skip-normalize — leaving canonical re-derive for a separate run")
-            return _exit_code_from_failures(facts_summary.symbols_failed, len(cohort), normalize_failed=0)
-
-        # Normalize EVERY primary-SEC-CIK instrument — not just this
-        # run's fetch cohort. With ``--start-from`` users can split a
-        # multi-hour fetch across runs; scoping normalize to the
-        # current cohort would strand prior-run fetches under stale
-        # canonical rows. Re-normalizing already-current rows is a
-        # no-op (ON CONFLICT DO UPDATE WHERE IS DISTINCT FROM), so
-        # the only cost is per-instrument tx overhead — a few minutes
-        # for the full universe (codex review High #1).
-        norm_ids = select_all_primary_sec_instrument_ids(conn)
+        # Two failure sources feed the exit code. ``symbols_failed`` counts every
+        # instrument whose fetch, write or normalisation failed; since #1620 a failed
+        # normalisation rolls its write back, so an instrument that already had periods
+        # shows up only there. The probe below catches the older shape: raw facts on file
+        # but no canonical rows at all (codex review High #2).
+        normalize_failed = count_facts_without_periods(conn, [r.instrument_id for r in cohort])
         conn.commit()
-
-        norm_started = time.monotonic()
-        norm_summary = normalize_financial_periods(conn, instrument_ids=norm_ids)
-        conn.commit()
-        norm_elapsed = time.monotonic() - norm_started
-
-        # Approximate normalize-failure probe: count instruments with
-        # raw facts on file but no canonical rows at all. Catches the
-        # "every period rolled back" case that
-        # ``NormalizationSummary`` hides (codex review High #2).
-        normalize_failed = count_facts_without_periods(conn, norm_ids)
-
         logger.info(
-            "backfill_company_facts: normalize done in %.1fs — instruments=%d "
-            "raw_periods_upserted=%d canonical_upserted=%d normalize_failed=%d",
-            norm_elapsed,
-            norm_summary.instruments_processed,
-            norm_summary.periods_raw_upserted,
-            norm_summary.periods_canonical_upserted,
+            "backfill_company_facts: normalised from payloads — raw_periods_upserted=%d "
+            "canonical_upserted=%d symbols_failed=%d facts_without_periods=%d",
+            facts_summary.periods.periods_raw_upserted,
+            facts_summary.periods.periods_canonical_upserted,
+            facts_summary.symbols_failed,
             normalize_failed,
         )
         if normalize_failed > 0:
@@ -301,16 +242,19 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _exit_code_from_failures(
-    fetch_failed: int,
+    symbols_failed: int,
     fetch_total: int,
     *,
     normalize_failed: int,
 ) -> int:
-    """Return shell-friendly exit status: 0 clean, 1 total fetch
-    failure, 2 partial / normalize failure.
+    """Return shell-friendly exit status: 0 clean, 1 every symbol
+    failed, 2 partial / normalize failure.
 
     Three input states feed into the decision:
-      * ``fetch_failed`` — count of CIKs whose SEC fetch raised.
+      * ``symbols_failed`` — ``FactsRefreshSummary.symbols_failed``: CIKs
+        whose fetch, write or normalisation failed. A failed normalisation
+        rolls its write back (#1620), so it counts here even when the
+        instrument already had canonical periods.
       * ``fetch_total`` — cohort size at fetch phase.
       * ``normalize_failed`` — instruments with raw facts but no
         canonical rows after normalize (apparent rollback).
@@ -321,9 +265,9 @@ def _exit_code_from_failures(
     automation wrapper can distinguish a clean backfill from one that
     needs the application log read.
     """
-    if fetch_failed == 0 and normalize_failed == 0:
+    if symbols_failed == 0 and normalize_failed == 0:
         return 0
-    if fetch_failed == fetch_total and fetch_total > 0:
+    if symbols_failed == fetch_total and fetch_total > 0:
         return 1
     return 2
 
