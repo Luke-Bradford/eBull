@@ -7,7 +7,8 @@ production parser and normaliser, resolve CUSIPs the way ingest does, and
 compare the expected holdings with ``institutional_holdings``. Coverage is
 reported with both numbers at each step, per stratum:
 
-* ``parsed_rows``       — every ``<infoTable>`` row (first denominator);
+* ``source_rows``       — every ``<infoTable>`` element in the body (first denominator);
+* ``parsed_rows``       — rows the production parser returns; below ``source_rows`` is a parser loss;
 * ``kept_rows``         — rows left after the declared exclusions (PRN, bad quantity, sub-manager SUM);
 * ``resolved_rows``     — kept rows whose CUSIP resolves to an instrument;
 * ``matched_rows``      — resolved rows present in the typed table with equal shares and value;
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
@@ -37,6 +39,8 @@ from typing import Any
 import psycopg
 
 from app.config import settings
+
+_INFOTABLE_TAG = re.compile(r"<([A-Za-z0-9_]+:)?infoTable[\s>]")
 
 HoldingKey = tuple[int, str]  # (instrument_id, exposure)
 HoldingValue = tuple[Decimal, Decimal | None]  # (shares, market value)
@@ -55,6 +59,8 @@ def size_band(byte_count: int) -> str:
 class Coverage:
     accessions: int = 0
     parse_errors: int = 0
+    source_rows: int = 0
+    parser_lost_accessions: int = 0
     parsed_rows: int = 0
     kept_rows: int = 0
     resolved_rows: int = 0
@@ -142,6 +148,8 @@ def audit_13f(conn: psycopg.Connection[Any], *, per_stratum: int) -> dict[str, C
     ).fetchall():
         cov = strata[f"{form}|{year}|{log_status}|{size_band(int(byte_count))}"]
         cov.accessions += 1
+        source = len(_INFOTABLE_TAG.findall(payload))
+        cov.source_rows += source
         try:
             holdings, _controls = parse_infotable_with_controls(payload)
         except Exception as exc:  # noqa: BLE001 — a malformed body is a finding, not a crash
@@ -159,6 +167,12 @@ def audit_13f(conn: psycopg.Connection[Any], *, per_stratum: int) -> dict[str, C
         expected = {(iid, h.put_call or "EQUITY"): (h.shares_or_principal, h.value_usd) for iid, h in merged}
         matched, mismatched, missing, extra = compare_holdings(expected, actual)
         cov.parsed_rows += len(holdings)
+        if len(holdings) < source:
+            # The parser drops empty-CUSIP and zero/zero rows, so a small shortfall can be
+            # declared; nothing parsed from a body with rows is a loss.
+            if not holdings:
+                cov.parser_lost_accessions += 1
+            cov.findings.append(f"{accession}: parsed {len(holdings)} of {source} infoTable rows")
         cov.kept_rows += len(kept)
         cov.resolved_rows += len(expected)
         cov.matched_rows += matched

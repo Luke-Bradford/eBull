@@ -125,7 +125,8 @@ Already swept by earlier work, so not in this table: `primary_doc`, `prospectus_
 - **Contract** (`_infotable_13f_outputs`). Census: holdings and observation rows. Digest: every
   holdings and observation value above plus the ingest-log status and count. `completed` needs
   log `success`, holdings count equal to the log's `holdings_inserted`, and one observation per
-  holding; anything else is `failed` with the reason, so the body stays.
+  holding, and no zero-holding result from a body that has `<infoTable>` rows (§6 result);
+  anything else is `failed` with the reason, so the body stays.
 
 ## 6. Stratified audit
 
@@ -138,7 +139,27 @@ production parser and normaliser and compares the parsed population with the typ
 - numerator: rows present in `institutional_holdings` with equal shares and value;
 - reported per stratum with both numbers, plus each mismatch with its accession.
 
-Row counts alone are never the coverage figure.
+Row counts alone are never the coverage figure. The first denominator is the body's own
+`<infoTable>` element count (`source_rows`), so a parser that returns nothing is a finding.
+
+### 13F result, 30 Nov 2026 (`docs/research/2774-extraction-coverage.json`, 20 per stratum)
+
+- **Parser loss on `success` accessions.** In every `success` stratum above 50 KB, most sampled
+  bodies parse to 0 of their rows (for example `0002000324-26-001933`, 0 of 3,224;
+  `0000752798-25-000010`, 0 of 22,167). Ingest logs them `success` with 0 holdings, so the census
+  agrees with the log and cannot see the loss. Dev DB: 949 `success` accessions with 0 holdings,
+  about 50 MB of bodies. The contract therefore marks `failed` any `success` with 0 holdings whose
+  body has an `<infoTable>` row, and the body stays. The parser fix and re-ingest are a separate bug.
+- **Single-row `success` bodies under 50 KB** often parse to 0 of 1 (the parser drops a both-zero
+  row). These are also `failed` under the rule above and stay; they are small.
+- **`partial` accessions** miss 30–40% of the rows that resolve today. Those CUSIPs resolved after
+  ingest, which is what `deferred` covers: the CUSIP sweep re-reads the body. Small parser
+  shortfalls (a few rows of thousands) are the declared empty-CUSIP and both-zero drops.
+- **Value agreement.** Where a row is present, shares and value match: 1 mismatch across the sample
+  (`0002072569-26-000007`) and 14 extra rows, all in `partial` accessions.
+
+Verdict for admission: not yet. `infotable_13f` stays out of `COMPACTION_ADMITTED_KINDS` until the
+parser loss is fixed and re-ingested and this audit shows no `success` stratum losing rows.
 
 ## 7. Admission checklist for one kind (reviewed before it joins `COMPACTION_ADMITTED_KINDS`)
 
@@ -152,6 +173,6 @@ Row counts alone are never the coverage figure.
 
 ## 8. Open items
 
-- The `sql/` migration is outside the building seat's area; FLIGHT holds that decision.
-- The audit, receipt issue and dry run need the dev DB and were not run by this PR.
+- Receipt issue and the dry run need migration 518 applied to the dev DB, so they run after merge
+  (§4 steps 2–3). The §6 audit is read-only and its 13F result is in `docs/research/`.
 - Form 3/4/5 and 13D/G contracts are next slices; they follow the 13F pattern.

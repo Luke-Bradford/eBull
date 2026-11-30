@@ -75,6 +75,7 @@ class Receipt:
     output_census: dict[str, int]
     output_digest: str | None
     recorded_at: datetime
+    detail: str | None = None
 
 
 def latest_receipt(receipts: Iterable[Receipt]) -> Receipt | None:
@@ -154,6 +155,19 @@ _13F_LOG_STATE: dict[str, Literal["completed", "failed", "deferred"]] = {
 }
 
 
+# ``<infoTable>`` opening tags in the body, any namespace prefix. NULL when swept.
+_13F_SOURCE_ROWS_SQL = r"""
+SELECT (SELECT COUNT(*) FROM regexp_matches(payload, '<([A-Za-z0-9_]+:)?infoTable[\s>]', 'g'))
+FROM filing_raw_documents
+WHERE accession_number = %s AND document_kind = 'infotable_13f' AND payload IS NOT NULL
+"""
+
+
+def _13f_source_rows(conn: psycopg.Connection[Any], accession_number: str) -> int:
+    row = conn.execute(_13F_SOURCE_ROWS_SQL, (accession_number,)).fetchone()
+    return 0 if row is None else int(row[0])
+
+
 def _infotable_13f_outputs(conn: psycopg.Connection[Any], accession_number: str) -> ContractOutputs | None:
     log = conn.execute(
         "SELECT status, holdings_inserted FROM institutional_holdings_ingest_log WHERE accession_number = %s",
@@ -196,6 +210,12 @@ def _infotable_13f_outputs(conn: psycopg.Connection[Any], accession_number: str)
         state, detail = "failed", f"census {len(holdings)} holdings != ingest log {holdings_inserted}"
     elif state == "completed" and len(holdings) != len(observations):
         state, detail = "failed", f"census {len(holdings)} holdings != {len(observations)} observations"
+    elif state == "completed" and not holdings:
+        # The parser can return nothing for a body that has rows, and ingest logs
+        # that as success with 0 inserted (#2774 audit). The census cannot see it.
+        source_rows = _13f_source_rows(conn, accession_number)
+        if source_rows:
+            state, detail = "failed", f"0 holdings extracted from {source_rows} infoTable rows"
     elif state != "completed":
         detail = f"ingest log status {status}"
     return ContractOutputs(state=state, census=census, digest=digest, detail=detail)
@@ -229,7 +249,7 @@ EXTRACTION_CONTRACTS: dict[DocumentKind, ExtractionContract] = _contracts()
 
 _RECEIPT_COLUMNS = (
     "receipt_id, accession_number, document_kind, payload_sha256, contract_version, "
-    "state, output_census, output_digest, recorded_at"
+    "state, output_census, output_digest, recorded_at, detail"
 )
 
 
@@ -244,6 +264,7 @@ def _row_to_receipt(row: Sequence[Any]) -> Receipt:
         output_census={str(k): int(v) for k, v in (row[6] or {}).items()},
         output_digest=row[7],
         recorded_at=row[8],
+        detail=row[9],
     )
 
 

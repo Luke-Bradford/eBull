@@ -195,6 +195,52 @@ def test_compactable_requires_one_current_completed_receipt(
     assert _compact(execute=True).outcomes == {}
 
 
+def _seed_13f_empty_extraction(conn: psycopg.Connection[tuple], accession: str, body: str) -> None:
+    """An accession ingest logged as ``success`` with no holdings written."""
+    conn.execute(
+        """
+        INSERT INTO filing_raw_documents (accession_number, document_kind, payload, parser_version, source_url)
+        VALUES (%s, 'infotable_13f', %s, %s, %s)
+        """,
+        (accession, body, _CONTRACT.parser_version, _url(accession)),
+    )
+    conn.execute(
+        """
+        INSERT INTO institutional_holdings_ingest_log
+            (accession_number, filer_cik, period_of_report, status, holdings_inserted, holdings_skipped)
+        VALUES (%s, %s, '2026-09-30', 'success', 0, 0)
+        """,
+        (accession, _FILER_CIK),
+    )
+    conn.commit()
+
+
+def test_empty_extraction_from_a_body_with_rows_is_failed_and_kept(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The 13F parser can return no rows for a body that has them, and ingest
+    logs that as success with 0 inserted. The census agrees with the log (0 = 0),
+    so only the body's own row count shows the loss: such a body must stay."""
+    conn = ebull_test_conn
+    prefixed = (
+        '<ns1:informationTable xmlns:ns1="http://www.sec.gov/edgar/document/thirteenf/informationtable">'
+        "<ns1:infoTable><ns1:cusip>RCPT00002</ns1:cusip></ns1:infoTable></ns1:informationTable>"
+    )
+    _seed_13f_empty_extraction(conn, "0000277400-26-000031", prefixed)
+    _seed_13f_empty_extraction(conn, "0000277400-26-000032", "<informationTable></informationTable>")
+    _admit(monkeypatch)
+
+    assert _issue().outcomes == {"issued_failed": 1, "issued_completed": 1}
+    lost = pr.read_current_receipt(conn, accession_number="0000277400-26-000031", document_kind="infotable_13f")
+    assert lost is not None and lost.state == "failed"
+    assert lost.detail is not None and "1 infoTable" in lost.detail
+
+    assert _compact(execute=True).outcomes == {"compacted": 1}
+    assert _payload(conn, "0000277400-26-000031")[0] == prefixed
+    assert _payload(conn, "0000277400-26-000032")[0] is None
+
+
 def test_no_receipt_no_compaction(
     ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
