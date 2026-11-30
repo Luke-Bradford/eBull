@@ -144,3 +144,30 @@ This completes the pure shared reporter. Loading real candidates remains
 blocked honestly where point-in-time classification, causal execution inputs or
 completed costed outcomes do not exist; the reporter does not backfill them
 from current metadata.
+
+## Operating domain readout
+
+Implemented in `app/services/strategy_operating_domain.py` and served on each
+card of `GET /strategies/overview` as `operating_domain`.
+
+- **Proven cohorts** are only declared cohorts that `assess_recent_stability`
+  passed: positive in two walk-forward folds and a later untouched or
+  prospective interval. Failed cohorts are listed beside them with their
+  refusals.
+- **Abstention conditions** split each stored `refusal_reason` into its named
+  missing inputs and count the decisions refused for each. Detail after `:`
+  (the VIX bar dates) is dropped, so one stale source is one condition.
+- Decision counts are read on the scan version, because a decision context
+  hangs off `strategy_signals`.
+- No producer stores cohort stability evidence yet. Every card therefore reads
+  `not_proven` with `no_stored_cohort_evidence`; the readout never guesses a
+  domain.
+
+The readout is research only. `allocation_ready` and `allocation_refusals` do
+not read it, and `tests/test_strategy_operating_domain.py` pins the overview
+endpoint as the module's only importer. A cohort shown as proven is not a
+filter on what the engine may hold.
+
+Still open on this ticket: rerunning the earlier price-cohort diagnostic needs
+the as-traded price correction first, and fold agreement needs a producer of
+eligible contexts and costed outcomes.

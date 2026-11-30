@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import fields
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import psycopg
@@ -27,6 +28,7 @@ from app.services.outcome_resolver import RULE_SET_VERSION as OUTCOME_RULE_SET_V
 from app.services.position_builder import RULE_SET_VERSION as POSITION_RULE_SET_VERSION
 from app.services.research_price_structure_store import QUARANTINE_RULE_SET_VERSION
 from app.services.result_ledger import store_holdout_result, store_in_sample_result
+from app.services.strategy_decision_context import DecisionInputs, build_decision_context, store_decision_context
 from app.services.strategy_engine_capital import EngineCapitalObservationError
 from app.services.strategy_manifest import STRATEGY_MANIFEST
 from app.services.strategy_recent_evidence import RECENT_EVIDENCE_WINDOWS
@@ -936,3 +938,59 @@ def test_overview_declares_exactly_the_manifest_strategies_with_exit_adapters_as
         # #2840 arm 2's S-12 carries the same bracket, for the same reason.
         "s12-cheapest-band-price-gated-breakout": True,
     }
+
+
+def test_overview_reports_abstention_conditions_from_stored_decision_contexts_without_moving_allocation(
+    ebull_test_conn: psycopg.Connection[tuple],
+) -> None:
+    """#2508: refused decision contexts become counted abstention conditions.
+
+    The domain stays `not_proven` (no cohort stability evidence is stored) and
+    `allocation_ready` / `allocation_refusals` do not move: research only.
+    """
+    seed_universe_anchor(ebull_test_conn)
+    before = {item.strategy_id: item for item in get_strategy_overview(ebull_test_conn).strategies}
+    strategy_id = "s4-volatility-compression-breakout"
+    scan_version = _current_scan_versions()[strategy_id]
+    instrument_id = 2_508_101
+    ebull_test_conn.execute(
+        """
+        INSERT INTO instruments (
+            instrument_id, symbol, company_name, exchange, currency, sector,
+            is_tradable, instrument_type_id, first_seen_at, last_seen_at
+        ) VALUES (%s, 'DOM2508', 'Domain Test', '4', 'USD', '8', TRUE, 5, NOW(), NOW())
+        """,
+        (instrument_id,),
+    )
+    empty_inputs = DecisionInputs(*([None] * len(fields(DecisionInputs))))
+    for day in (3, 4):
+        store_decision_context(
+            ebull_test_conn,
+            build_decision_context(
+                strategy_id=strategy_id,
+                strategy_version=scan_version,
+                instrument_id=instrument_id,
+                decision_at=datetime(2026, 11, day, 15, tzinfo=UTC),
+                signal_id=None,
+                classification=None,
+                inputs=empty_inputs,
+            ),
+        )
+    ebull_test_conn.commit()
+
+    after = {item.strategy_id: item for item in get_strategy_overview(ebull_test_conn).strategies}
+    domain = after[strategy_id].operating_domain
+
+    assert domain.status == "not_proven"
+    assert domain.not_proven_reason == "no_stored_cohort_evidence"
+    assert domain.research_only is True
+    assert (domain.decisions_recorded, domain.eligible_decisions, domain.refused_decisions) == (2, 0, 2)
+    reasons = {item.reason: item.decision_count for item in domain.abstention_conditions}
+    assert reasons["point_in_time_classification"] == 2
+    assert reasons["as_traded_price_basis"] == 2
+    assert reasons["vix"] == 2
+    # Another strategy's card is untouched by s4's contexts.
+    assert after["s5-support-bounce"].operating_domain.decisions_recorded == 0
+    for key, card in after.items():
+        assert card.allocation_ready == before[key].allocation_ready
+        assert card.allocation_refusals == before[key].allocation_refusals
