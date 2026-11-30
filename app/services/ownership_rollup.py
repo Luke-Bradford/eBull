@@ -1354,6 +1354,36 @@ def _line_components(lines: Sequence[tuple[str, Decimal, bool, bool]] | None, sh
     return ()
 
 
+#: Line balances per ``(accession, filer CIK, D/I)``: the input :func:`line_components` takes.
+InsiderLineBalances = dict[tuple[str, str, str], list[tuple[str, Decimal, bool, bool]]]
+
+# Public names for readers outside the rollup that must agree with its insiders read: the DEF 14A
+# drift detector (#3883) decides from them whether a filer's ``_current`` rows add up to a total.
+INSIDER_DUAL_PIPELINE_DECOLLISION_SQL: Final = _INSIDER_DUAL_PIPELINE_DECOLLISION_SQL
+TABLE_I_CODE_BY_NATURE: Final = _TABLE_I_CODE_BY_NATURE
+line_components = _line_components
+
+
+def insider_line_balances(conn: psycopg.Connection[Any], instrument_id: int) -> InsiderLineBalances:
+    """The instrument's ``_current`` insider rows' line balances, keyed ``(accession, CIK, D/I)``,
+    each ``(kind, balance, kind_ok, unit_ok)`` (``_INSIDER_LINE_COMPONENTS_SQL``)."""
+    out: InsiderLineBalances = {}
+    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+        cur.execute(_INSIDER_LINE_COMPONENTS_SQL, {"iid": instrument_id})
+        for r in cur.fetchall():
+            out.setdefault((str(r["accession"]), str(r["cik"]), str(r["di"])), []).append(
+                (
+                    str(r["kind"]),
+                    Decimal(r["shares"]),
+                    _summable_scope(
+                        r["kind_lines_ok"], r["kind_titles"], form3=r["kind_form3"], holdings=r["kind"] == "H"
+                    ),
+                    _summable_scope(r["unit_lines_ok"], r["unit_titles"], form3=r["unit_form3"], holdings=False),
+                )
+            )
+    return out
+
+
 def _collect_canonical_holders_from_current(conn: psycopg.Connection[Any], instrument_id: int) -> list[_Candidate]:
     """Build the canonical-holder candidate set from the per-source
     ``ownership_*_current`` snapshots populated by Phase 1 write-through
@@ -1399,19 +1429,7 @@ def _collect_canonical_holders_from_current(conn: psycopg.Connection[Any], instr
         joint_direct_lines = {
             (str(r["accession"]), str(r["holder_identity_key"]), Decimal(r["shares"])) for r in cur.fetchall()
         }
-        cur.execute(_INSIDER_LINE_COMPONENTS_SQL, {"iid": instrument_id})
-        line_balances: dict[tuple[str, str, str], list[tuple[str, Decimal, bool, bool]]] = {}
-        for r in cur.fetchall():
-            line_balances.setdefault((str(r["accession"]), str(r["cik"]), str(r["di"])), []).append(
-                (
-                    str(r["kind"]),
-                    Decimal(r["shares"]),
-                    _summable_scope(
-                        r["kind_lines_ok"], r["kind_titles"], form3=r["kind_form3"], holdings=r["kind"] == "H"
-                    ),
-                    _summable_scope(r["unit_lines_ok"], r["unit_titles"], form3=r["unit_form3"], holdings=False),
-                )
-            )
+        line_balances = insider_line_balances(conn, instrument_id)
         cur.execute(
             f"""
             SELECT oc.holder_cik, oc.holder_name, oc.holder_identity_key, oc.ownership_nature,
@@ -2541,6 +2559,8 @@ _ADDITIVE_SOURCES: Final[frozenset[SourceTag]] = frozenset({"form4", "form3"})
 # Form-4 position lands under BOTH a ``direct``/``indirect`` (XML) and a
 # ``beneficial`` (dataset) row; summing them double-counts one stake.
 _ADDITIVE_NATURES: Final[frozenset[str]] = frozenset({"direct", "indirect"})
+# Public for the DEF 14A drift detector (#3883), which totals a filer's rows by the same rule.
+ADDITIVE_NATURES: Final = _ADDITIVE_NATURES
 
 
 def _is_additive_lot(h: Holder) -> bool:

@@ -11,8 +11,9 @@ or Form 3 rows) and asserts the alert table contents.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from uuid import uuid4
 
 import psycopg
 import psycopg.rows
@@ -24,6 +25,7 @@ from app.services.def14a_drift import (
     detect_drift,
     iter_alerts,
 )
+from app.services.ownership_observations import record_insider_observation, refresh_insiders_current
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
 
 pytestmark = pytest.mark.integration
@@ -94,6 +96,39 @@ def _seed_insider_filing(
     )
 
 
+def _seed_observation(
+    conn: psycopg.Connection[tuple],
+    *,
+    instrument_id: int,
+    filer_cik: str | None,
+    filer_name: str,
+    source: str,
+    accession: str,
+    period_end: date,
+    shares: str,
+) -> None:
+    """The filer's ``_current`` row, as the live writers leave it beside the raw line (#3883: the
+    detector reads the observed total, not the raw line)."""
+    record_insider_observation(
+        conn,
+        instrument_id=instrument_id,
+        holder_cik=filer_cik,
+        holder_name=filer_name,
+        ownership_nature="direct",
+        source=source,  # type: ignore[arg-type]
+        source_document_id=accession,
+        source_accession=None,  # these fixtures' accessions are labels, not the SEC format the column checks
+        source_field=None,
+        source_url=None,
+        filed_at=datetime.combine(period_end, datetime.min.time(), tzinfo=UTC),
+        period_start=None,
+        period_end=period_end,
+        ingest_run_id=uuid4(),
+        shares=Decimal(shares),
+    )
+    refresh_insiders_current(conn, instrument_id=instrument_id)
+
+
 def _seed_form4_txn(
     conn: psycopg.Connection[tuple],
     *,
@@ -125,6 +160,16 @@ def _seed_form4_txn(
             Decimal(post_transaction_shares),
         ),
     )
+    _seed_observation(
+        conn,
+        instrument_id=instrument_id,
+        filer_cik=filer_cik,
+        filer_name=filer_name,
+        source="form4",
+        accession=accession,
+        period_end=txn_date,
+        shares=post_transaction_shares,
+    )
 
 
 def _seed_form3_baseline(
@@ -154,6 +199,16 @@ def _seed_form3_baseline(
             Decimal(shares),
             as_of_date,
         ),
+    )
+    _seed_observation(
+        conn,
+        instrument_id=instrument_id,
+        filer_cik=filer_cik,
+        filer_name=filer_name,
+        source="form3",
+        accession=accession,
+        period_end=as_of_date,
+        shares=shares,
     )
 
 
@@ -627,6 +682,16 @@ class TestExactNameMatch:
                 date(2026, 2, 15),
                 Decimal("100000"),
             ),
+        )
+        _seed_observation(
+            conn,
+            instrument_id=769_420,
+            filer_cik=None,
+            filer_name="Legacy Holder",
+            source="form4",
+            accession="F4-25-120",
+            period_end=date(2026, 2, 15),
+            shares="100000",
         )
         conn.commit()
 
