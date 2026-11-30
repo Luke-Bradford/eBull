@@ -320,6 +320,39 @@ def test_driver_walks_every_partial_accession_with_keyset_resume(
     assert current is not None and current[0] >= 1
 
 
+def test_driver_lists_failed_accessions_and_retries_exactly_those(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed accession sits behind ``last_accession``, so ``start_after`` would skip it
+    for good. The report names it, and ``accessions=`` retries exactly that one."""
+    conn = ebull_test_conn
+    filer_id = _seed_world(conn)
+    accessions = [f"0000952800-26-00003{i}" for i in range(2)]
+    for accession in accessions:
+        _seed_partial_accession(conn, filer_id=filer_id, accession=accession, period=_in_retention())
+    calls: list[int] = []
+
+    def parse(_x: str) -> list[ThirteenFHolding]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("bad body")
+        return [_holding("OLDCUSIP1", 1000, 50), _holding("NEWCUSIP1", 700, 30)]
+
+    monkeypatch.setattr(_PARSE, with_controls(parse))
+
+    first = backfill_resolved_cusip_holdings(conn, start_after="0000952800-26-000029")
+    assert first.failed_accessions == [accessions[0]]
+    assert first.last_accession == accessions[1]
+    assert _IID_NEW not in _holdings(conn, accessions[0])
+
+    retry = backfill_resolved_cusip_holdings(conn, accessions=first.failed_accessions)
+    assert retry.accessions_seen == 1
+    assert retry.written == 1
+    assert retry.failed_accessions == []
+    assert _holdings(conn, accessions[0])[_IID_NEW] == Decimal(700)
+
+
 def test_driver_stops_cleanly_when_page_refresh_times_out(
     ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

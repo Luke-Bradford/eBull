@@ -40,6 +40,11 @@ Each statement is capped by `--statement-timeout` (default `60s`). A statement t
 past it rolls back the current page and ends the run with `STOPPED` and the resume
 point, exit code 1. Re-run from there, with a larger timeout if the same page stops again.
 
+An accession that fails on its own (its lock is held by a live ingest, or its body does
+not parse) does not stop the run. The resume point moves past it, so the run prints
+`retry failed: --accessions <list>` and exits 1. Re-run with that `--accessions` list
+(and `--apply`) to retry exactly those accessions.
+
 ## What it changes
 
 Only rows of instruments a newly resolved CUSIP points at: `institutional_holdings`,

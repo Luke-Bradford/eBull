@@ -19,6 +19,9 @@ would land. ``--apply`` commits per accession; if it stops, re-run with the prin
 ``--statement-timeout`` (default 60s) caps each statement; a hit ends the walk with
 ``STOPPED`` and the resume point instead of letting the run grind on.
 
+A failed accession (a held lock, a bad body) is listed as ``retry failed: --accessions
+...``; ``--start-after`` has moved past it, so retry it with that line.
+
 Exits 1 if any accession failed or the walk stopped early.
 """
 
@@ -57,6 +60,7 @@ def main() -> int:
     mode.add_argument("--apply", action="store_true")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--start-after")
+    parser.add_argument("--accessions", help="comma-separated: retry exactly these (the printed failures)")
     parser.add_argument("--statement-timeout", default="60s", help="per-statement cap; a hit stops the walk")
     parser.add_argument("--symbols", default="GOOGL,GOOG,XOM,TSLA,KO", help="instruments to show by quarter")
     args = parser.parse_args()
@@ -64,15 +68,16 @@ def main() -> int:
 
     with psycopg.connect(settings.database_url) as conn:
         # Open the transaction first: conn.transaction() on an idle connection commits.
-        # An accession whose lock a live ingest holds fails fast and is counted, so the walk
-        # never queues behind the scheduler; a re-run picks it up.
+        # An accession whose lock a live ingest holds fails fast and is listed, so the walk
+        # never queues behind the scheduler; retry it with the printed --accessions.
         conn.execute("SET lock_timeout = '10s'")
         # A statement past this ends the walk cleanly with a resume point (report.stopped).
         conn.execute("SELECT set_config('statement_timeout', %s, false)", (args.statement_timeout,))
         before = {s: _quarters(conn, s) for s in symbols}
         started = time.monotonic()
+        listed = [a.strip() for a in args.accessions.split(",") if a.strip()] if args.accessions else None
         report = backfill_resolved_cusip_holdings(
-            conn, limit=args.limit, start_after=args.start_after, commit=args.apply
+            conn, limit=args.limit, start_after=args.start_after, commit=args.apply, accessions=listed
         )
         elapsed = time.monotonic() - started
         after = {s: _quarters(conn, s) for s in symbols}
@@ -102,7 +107,11 @@ def main() -> int:
             print(f"  {period}: {before[s].get(period, 0)} -> {after[s].get(period, 0)}")
     if report.stopped:
         print(f"STOPPED: {report.stopped}")
-    print(f"resume: --start-after {report.last_accession}")
+    if report.failed_accessions:
+        # These sit behind the resume point, so --start-after never reaches them again.
+        print(f"retry failed: --accessions {','.join(report.failed_accessions)}")
+    if report.last_accession is not None:
+        print(f"resume: --start-after {report.last_accession}")
     return 1 if report.failed or report.stopped else 0
 
 

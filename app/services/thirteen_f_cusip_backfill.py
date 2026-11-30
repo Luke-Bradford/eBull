@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Final
@@ -70,12 +71,14 @@ class AccessionOutcome:
 class BackfillReport:
     """``rows_by_instrument`` counts holdings rows written per instrument (one per
     accession the instrument was recovered in). ``last_accession`` is the resume point
-    for ``start_after``: only committed pages count. ``stopped`` says why the walk ended
-    early (a statement timeout), or is None."""
+    for ``start_after``: only committed pages count. A failed accession can sit behind
+    it, so ``failed_accessions`` names each one for a retry with ``accessions=``.
+    ``stopped`` says why the walk ended early (a statement timeout), or is None."""
 
     accessions_seen: int = 0
     written: int = 0
     failed: int = 0
+    failed_accessions: list[str] = field(default_factory=list)
     outcomes: Counter[str] = field(default_factory=Counter)
     rows_by_instrument: Counter[int] = field(default_factory=Counter)
     last_accession: str | None = None
@@ -264,9 +267,11 @@ def backfill_resolved_cusip_holdings(
     limit: int | None = None,
     start_after: str | None = None,
     commit: bool = True,
+    accessions: Sequence[str] | None = None,
 ) -> BackfillReport:
     """Walk every ``partial`` accession inside retention, in accession order, from
-    ``start_after``, at most ``limit`` of them.
+    ``start_after``, at most ``limit`` of them. ``accessions`` walks exactly that list
+    instead (a retry of ``report.failed_accessions``) and ignores ``start_after``.
 
     Each accession runs in its own savepoint, so one bad body cannot undo the rest.
     The ``ownership_institutions_current`` refresh runs per page, in chunks of
@@ -279,14 +284,18 @@ def backfill_resolved_cusip_holdings(
 
     cusip_map = load_bulk_cusip_map(conn)
     targets = load_target_cusips(conn, cusip_map)
-    report = BackfillReport(last_accession=start_after)
+    report = BackfillReport(last_accession=start_after if accessions is None else None)
     if not targets:
         return report
 
-    after = start_after or ""
+    listed = sorted(set(accessions)) if accessions is not None else None
+    after = (start_after or "") if listed is None else ""
     while limit is None or report.accessions_seen < limit:
         size = _PAGE if limit is None else min(_PAGE, limit - report.accessions_seen)
-        page = _partial_accessions_page(conn, after=after, size=size)
+        if listed is None:
+            page = _partial_accessions_page(conn, after=after, size=size)
+        else:
+            page = [a for a in listed if a > after][:size]
         if not page:
             break
         page_report = BackfillReport()
@@ -308,6 +317,7 @@ def backfill_resolved_cusip_holdings(
         report.accessions_seen += page_report.accessions_seen
         report.written += page_report.written
         report.failed += page_report.failed
+        report.failed_accessions.extend(page_report.failed_accessions)
         report.outcomes.update(page_report.outcomes)
         report.rows_by_instrument.update(page_report.rows_by_instrument)
         report.last_accession = page[-1]
@@ -339,6 +349,7 @@ def _backfill_page(
         except Exception:  # noqa: BLE001 — one accession's failure must not stop the walk
             logger.exception("13F cusip backfill: accession=%s failed", accession)
             page_report.failed += 1
+            page_report.failed_accessions.append(accession)
             page_report.outcomes["failed"] += 1
         else:
             page_report.outcomes[outcome.status] += 1
