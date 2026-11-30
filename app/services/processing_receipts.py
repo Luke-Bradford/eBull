@@ -163,9 +163,10 @@ WHERE accession_number = %s AND document_kind = 'infotable_13f' AND payload IS N
 """
 
 
-def _13f_source_rows(conn: psycopg.Connection[Any], accession_number: str) -> int:
+def _13f_source_rows(conn: psycopg.Connection[Any], accession_number: str) -> int | None:
+    """``infoTable`` rows in the live body; ``None`` when no live body is left to count."""
     row = conn.execute(_13F_SOURCE_ROWS_SQL, (accession_number,)).fetchone()
-    return 0 if row is None else int(row[0])
+    return None if row is None else int(row[0])
 
 
 def _infotable_13f_outputs(conn: psycopg.Connection[Any], accession_number: str) -> ContractOutputs | None:
@@ -194,6 +195,8 @@ def _infotable_13f_outputs(conn: psycopg.Connection[Any], accession_number: str)
         """,
         (accession_number,),
     ).fetchall()
+    # Every stored column is in the digest, filed_at included: a later backfill of
+    # any value blocks compaction until the receipt is re-issued. Deliberately strict.
     census = {
         "institutional_holdings": len(holdings),
         "ownership_institutions_observations": len(observations),
@@ -214,7 +217,11 @@ def _infotable_13f_outputs(conn: psycopg.Connection[Any], accession_number: str)
         # The parser can return nothing for a body that has rows, and ingest logs
         # that as success with 0 inserted (#2774 audit). The census cannot see it.
         source_rows = _13f_source_rows(conn, accession_number)
-        if source_rows:
+        if source_rows is None:
+            # Swept: an empty extraction cannot be checked against the body.
+            # Failed keeps it out of compaction until it is rehydrated and re-read.
+            state, detail = "failed", "0 holdings extracted and the body is swept, so its rows cannot be counted"
+        elif source_rows:
             state, detail = "failed", f"0 holdings extracted from {source_rows} infoTable rows"
     elif state != "completed":
         detail = f"ingest log status {status}"
@@ -339,8 +346,23 @@ FOR UPDATE
 # ---------------------------------------------------------------------------
 
 IssueOutcome = Literal[
-    "issued_completed", "issued_deferred", "issued_failed", "unchanged", "unprocessed", "parser_stale", "no_hash"
+    "issued_completed",
+    "issued_deferred",
+    "issued_failed",
+    "unchanged",
+    "unprocessed",
+    "parser_stale",
+    "no_hash",
+    "error",
 ]
+
+
+def _row_error(conn: psycopg.Connection[Any], what: str, accession_number: str, exc: psycopg.Error) -> None:
+    """One accession's database error (lock timeout, deadlock, cancel) rolled back
+    that row only; the batch carries on. A lost connection ends the batch."""
+    if conn.broken or conn.closed:
+        raise exc
+    logger.warning("processing_receipts %s %s: %s: %s", what, accession_number, type(exc).__name__, exc)
 
 _ISSUE_CANDIDATES_SQL = """
 SELECT r.accession_number
@@ -455,8 +477,13 @@ def issue_receipts(
             for (accession,) in page:
                 cursor = accession
                 attempted += 1
-                with conn.transaction():
-                    outcomes[issue_one(conn, contract, accession)] += 1
+                try:
+                    with conn.transaction():
+                        outcome: IssueOutcome = issue_one(conn, contract, accession)
+                except psycopg.Error as exc:
+                    _row_error(conn, "issue", accession, exc)
+                    outcome = "error"
+                outcomes[outcome] += 1
     summary = IssueSummary(
         document_kind=document_kind,
         contract_version=contract.version,
@@ -473,7 +500,9 @@ def issue_receipts(
 # Compaction
 # ---------------------------------------------------------------------------
 
-CompactOutcome = Literal["compacted", "no_receipt", "stale", "started", "failed", "deferred", "digest_mismatch", "race"]
+CompactOutcome = Literal[
+    "compacted", "no_receipt", "stale", "started", "failed", "deferred", "digest_mismatch", "race", "error"
+]
 
 # Every live row of the kind with its current receipt, sizes and lifecycle inputs.
 # Logical bytes are octet_length; physical is pg_column_size (the stored, possibly
@@ -685,6 +714,9 @@ def compact_payloads(
                     outcome = refused.outcome
                 except psycopg.errors.QueryCanceled:
                     outcome = "race"
+                except psycopg.Error as exc:
+                    _row_error(conn, "compact", accession, exc)
+                    outcome = "error"
                 outcomes[outcome] += 1
                 if outcome == "compacted":
                     released += physical

@@ -241,6 +241,76 @@ def test_empty_extraction_from_a_body_with_rows_is_failed_and_kept(
     assert _payload(conn, "0000277400-26-000032")[0] is None
 
 
+def test_swept_body_with_no_holdings_is_not_completed(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    """A swept body with 0 holdings: its rows cannot be counted, so the empty
+    extraction cannot be shown to be right. It must not get a completed receipt."""
+    conn = ebull_test_conn
+    accession = "0000277400-26-000033"
+    conn.execute(
+        """
+        INSERT INTO filing_raw_documents
+            (accession_number, document_kind, payload, payload_sha256, payload_swept_at, parser_version, source_url)
+        VALUES (%s, 'infotable_13f', NULL, %s, NOW(), %s, %s)
+        """,
+        (accession, _sha(_BODY), _CONTRACT.parser_version, _url(accession)),
+    )
+    conn.execute(
+        """
+        INSERT INTO institutional_holdings_ingest_log
+            (accession_number, filer_cik, period_of_report, status, holdings_inserted, holdings_skipped)
+        VALUES (%s, %s, '2026-09-30', 'success', 0, 0)
+        """,
+        (accession, _FILER_CIK),
+    )
+    conn.commit()
+
+    assert _issue().outcomes == {"issued_failed": 1}
+    receipt = pr.read_current_receipt(conn, accession_number=accession, document_kind="infotable_13f")
+    assert receipt is not None and receipt.state == "failed"
+    assert receipt.detail is not None and "swept" in receipt.detail
+
+
+def test_one_erroring_row_does_not_stop_the_batch(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A database error on one accession (a lock timeout, a deadlock) rolls back
+    that row only. Issue and compaction both carry on with the next row."""
+    conn = ebull_test_conn
+    _seed_13f(conn, "0000277400-26-000034")
+    _seed_13f(conn, "0000277400-26-000035", manifest=False)
+    _admit(monkeypatch)
+
+    real = _CONTRACT.outputs
+
+    def deadlock_on_first(c: psycopg.Connection[tuple], accession: str) -> pr.ContractOutputs | None:
+        if accession == "0000277400-26-000034":
+            raise psycopg.errors.DeadlockDetected("synthetic deadlock")
+        return real(c, accession)
+
+    flaky = pr.ExtractionContract(
+        document_kind="infotable_13f",
+        parser_version=_CONTRACT.parser_version,
+        outputs=deadlock_on_first,
+        lock=_CONTRACT.lock,
+    )
+    monkeypatch.setitem(pr.EXTRACTION_CONTRACTS, "infotable_13f", flaky)
+    assert _issue().outcomes == {"error": 1, "issued_completed": 1}
+    assert _receipts(conn, "0000277400-26-000034") == 0
+
+    # Give the first row a receipt, then make compaction hit the error on it.
+    monkeypatch.setitem(pr.EXTRACTION_CONTRACTS, "infotable_13f", _CONTRACT)
+    assert _issue().outcomes == {"issued_completed": 1}
+    monkeypatch.setitem(pr.EXTRACTION_CONTRACTS, "infotable_13f", flaky)
+    result = _compact(execute=True)
+    assert result.outcomes == {"error": 1, "compacted": 1}
+    assert result.unswept == [("0000277400-26-000034", "error")]
+    assert _payload(conn, "0000277400-26-000034")[0] == _BODY
+    assert _payload(conn, "0000277400-26-000035")[0] is None
+
+
 def test_no_receipt_no_compaction(
     ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

@@ -435,21 +435,17 @@ def _q_raw_payload_by_kind(conn: psycopg.Connection[tuple]) -> list[RawPayloadKi
     from app.services.rewash_filings import registered_specs
 
     rewash_kinds = set(registered_specs())
+    # One pass over the heap. pg_column_size reads a TOASTed value's pointer, not
+    # its chunks, so the tens of GB of TOAST are not read. The timeout keeps a
+    # slow scan from stalling the endpoint: it surfaces as a metric error instead
+    # (the _q_leaked_test_db_bytes pattern).
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT document_kind,
-                   COUNT(*) FILTER (WHERE payload IS NOT NULL),
-                   COUNT(*) FILTER (WHERE payload IS NULL),
-                   COALESCE(SUM(byte_count), 0),
-                   COALESCE(SUM(pg_column_size(payload)), 0),
-                   COALESCE(SUM(byte_count) FILTER (WHERE fetched_at >= NOW() - INTERVAL '7 days'), 0)
-            FROM filing_raw_documents
-            GROUP BY document_kind
-            ORDER BY 5 DESC, 1
-            """
-        )
-        rows = cur.fetchall()
+        cur.execute("SET statement_timeout = '10s'")
+        try:
+            cur.execute(_RAW_PAYLOAD_BY_KIND_SQL)
+            rows = cur.fetchall()
+        finally:
+            cur.execute("RESET statement_timeout")
     return [
         RawPayloadKindSize(
             document_kind=str(kind),
@@ -462,6 +458,19 @@ def _q_raw_payload_by_kind(conn: psycopg.Connection[tuple]) -> list[RawPayloadKi
         )
         for kind, live, swept, logical, physical, recent in rows
     ]
+
+
+_RAW_PAYLOAD_BY_KIND_SQL = """
+SELECT document_kind,
+       COUNT(*) FILTER (WHERE payload IS NOT NULL),
+       COUNT(*) FILTER (WHERE payload IS NULL),
+       COALESCE(SUM(byte_count), 0),
+       COALESCE(SUM(pg_column_size(payload)), 0),
+       COALESCE(SUM(byte_count) FILTER (WHERE fetched_at >= NOW() - INTERVAL '7 days'), 0)
+FROM filing_raw_documents
+GROUP BY document_kind
+ORDER BY 5 DESC, 1
+"""
 
 
 def _q_default_partition_rows(conn: psycopg.Connection[tuple]) -> int:
