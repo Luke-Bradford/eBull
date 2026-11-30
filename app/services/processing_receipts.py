@@ -364,6 +364,7 @@ def _row_error(conn: psycopg.Connection[Any], what: str, accession_number: str, 
         raise exc
     logger.warning("processing_receipts %s %s: %s: %s", what, accession_number, type(exc).__name__, exc)
 
+
 _ISSUE_CANDIDATES_SQL = """
 SELECT r.accession_number
 FROM filing_raw_documents r
