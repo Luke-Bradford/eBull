@@ -131,7 +131,10 @@ DenominatorBasis = Literal[
 # ``partial_class_denominator`` — a FRESH row exists but it does not cover the
 #   whole entity (#2232): the issuer files no cover-page DEI count at all, and a
 #   single disclosed beneficial owner exceeds the figure we would divide by.
-NoDataReason = Literal["absent", "stale_denominator", "partial_class_denominator"]
+# ``superseded_denominator`` — a cover-page row exists, but a holder's position
+#   dated AFTER it is larger than the whole count (#2232): shares were issued since
+#   (a listing, a merger) or the count was tagged wrongly.
+NoDataReason = Literal["absent", "stale_denominator", "partial_class_denominator", "superseded_denominator"]
 
 
 @dataclass(frozen=True)
@@ -778,7 +781,7 @@ class OwnershipRollup:
         banner, not 503 — the frontend renders a uniform empty state
         rather than crashing on a non-2xx response.
 
-        Two reasons share this path, distinguished only by server-owned
+        Several reasons share this path, distinguished only by server-owned
         copy (the coverage state stays ``no_data`` either way, so the
         #840/#923 5-state machine is unchanged):
 
@@ -793,6 +796,9 @@ class OwnershipRollup:
         * ``partial_class_denominator`` — a fresh row exists but does not
           cover the whole entity (#2232). ``stale_as_of`` is optional here
           and, when given, carries the (fresh) as_of of the partial figure.
+        * ``superseded_denominator`` — a cover-page row exists but a holder's
+          position dated after it exceeds it (#2232). ``stale_as_of`` is
+          required: the banner names the date the count was taken.
 
         ⚠ The reason is now carried EXPLICITLY in ``no_data_reason``. Until
         #2232 the frontend inferred "stale" from ``shares_outstanding_as_of``
@@ -823,6 +829,12 @@ class OwnershipRollup:
         elif reason == "partial_class_denominator":
             banner = _partial_class_denominator_banner()
             info_chip = "Shares-outstanding figure on file does not cover the whole company."
+            as_of_out = stale_as_of
+        elif reason == "superseded_denominator":
+            if stale_as_of is None:
+                raise ValueError("no_data(reason='superseded_denominator') requires stale_as_of")
+            banner = _superseded_denominator_banner(stale_as_of)
+            info_chip = "A holder reported more shares after the share count's date than the count contains."
             as_of_out = stale_as_of
         else:
             banner = _banner_for_state("no_data", coverage, Decimal(0))
@@ -6413,6 +6425,30 @@ def _partial_class_denominator_banner() -> BannerCopy:
     )
 
 
+def _superseded_denominator_banner(as_of: date) -> BannerCopy:
+    """Honest ``no_data`` banner when a holder's position dated after the share
+    count is larger than the whole count (#2232).
+
+    Names what we know — the count's date and that a later position exceeds it —
+    and not which of the two causes it is (shares issued since, or a mis-tagged
+    count), because the data cannot tell them apart. No fundamentals-sync advice:
+    the re-fetch returns the same count until the issuer files a newer one."""
+    as_of_txt = f"{as_of.day} {as_of:%b %Y}"
+    return BannerCopy(
+        state="no_data",
+        variant="error",
+        headline="Cannot compute ownership",
+        body=(
+            f"Since {as_of_txt}, a holder has reported owning more shares than the "
+            f"shares-outstanding figure dated {as_of_txt} contains, so that figure no "
+            "longer describes the company: shares were issued since, or the count "
+            "was filed wrongly. Ownership percentages are suppressed rather than "
+            "computed against it. The breakdown returns once the issuer files a newer "
+            "share count."
+        ),
+    )
+
+
 def _read_has_dei_cover_share_count(conn: psycopg.Connection[Any], instrument_id: int) -> bool:
     """Does this issuer have ANY cover-page ``dei:EntityCommonStockSharesOutstanding``
     fact on file (#2232)?
@@ -6581,6 +6617,74 @@ def denominator_is_partial_class(
     if per_class_denominator_applied:
         return False
     return not has_dei_cover_share_count and largest_single_holder_pct > 1
+
+
+# Channels whose figure counts shares the holder actually holds on its own date: a
+# 13F Column 5 position and a Form 3/4 Table I balance. 13D/G is NOT one — its
+# aggregate amount includes shares the holder only has the right to acquire within
+# 60 days (Rule 13d-3(d)(1)), which can exceed the shares outstanding for real; DEF
+# 14A rows are non-additive restatements and never reach a pie wedge.
+_HELD_SHARES_SOURCES: Final[frozenset[SourceTag]] = frozenset({"13f", "form4", "form3"})
+
+
+def denominator_superseded_by_later_holding(
+    slices: Sequence[OwnershipSlice],
+    *,
+    denominator_as_of: date | None,
+    outstanding: Decimal,
+) -> bool:
+    """Pure fail-closed policy: does a position dated AFTER the share count hold
+    more shares than the whole count (#2232)? Table-tested without a DB.
+
+    Nobody can hold more shares than exist on the day they hold them. So a held-
+    shares position (see ``_HELD_SHARES_SOURCES``) dated strictly after the count,
+    and larger than it, proves the count no longer describes the company: shares
+    were issued since (a listing or merger) or the issuer tagged the count wrongly.
+    The percentage is unpublishable either way (#1662: fail closed).
+
+    This reaches the residual :func:`denominator_is_partial_class` names and
+    cannot touch — a cover-page count that EXISTS on an issuer with no 13F
+    managers. Measured on dev 2026-11-30 that is ``HQ`` (cover count 1 for the
+    pre-listing holdco at 2025-12-31; Form 4s from March 2026 hold 19,744,585) and
+    ``LBGJ`` (an undimensioned count of 1 at 2026-03-27 inside a reorganisation; a
+    later Form 4 lot holds 73,788). Reproduce with
+    ``scripts/audit_2232_denominator_residual.py``.
+
+    It also fires on counts that are real but out of date, which is the point: on
+    the same day, running the real rollup over the 2,005 instruments where any
+    holder or the 13F total exceeds the count, it suppressed 15 and moved nothing
+    else. Besides HQ and LBGJ they are mergers and listings that issued shares
+    after the count (FUBO 343M then Hulu's 948M; MCHB; TORO) and wrong counts (GENI
+    reports 10,000,000).
+
+    It is an ORDER test, not a magnitude cut, and the order is what keeps the open
+    numerator tickets visible: #2229's stale 13F and #2231's unadjusted pre-split
+    balance are positions dated BEFORE the count they are divided by, and a
+    same-date over-100% holder is left to the partial-class guard. An undated
+    position or an undated count proves nothing and never fires.
+
+    A holder collapsed from Section 16 lots is read lot by lot: each lot is one
+    filing's held balance on its own date, while the holder carries only the
+    winning lot's date. ``LBGJ`` needs this — Huang Feng's Form 3 (2026-03-18)
+    predates the count, his later Form 4 lot of 73,788 (2026-08-17) does not."""
+    if denominator_as_of is None:
+        return False
+    for s in slices:
+        if s.denominator_basis != "pie_wedge":
+            continue
+        for h in s.holders:
+            positions = [(lot.source, lot.as_of_date, lot.shares) for lot in h.lots] or [
+                (h.winning_source, h.as_of_date, h.shares)
+            ]
+            for source, as_of, shares in positions:
+                if (
+                    source in _HELD_SHARES_SOURCES
+                    and as_of is not None
+                    and as_of > denominator_as_of
+                    and shares > outstanding
+                ):
+                    return True
+    return False
 
 
 def _read_shares_outstanding(
@@ -7436,6 +7540,20 @@ def get_ownership_rollup(conn: psycopg.Connection[Any], symbol: str, instrument_
             instrument_id=instrument_id,
             historical_symbols=historical_symbols,
             reason="partial_class_denominator",
+            stale_as_of=effective_as_of,
+            def14a_drift=def14a_drift,
+        )
+    # #2232 — the residual the partial-class arms cannot reach: a held-shares position
+    # dated after the count exceeds it. Pure and cheap; no DB round-trip. Only an
+    # over-100% largest holder can fire it, so that is its pre-filter.
+    if sanity.largest_single_holder_pct > 1 and denominator_superseded_by_later_holding(
+        slices, denominator_as_of=effective_as_of, outstanding=effective_outstanding
+    ):
+        return OwnershipRollup.no_data(
+            symbol=symbol,
+            instrument_id=instrument_id,
+            historical_symbols=historical_symbols,
+            reason="superseded_denominator",
             stale_as_of=effective_as_of,
             def14a_drift=def14a_drift,
         )

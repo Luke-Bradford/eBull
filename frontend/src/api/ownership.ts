@@ -506,6 +506,7 @@ export interface OwnershipRollupResponse {
     | "absent"
     | "stale_denominator"
     | "partial_class_denominator"
+    | "superseded_denominator"
     | null;
   readonly computed_at: string;
 }
