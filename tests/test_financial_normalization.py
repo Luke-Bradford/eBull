@@ -2747,3 +2747,153 @@ class TestFuturePeriodFactExcluded3547:
     def test_filing_with_only_future_facts_yields_no_period(self) -> None:
         facts = [_fact(period_end="2034-06-30", period_start="2034-04-01", filed_date="2024-08-01")]
         assert _derive_periods_from_facts(facts, reported_currency="USD") == []
+
+
+class TestShareCountCoverBracket3922:
+    """#3922 — a balance-sheet share count its issuer's two cover counts refute is dropped.
+
+    Shape is MTD's 2026 10-Qs: the balance count 21,683,802 is a stale ``ix:hidden`` copy, while the
+    cover counts fall from 20,207,601 (Q1 cover) to 20,036,559 (Q2 cover).
+    """
+
+    @staticmethod
+    def _filing(
+        *,
+        fp: str,
+        end: str,
+        balance: str | None,
+        covers: tuple[tuple[str, str], ...],
+        accession: str,
+        filed: str,
+    ) -> list[FactRow]:
+        common = {"fiscal_year": 2026, "fiscal_period": fp, "accession_number": accession, "filed_date": filed}
+        facts = [
+            _fact(
+                concept="StockholdersEquity",
+                val=Decimal("900000000"),
+                period_end=end,
+                period_start=None,
+                frame=None,
+                **common,
+            )
+        ]
+        if balance is not None:
+            facts.append(
+                _fact(
+                    concept="CommonStockSharesOutstanding",
+                    val=Decimal(balance),
+                    unit="shares",
+                    period_end=end,
+                    period_start=None,
+                    frame=None,
+                    **common,
+                )
+            )
+        for cover_date, cover in covers:
+            facts.append(
+                _fact(
+                    concept="EntityCommonStockSharesOutstanding",
+                    val=Decimal(cover),
+                    unit="shares",
+                    period_end=cover_date,
+                    period_start=None,
+                    frame=None,
+                    **common,
+                )
+            )
+        return facts
+
+    def _two_filings(
+        self,
+        q2_balance: str,
+        *,
+        q1_cover: str = "20207601",
+        q2_cover: str = "20036559",
+        q2_covers: tuple[tuple[str, str], ...] | None = None,
+    ) -> PeriodRow:
+        q1 = self._filing(
+            fp="Q1",
+            end="2026-03-31",
+            balance="20207601",
+            covers=(("2026-03-31", q1_cover),),
+            accession="accn-q1",
+            filed="2026-05-08",
+        )
+        q2 = self._filing(
+            fp="Q2",
+            end="2026-06-30",
+            balance=q2_balance,
+            covers=q2_covers if q2_covers is not None else (("2026-06-30", q2_cover),),
+            accession="accn-q2",
+            filed="2026-07-31",
+        )
+        periods = _derive_periods_from_facts([*q1, *q2])
+        [row] = [p for p in periods if p.period_type == "Q2"]
+        return row
+
+    def test_stale_balance_count_dropped(self) -> None:
+        row = self._two_filings("21683802")
+        assert row.shares_outstanding is None
+        assert row.shareholders_equity == Decimal("900000000")
+
+    def test_count_inside_bracket_kept(self) -> None:
+        assert self._two_filings("20100000").shares_outstanding == Decimal("20100000")
+
+    def test_count_under_threshold_outside_bracket_kept(self) -> None:
+        # 4% above the bracket's upper bound: gross issuance and buyback inside the window can explain it.
+        assert self._two_filings("21015905").shares_outstanding == Decimal("21015905")
+
+    def test_no_previous_cover_keeps_count(self) -> None:
+        q2 = self._filing(
+            fp="Q2",
+            end="2026-06-30",
+            balance="21683802",
+            covers=(("2026-06-30", "20036559"),),
+            accession="accn-q2",
+            filed="2026-07-31",
+        )
+        [row] = _derive_periods_from_facts(q2)
+        assert row.shares_outstanding == Decimal("21683802")
+
+    def test_several_cover_values_keep_count(self) -> None:
+        row = self._two_filings("21683802", q2_covers=(("2026-06-30", "20036559"), ("2026-06-30", "1000000")))
+        assert row.shares_outstanding == Decimal("21683802")
+
+    def test_split_between_covers_keeps_count_at_either_scale(self) -> None:
+        # A 1-for-10 reverse split between the covers: the bracket spans both scales.
+        assert self._two_filings("2010000", q2_cover="2003655").shares_outstanding == Decimal("2010000")
+        assert self._two_filings("20100000", q2_cover="2003655").shares_outstanding == Decimal("20100000")
+
+    def test_count_alone_at_its_date_kept_and_rows_unchanged(self) -> None:
+        # ASBP shape: the count is the only mapped fact at its date; dropping it would move the quarter's end.
+        q1 = self._filing(
+            fp="Q1",
+            end="2026-03-31",
+            balance="20207601",
+            covers=(("2026-03-31", "20207601"),),
+            accession="accn-q1",
+            filed="2026-05-08",
+        )
+        q2 = self._filing(
+            fp="Q2",
+            end="2026-06-30",
+            balance=None,
+            covers=(("2026-07-20", "20036559"),),
+            accession="accn-q2",
+            filed="2026-07-31",
+        )
+        stray = _fact(
+            concept="CommonStockSharesOutstanding",
+            val=Decimal("29000000"),
+            unit="shares",
+            period_end="2026-07-20",
+            period_start=None,
+            frame=None,
+            fiscal_year=2026,
+            fiscal_period="Q2",
+            accession_number="accn-q2",
+            filed_date="2026-07-31",
+        )
+        [row] = [p for p in _derive_periods_from_facts([*q1, *q2, stray]) if p.period_type == "Q2"]
+        assert row.period_end_date == date(2026, 7, 20)
+        assert row.shares_outstanding == Decimal("29000000")
