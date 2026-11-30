@@ -188,12 +188,16 @@ def main() -> int:
         )
 
     # ⚠ Named, not hidden: the known-bad denominators arm 3 still cannot reach.
+    # The superseded-denominator check (`denominator_superseded_by_later_holding`)
+    # reads the RECONCILED pie and its lot dates, which raw `_current` rows cannot
+    # reproduce, so it is not scored here. On 2026-11-30 it reached both rows this
+    # section printed (HQ, LBGJ) when run through the real rollup.
     unreached = [
         r
         for r in rows
         if r["has_cover"] and r["n_managers"] <= r["latest_shares"] and r["max_holder"] > r["latest_shares"] * 1000
     ]
-    print(f"\n  known-bad, cover fact present, NOT reached by any arm: {len(unreached)}")
+    print(f"\n  known-bad, cover fact present, NOT reached by arms 1-3: {len(unreached)}")
     for r in sorted(unreached, key=lambda r: r["latest_shares"]):
         print(
             f"    {r['symbol']:<9}{float(r['latest_shares']):>14,.0f}"

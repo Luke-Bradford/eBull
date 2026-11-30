@@ -240,10 +240,10 @@ export function topHoldersByShares(
  * Empty-state copy for a ``no_data`` payload whose denominator EXISTS but is
  * unusable, or ``null`` when the no_data state is the ordinary "absent" case
  * (each surface keeps its own absent-case copy; this is the single source of
- * truth for the two suppressed-denominator reasons).
+ * truth for the suppressed-denominator reasons).
  *
- * Two reasons, both of which must avoid telling the operator to trigger a
- * fundamentals sync — that instruction is futile for either one:
+ * Three reasons, all of which must avoid telling the operator to trigger a
+ * fundamentals sync — that instruction is futile for each of them:
  *
  * - ``stale_denominator`` (#1581) — a figure is on file but too old to divide
  *   by. Cause-agnostic copy: it may be the dual-class dimension-only trap
@@ -253,6 +253,9 @@ export function topHoldersByShares(
  *   does not cover the whole entity, proved by a single disclosed holder
  *   exceeding it. A sync re-fetches the same dimension-stripped companyfacts
  *   payload (sec-edgar §7.17).
+ * - ``superseded_denominator`` (#2232) — a holder's position dated AFTER the
+ *   figure is larger than the whole figure: shares were issued since or the
+ *   count was filed wrongly. A sync re-fetches the same count.
  *
  * ⚠ Branch on ``noDataReason``, never on ``sharesOutstandingAsOf``. Until #2232
  * this function inferred "stale" from a non-null as_of on a no_data payload,
@@ -273,6 +276,9 @@ export function ownershipSuppressedDenominatorCopy(
   }
   if (reason === "partial_class_denominator") {
     return "Shares-outstanding figure on file does not cover the whole company — a single disclosed holder already reports more shares than it contains, so ownership percentages are suppressed until an entity-wide share count is on file.";
+  }
+  if (reason === "superseded_denominator") {
+    return "A holder reported owning more shares than the shares-outstanding figure on file contains, after that figure's date — shares were issued since or the count was filed wrongly, so ownership percentages are suppressed until the issuer files a newer share count.";
   }
   return null;
 }

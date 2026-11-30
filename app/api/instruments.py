@@ -5352,7 +5352,7 @@ class OwnershipRollupResponse(BaseModel):
     # every rendering payload. The FE branches on THIS, not on
     # ``shares_outstanding_as_of`` — ``partial_class_denominator`` also carries a
     # (fresh) as_of, so the old "no_data + as_of ⇒ stale" inference would mis-label it.
-    no_data_reason: Literal["absent", "stale_denominator", "partial_class_denominator"] | None = None
+    no_data_reason: ownership_rollup.NoDataReason | None = None
     computed_at: datetime
 
 

@@ -399,6 +399,19 @@ describe("ownershipSuppressedDenominatorCopy (#1581, #2232)", () => {
     expect(copy!.toLowerCase()).not.toContain("trigger a fundamentals sync");
   });
 
+  it("#2232: superseded_denominator gets its OWN copy, not the stale or partial one", () => {
+    const copy = ownershipSuppressedDenominatorCopy(
+      "no_data",
+      "superseded_denominator",
+      "2025-12-31",
+    );
+    expect(copy).not.toBeNull();
+    expect(copy).toContain("more shares than");
+    expect(copy!.toLowerCase()).not.toContain("too stale");
+    expect(copy).not.toContain("does not cover the whole company");
+    expect(copy!.toLowerCase()).not.toContain("trigger a fundamentals sync");
+  });
+
   it("falls back to the as_of inference when the payload predates no_data_reason", () => {
     // Back-compat: an undefined/null reason on a no_data payload that still
     // carries an as_of is the pre-#2232 stale case.

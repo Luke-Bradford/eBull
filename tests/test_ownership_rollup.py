@@ -2463,3 +2463,57 @@ class TestPartialClassDenominator:
         assert rollup.no_data_reason == "partial_class_denominator"
         assert rollup.shares_outstanding is None
         assert rollup.slices == ()
+
+
+class TestSupersededDenominator:
+    """#2232 end-to-end: a cover-page count exists, but a Form 4 balance dated AFTER
+    it holds more shares than the count contains, so the card is suppressed.
+
+    Modelled on Horizon Quantum (``HQ``), measured 2026-11-30: the FY2025 20-F
+    cover reports ``dei:EntityCommonStockSharesOutstanding`` = 1 for the
+    pre-listing holdco at 2025-12-31, there are no 13F managers, and a Form 4
+    filed in March 2026 reports 19,744,585 shares. Neither partial-class arm can
+    reach it: the cover count exists and no manager count exceeds 1."""
+
+    _IID = 2_232_300
+    _COUNT_DATE = date.today() - timedelta(days=200)
+
+    def _setup(self, conn: psycopg.Connection[tuple], *, holding_date: date) -> None:
+        _seed_instrument(conn, iid=self._IID, symbol="ZHQ")
+        _seed_outstanding(conn, instrument_id=self._IID, shares="1", period_end=self._COUNT_DATE, taxonomy="dei")
+        _seed_form4(
+            conn,
+            accession="0002232300-26-000001",
+            instrument_id=self._IID,
+            filer_cik="0001999931",
+            filer_name="Listing Insider",
+            txn_date=holding_date,
+            post_transaction_shares="19744585",
+        )
+        conn.commit()
+
+    def test_later_holding_larger_than_the_count_suppresses(
+        self,
+        ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+    ) -> None:
+        conn = ebull_test_conn
+        self._setup(conn, holding_date=self._COUNT_DATE + timedelta(days=90))
+        rollup = ownership_rollup.get_ownership_rollup(conn, symbol="ZHQ", instrument_id=self._IID)
+        assert rollup.no_data_reason == "superseded_denominator"
+        assert rollup.banner.state == "no_data"
+        assert rollup.shares_outstanding is None
+        assert rollup.shares_outstanding_as_of == self._COUNT_DATE
+        assert rollup.slices == ()
+
+    def test_earlier_holding_keeps_rendering(
+        self,
+        ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+    ) -> None:
+        """Control — the same arithmetic with the balance dated BEFORE the count is
+        #2231's shape (an unadjusted pre-split numerator). The numerator is the
+        wrong figure there, so it must stay visible for that ticket."""
+        conn = ebull_test_conn
+        self._setup(conn, holding_date=self._COUNT_DATE - timedelta(days=30))
+        rollup = ownership_rollup.get_ownership_rollup(conn, symbol="ZHQ", instrument_id=self._IID)
+        assert rollup.no_data_reason is None
+        assert rollup.shares_outstanding == Decimal("1")
