@@ -995,6 +995,7 @@ def refill_and_normalise(
     :class:`RefillFailed` when the normalisation fails, so the caller rolls the upsert back with it: only a
     successful refill and normalisation may dequeue. Returns the facts upserted."""
     from app.services.fundamentals import (  # cycle: fundamentals imports this module
+        NormaliseFailed,
         lock_instrument_for_normalize,
         store_and_normalise_payload,
     )
@@ -1002,15 +1003,16 @@ def refill_and_normalise(
     if conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
         raise RuntimeError("refill_and_normalise runs inside the caller's transaction")
     lock_instrument_for_normalize(conn, instrument_id)
-    upserted, _, summary = store_and_normalise_payload(
-        conn,
-        instrument_id=instrument_id,
-        facts=facts,
-        ingestion_run_id=ingestion_run_id,
-        dps_inline_scale=dps_inline_scale,
-    )
-    if summary.instruments_failed:
-        raise RefillFailed(f"normalisation of instrument {instrument_id} failed")
+    try:
+        upserted, _, _summary = store_and_normalise_payload(
+            conn,
+            instrument_id=instrument_id,
+            facts=facts,
+            ingestion_run_id=ingestion_run_id,
+            dps_inline_scale=dps_inline_scale,
+        )
+    except NormaliseFailed as exc:
+        raise RefillFailed(str(exc)) from exc
     return upserted
 
 

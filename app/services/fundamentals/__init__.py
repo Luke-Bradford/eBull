@@ -334,6 +334,9 @@ DO UPDATE SET
     fetched_at = NOW()
 WHERE financial_facts_raw.val IS DISTINCT FROM EXCLUDED.val
    OR financial_facts_raw.frame IS DISTINCT FROM EXCLUDED.frame
+   -- #1620: the retention window ranks the payload's filed dates and the sweep ranks raw's,
+   -- so a changed filed date must land or the two can disagree on the window.
+   OR financial_facts_raw.filed_date IS DISTINCT FROM EXCLUDED.filed_date
 """
 
 
@@ -3044,6 +3047,10 @@ def _add_summaries(a: NormalizationSummary, b: NormalizationSummary) -> Normaliz
     )
 
 
+class NormaliseFailed(RuntimeError):
+    """:func:`store_and_normalise_payload` could not normalise the payload; the caller's transaction must roll back."""
+
+
 def store_and_normalise_payload(
     conn: psycopg.Connection[tuple],
     *,
@@ -3056,9 +3063,13 @@ def store_and_normalise_payload(
     normalise its periods from the full payload, in the caller's transaction.
 
     Before #1620 the whole payload went to raw so normalisation could read it back, and the retention sweep then
-    deleted most of it again (26.7M rows written and 26.3M deleted in ten weeks). A normalisation failure is
-    counted in the summary and leaves the raw write in place. An empty payload carries no history, so the
-    instrument is normalised from raw as before. Returns ``(upserted, skipped, summary)``."""
+    deleted most of it again (see ``docs/proposals/infra/2026-09-17-1620-facts-raw-footprint.md``).
+
+    A normalisation failure raises :class:`NormaliseFailed` so the caller's transaction rolls the raw write back
+    with it: raw keeps only the window, so a committed write whose payload never reached the canonical store could
+    not be re-derived from raw later. The caller's watermark rolls back too, and the next run fetches again. An
+    empty payload carries no history, so the instrument is normalised from raw as before. Returns
+    ``(upserted, skipped, summary)``."""
     upserted, skipped = upsert_facts_for_instrument(
         conn,
         instrument_id=instrument_id,
@@ -3070,6 +3081,8 @@ def store_and_normalise_payload(
     summary = normalize_financial_periods(
         conn, [instrument_id], dps_inline_scale=dps_inline_scale, payloads={instrument_id: facts} if facts else None
     )
+    if summary.instruments_failed:
+        raise NormaliseFailed(f"normalisation of instrument {instrument_id} failed")
     return upserted, skipped, summary
 
 
@@ -3189,10 +3202,10 @@ class RefreshOutcome:
     refreshed: int = 0
     submissions_advanced: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
-    # #1620: every written CIK is normalised from its payload as it is written.
+    # #1620: every written CIK is normalised from its payload as it is written. A CIK whose
+    # normalisation failed rolled back and is listed in ``failed``.
     periods_raw_upserted: int = 0
     periods_canonical_upserted: int = 0
-    instruments_normalise_failed: int = 0
 
 
 def _load_covered_us_ciks(conn: psycopg.Connection[tuple]) -> list[str]:
@@ -4311,5 +4324,4 @@ def execute_refresh(
         failed=failed,
         periods_raw_upserted=sum(n.periods_raw_upserted for n in normalised),
         periods_canonical_upserted=sum(n.periods_canonical_upserted for n in normalised),
-        instruments_normalise_failed=sum(n.instruments_failed for n in normalised),
     )

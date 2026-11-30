@@ -5279,12 +5279,12 @@ def daily_financial_facts() -> None:
             if outcome.seeded + outcome.refreshed > 0:
                 # #1620: each written CIK was normalised from its fetched payload in its own
                 # transaction. Raw keeps only the retention window, so a separate pass over raw
-                # here would lose the periods the payload carried.
+                # here would lose the periods the payload carried. A CIK whose normalisation
+                # failed rolled back and is counted in ``outcome.failed`` above.
                 logger.info(
-                    "Normalization: %d raw periods, %d canonical, %d instruments failed",
+                    "Normalization: %d raw periods, %d canonical",
                     outcome.periods_raw_upserted,
                     outcome.periods_canonical_upserted,
-                    outcome.instruments_normalise_failed,
                 )
                 tracker.row_count = outcome.seeded + outcome.refreshed + outcome.periods_canonical_upserted
             else:

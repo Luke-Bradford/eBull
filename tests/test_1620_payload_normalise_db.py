@@ -8,6 +8,7 @@ the full payload in memory, so financial history is not cut to the window.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -19,9 +20,11 @@ import pytest
 from app.providers.fundamentals import XbrlFact
 from app.providers.implementations.sec_edgar import SecFilingsProvider
 from app.providers.implementations.sec_fundamentals import SecFundamentalsProvider
+from app.services import fundamentals
 from app.services.dps_inline_scale_scan import refill_and_normalise
 from app.services.financial_facts_retention import KEEP_10K, sweep_retention_for_instrument
 from app.services.fundamentals import (
+    NormaliseFailed,
     RefreshPlan,
     execute_refresh,
     refresh_financial_facts,
@@ -219,3 +222,78 @@ def test_dps_refill_stores_the_window_and_normalises_the_payload(
 
     assert _raw_accessions(ebull_test_conn) == _latest_annual(KEEP_10K)
     assert set(_canonical_fy_revenue(ebull_test_conn)) == set(_YEARS)
+
+
+def _fail_canonical_merge(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(conn: psycopg.Connection[tuple], instrument_id: int) -> int:
+        raise RuntimeError("canonical merge failed")
+
+    monkeypatch.setattr(fundamentals, "_canonical_merge_instrument", _boom)
+
+
+def test_a_failed_normalisation_rolls_the_window_write_back(
+    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Raw holds only the window, so a write whose payload never reached the canonical store must not commit:
+    # nothing could re-derive the older periods from raw later.
+    run_id = _seed(ebull_test_conn)
+    _fail_canonical_merge(monkeypatch)
+    with pytest.raises(NormaliseFailed):
+        with ebull_test_conn.transaction():
+            store_and_normalise_payload(ebull_test_conn, instrument_id=_IID, facts=_payload(), ingestion_run_id=run_id)
+    ebull_test_conn.commit()
+
+    assert _raw_accessions(ebull_test_conn) == set()
+
+
+def test_daily_refresh_reports_a_failed_normalisation_and_keeps_nothing(
+    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(ebull_test_conn)
+    _fail_canonical_merge(monkeypatch)
+    outcome = execute_refresh(
+        ebull_test_conn,
+        filings_provider=cast(SecFilingsProvider, _Filings()),
+        fundamentals_provider=cast(SecFundamentalsProvider, _Facts()),
+        plan=RefreshPlan(seeds=[_CIK]),
+    )
+
+    assert outcome.seeded == 0
+    assert [cik for cik, _ in outcome.failed] == [_CIK]
+    assert _raw_accessions(ebull_test_conn) == set()
+
+
+def test_force_refresh_path_counts_a_failed_normalisation_as_a_failed_symbol(
+    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(ebull_test_conn)
+    _fail_canonical_merge(monkeypatch)
+    summary = refresh_financial_facts(
+        cast(SecFundamentalsProvider, _Facts()), ebull_test_conn, [("PAY", _IID, _CIK)], fetch_workers=1
+    )
+    ebull_test_conn.commit()
+
+    assert summary.symbols_failed == 1
+    assert _raw_accessions(ebull_test_conn) == set()
+
+
+def test_a_changed_filed_date_is_rewritten_so_raw_ranks_as_the_payload_does(
+    ebull_test_conn: psycopg.Connection[tuple],
+) -> None:
+    # The window ranks payload filed dates; the sweep ranks raw's. A filed date the upsert left stale
+    # would let the two disagree on which accessions are inside the window.
+    run_id = _seed(ebull_test_conn)
+    fact = _annual_revenue(2024)
+    upsert_facts_for_instrument(ebull_test_conn, instrument_id=_IID, facts=[fact], ingestion_run_id=run_id)
+    ebull_test_conn.commit()
+    moved = dataclasses.replace(fact, filed_date=date(2025, 4, 1))
+    upserted, _ = upsert_facts_for_instrument(
+        ebull_test_conn, instrument_id=_IID, facts=[moved], ingestion_run_id=run_id
+    )
+    ebull_test_conn.commit()
+
+    row = ebull_test_conn.execute(
+        "SELECT filed_date FROM financial_facts_raw WHERE instrument_id = %s", (_IID,)
+    ).fetchone()
+    assert upserted == 1
+    assert row is not None and row[0] == date(2025, 4, 1)

@@ -76,6 +76,14 @@ Every caller that fetches a companyfacts payload now goes through
   the payload in memory (`fact_rows_from_payload`: the rows raw would have returned, with
   the same identity dedupe, `val` scale, row filter and order). An empty payload falls
   back to raw.
+- A failed normalisation raises `NormaliseFailed`, so the window write rolls back with it.
+  Raw keeps only the window, so a committed write whose payload never reached the canonical
+  store could not be re-derived later. The daily job lists that CIK as failed, and its
+  watermark rolls back so the next run fetches again; `refresh_financial_facts` counts it
+  in `symbols_failed`.
+- The upsert also rewrites a row whose `filed_date` changed. The window ranks the
+  payload's filed dates and the sweep ranks raw's, so a stale filed date could make the two
+  disagree on which accessions are inside the window.
 
 Callers moved: `daily_financial_facts` (each CIK is normalised inside its own write
 transaction; the job's second pass over raw is gone), `refresh_financial_facts` (so
