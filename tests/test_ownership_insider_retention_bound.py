@@ -132,6 +132,7 @@ def _seed_insider_current(
     filed_on: date,
     source: str = "form4",
     nature: str = "direct",
+    hour: int = 0,
 ) -> None:
     """One ``ownership_insiders_current`` row.
 
@@ -160,7 +161,7 @@ def _seed_insider_current(
             f"{holder_cik}-{filed_on:%Y%m%d}-{source}",
             # sql/134 CHECKs ^[0-9]{10}-[0-9]{2}-[0-9]{6}$ — the sequence is SIX digits.
             f"{holder_cik}-{filed_on:%y}-{iid % 1_000_000:06d}",
-            datetime(filed_on.year, filed_on.month, filed_on.day, tzinfo=UTC),
+            datetime(filed_on.year, filed_on.month, filed_on.day, hour, tzinfo=UTC),
             filed_on,
             Decimal(shares),
         ),
@@ -342,6 +343,50 @@ def test_frozen_form3_of_a_holder_who_later_transacted_is_gated(
     assert correction.source_channel == "form3"
     assert "Form 3" in correction.detail
     assert "NOT evidence the holder sold" in correction.detail
+    # The holder's Form 4 is still held, so the Form 4 wording ("we no longer hold
+    # in-retention evidence") would be false here.
+    assert "no longer hold in-retention evidence" not in correction.detail
+
+
+@pytest.mark.integration
+def test_form3_with_only_a_same_day_form4_keeps_the_exemption(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    """A later Form 4 is judged by filing date, as the cutoff is. A Form 4 filed the same day as
+    the Form 3 — even hours later — is not later, so the Form 3 stays. Pins the boundary
+    against a ``filed_at`` timestamp comparison, which would gate it."""
+    conn = ebull_test_conn
+    iid = 2_788_009
+    _seed_instrument(conn, iid=iid, symbol="RETF3SD")
+    _seed_outstanding(conn, iid=iid, shares="1000")
+    filed_on = _BEYOND - timedelta(days=400)
+    _seed_insider_current(
+        conn,
+        iid=iid,
+        holder_cik=_STALE_CIK,
+        holder_name="SAME DAY HOLDER",
+        shares="300",
+        filed_on=filed_on,
+        source="form3",
+        nature="indirect",
+    )
+    _seed_insider_current(
+        conn,
+        iid=iid,
+        holder_cik=_STALE_CIK,
+        holder_name="SAME DAY HOLDER",
+        shares="10",
+        filed_on=filed_on,
+        source="form4",
+        nature="direct",
+        hour=18,
+    )
+
+    rollup = ownership_rollup.get_ownership_rollup(conn, symbol="RETF3SD", instrument_id=iid)
+
+    corrections = [c for c in rollup.corrections_applied if c.kind == "insider_beyond_form4_retention"]
+    assert [c.source_channel for c in corrections] == ["form4"]
+    assert _STALE_CIK in _insider_ciks(rollup)
 
 
 @pytest.mark.integration

@@ -987,7 +987,11 @@ _RESIDUAL_TOOLTIP = (
 # 522% of outstanding from one 2019 sponsor Form 3. Such a Form 3 falls under the same
 # cutoff as a Form 4; one with no later Form 4 keeps the exemption. "Later Form 4" is
 # read from ``ownership_insiders_current`` at ANY nature and regardless of its own
-# retention: the question is only whether the holder transacted. Form 5 has no separate ``source`` value in this layer —
+# retention: the question is only whether the holder transacted. "Later" compares
+# filing DATES, as the cutoff does, so a Form 4 filed the same day as the Form 3 never
+# counts, whatever its timestamp.
+#
+# Form 5 has no separate ``source`` value in this layer —
 # ``sec_insider_dataset_ingest._map_form_to_source`` folds 4/4-A/5/5-A into
 # ``form4`` — so a Form 5 row is bounded by the 3y Form 4 cutoff rather than its own
 # 18-month one. That is the conservative direction: the wider window removes fewer
@@ -1001,7 +1005,7 @@ _INSIDER_BEYOND_RETENTION_SQL: Final = """
                          WHERE l4.instrument_id       = oc.instrument_id
                            AND l4.holder_identity_key = oc.holder_identity_key
                            AND l4.source              = 'form4'
-                           AND l4.filed_at            > oc.filed_at))
+                           AND l4.filed_at::date      > oc.filed_at::date))
     )
 """
 
@@ -1868,16 +1872,25 @@ def _read_beyond_retention_insiders(conn: psycopg.Connection[Any], instrument_id
             # Narrowed explicitly, as in _read_section16_exit_insiders: the fragment only
             # selects these two sources.
             is_form3 = str(row["source"]) == "form3"
-            evidence = (
-                f"This holder's Form 3 initial statement was filed {row['filed_on']} "
-                f"(accession {row['source_accession']}); the holder has filed Form 4s on "
-                f"this instrument since, so it is no longer the only evidence of a holder "
-                f"who never transacted (#1233 §4.3's exemption, narrowed by #2226), and it "
-                f"predates the"
-                if is_form3
-                else f"Last Form 4 evidence for this holder was filed {row['filed_on']} "
-                f"(accession {row['source_accession']}), before the"
-            )
+            if is_form3:
+                detail = (
+                    f"This holder's Form 3 initial statement was filed {row['filed_on']} "
+                    f"(accession {row['source_accession']}), before the "
+                    f"{form4_retention_cutoff()} Form 4 ingest retention cutoff (#1233 §4.3). "
+                    f"The holder has filed Form 4s on this instrument since, so the initial "
+                    f"statement no longer stands as the only evidence of a holder who never "
+                    f"transacted, and it is held to the same cutoff (#2226). The holder's Form 4 "
+                    f"rows carry the position from here. NOT evidence the holder sold."
+                )
+            else:
+                detail = (
+                    f"Last Form 4 evidence for this holder was filed {row['filed_on']} "
+                    f"(accession {row['source_accession']}), before the "
+                    f"{form4_retention_cutoff()} Form 4 ingest retention cutoff "
+                    f"(#1233 §4.3). NOT evidence the holder sold — Form 4 is "
+                    f"transaction-triggered, so silence proves nothing; we no longer "
+                    f"hold in-retention evidence of the position."
+                )
             rows.append(
                 CorrectionApplied(
                     kind="insider_beyond_form4_retention",
@@ -1886,12 +1899,7 @@ def _read_beyond_retention_insiders(conn: psycopg.Connection[Any], instrument_id
                     shares_removed=Decimal(row["shares"]),
                     superseded_period=row["period_end"],
                     source_channel="form3" if is_form3 else "form4",
-                    detail=(
-                        f"{evidence} {form4_retention_cutoff()} Form 4 ingest retention cutoff "
-                        f"(#1233 §4.3). NOT evidence the holder sold — Form 4 is "
-                        f"transaction-triggered, so silence proves nothing; we no longer "
-                        f"hold in-retention evidence of the position."
-                    ),
+                    detail=detail,
                 )
             )
     return tuple(rows)
