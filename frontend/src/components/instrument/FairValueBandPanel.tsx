@@ -31,9 +31,11 @@ const MULTIPLE_LABEL: Record<string, string> = {
   ev_ebitda: "EV/EBITDA",
 };
 
-// select_multiples returns no multiple for an FPI ADR/ADS target whatever its
-// fundamentals: the band's price bases are not ADS-adjusted (#1939/#2117).
-const ADR_BASES = new Set(["fpi_adr_unavailable", "fpi_adr_ratio"]);
+// select_multiples returns no multiple for an FPI ADR/ADS target with no known
+// ADS ratio, whatever its fundamentals (#1939). A curated-ratio ADR
+// (fpi_adr_ratio) is priced per ordinary share and gets a band (#2136), so its
+// no_multiple means the fundamentals, like any other name.
+const ADR_BASES = new Set(["fpi_adr_unavailable"]);
 
 /** Plain-English copy for a stored absent-band reason (fair_value_band.py). */
 export function bandReasonText(reason: string, targetBasis: string | null): string {
@@ -42,7 +44,7 @@ export function bandReasonText(reason: string, targetBasis: string | null): stri
       return "No band has been computed for this instrument.";
     case "no_multiple":
       if (targetBasis !== null && ADR_BASES.has(targetBasis)) {
-        return "Depositary shares (ADR/ADS): the band's price basis is not adjusted for the ADS ratio, so no multiple is applied.";
+        return "Depositary shares (ADR/ADS) with no known ADS ratio: the price is per depositary share but the figures are per ordinary share, so no multiple is applied.";
       }
       return "No multiple applies: the trailing earnings, revenue or book value it needs are missing or not positive.";
     case "thin_cohort":

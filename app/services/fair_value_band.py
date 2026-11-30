@@ -250,6 +250,11 @@ class TargetInputs:
     short_term_debt: float | None = None
     cash: float | None = None
     interest_expense_ttm: float | None = None
+    # #2136: curated ADS ratio (ordinary shares per 1 ADS, sql/240) for a
+    # `fpi_adr_ratio` target. Every multiple is per ordinary share (price /
+    # ratio vs per-ordinary EPS/shares), so compute_band scales the per-share
+    # result by this to publish a per-ADS band. None for every other basis.
+    ads_ratio: float | None = None
 
 
 def _pos(x: float | None) -> bool:
@@ -326,18 +331,19 @@ def select_multiples(t: TargetInputs) -> list[str]:
     else:
         selected = []
 
-    if t.target_basis in ("fpi_adr_unavailable", "fpi_adr_ratio"):
-        # #1939: FPI ADR/ADS — even the per-share pe leg is wrong (per-ADS
-        # price vs per-ordinary-share EPS differ by the ADS ratio). No multiple
-        # is basis-safe; the band goes absent rather than publishing an
-        # ordinary-share target as an ADS target.
-        # #2117: `fpi_adr_ratio` (a curated-ratio ADR) also fails closed here —
-        # `instrument_valuation` corrects the market-cap surface via metric_price,
-        # but FVB's current + own-history bases still use raw price_daily.close ×
-        # ordinary basis, so a band would reintroduce the ratio error. Tracked as
-        # #2136 (apply the ratio inside FVB, then drop it from this set).
+    if t.target_basis == "fpi_adr_unavailable" or (t.target_basis == "fpi_adr_ratio" and not _pos(t.ads_ratio)):
+        # #1939: FPI ADR/ADS with no ratio — even the per-share pe leg is wrong
+        # (per-ADS price vs per-ordinary-share EPS differ by the unknown ADS
+        # ratio). No multiple is basis-safe; the band goes absent rather than
+        # publishing an ordinary-share target as an ADS target. A
+        # `fpi_adr_ratio` basis whose ratio did not reach the inputs fails
+        # closed the same way.
         return []
-    if t.target_basis != "not_multiclass":
+    # #2136: `fpi_adr_ratio` is priced per ordinary share throughout (cohort
+    # materialize + own history divide close by the ratio; compute_band scales
+    # the result back to per-ADS), so its share-based legs are consistent and
+    # it is NOT narrowed to pe like a dual-class target.
+    if t.target_basis not in ("not_multiclass", "fpi_adr_ratio"):
         selected = [m for m in selected if m == "pe"]
 
     return [m for m in selected if _computable(t, m)]
@@ -666,6 +672,8 @@ def compute_band(
 
     per_share_triples: list[tuple[float, float, float]] = []
     basis: dict = {"selected": selected, "multiples": {}}
+    if t.ads_ratio is not None:
+        basis["ads_ratio"] = t.ads_ratio
     max_sides = 0
     max_excluded_stale_n = 0
     max_cohort_n = 0
@@ -730,6 +738,10 @@ def compute_band(
             ebitda=ev_ebitda_value,
             net_debt_value=ev_net_debt,
         )
+        if t.ads_ratio is not None:
+            # #2136: the triple is per ORDINARY share (multiples are priced on
+            # close / ratio); the band is published per ADS, the quoted unit.
+            triple = (triple[0] * t.ads_ratio, triple[1] * t.ads_ratio, triple[2] * t.ads_ratio)
         # v2 (#2022) cap audit: the pre-cap wing multiples + whether each was
         # clamped, so the base*_R_UP/_R_DN clamp is reconstructable from the row.
         entry["capped_low"] = capped_low
@@ -900,6 +912,14 @@ dual_class AS (
       AND ei.identifier_type = 'cik'
       AND ei.is_primary = TRUE
 ),
+ratio_known AS (
+    -- #2136: curated ADS ratio (sql/240), EXCEPT dual_class — mirrors sql/241's
+    -- ratio_known (multiclass dominates; a dual-class sibling's price is never
+    -- divided). The ratio is CURRENT-only, valid here because pass-1 prices at
+    -- the batch as-of (the newest session), never a historical recompute.
+    SELECT instrument_id, ratio FROM ads_ratio
+    WHERE instrument_id NOT IN (SELECT instrument_id FROM dual_class)
+),
 prior_ttm AS (
     -- v4 (#2032) §4.5 growth denominator: the PRIOR strict TTM window (quarters
     -- rn 5-8 of the same deduped/ranked series sql/220 builds its rn 1-4 from).
@@ -933,7 +953,9 @@ prior_ttm AS (
 base AS (
     SELECT
         ap.instrument_id,
-        ap.close,
+        -- #2136: per-ORDINARY price for an ADS (its EPS/equity/shares are per
+        -- ordinary share), so every multiple below is basis-consistent.
+        ap.close / COALESCE(rk.ratio, 1) AS close,
         ap.close_date,
         sp.sic,
         sp.sic3,
@@ -963,6 +985,8 @@ base AS (
       ON dc.instrument_id = ap.instrument_id
     LEFT JOIN prior_ttm pt
       ON pt.instrument_id = ap.instrument_id
+    LEFT JOIN ratio_known rk
+      ON rk.instrument_id = ap.instrument_id
 ),
 -- v4 (#2032) §4.5 member companions, identical derivation to the Python-side
 -- companion_vars(). Each NULLed when |value| >= %(max_mult)s: a tiny-denominator
@@ -1413,12 +1437,35 @@ _TARGET_PRICE_SQL = """
 """
 
 
+# #2136: the target's curated ADS ratio and the earliest date it is known to be
+# in force (effective_date, else the evidence filing date). Read only for a
+# `fpi_adr_ratio` target, which resolve_market_cap_basis already confines to
+# non-multiclass names.
+_ADS_RATIO_SQL = """
+    SELECT ratio, COALESCE(effective_date, source_date) AS valid_from
+    FROM ads_ratio
+    WHERE instrument_id = %(iid)s
+"""
+
+
 def _own_series(
-    conn: psycopg.Connection[Any], instrument_id: int, as_of_date: _dt.date
+    conn: psycopg.Connection[Any],
+    instrument_id: int,
+    as_of_date: _dt.date,
+    *,
+    ads_ratio: float | None = None,
+    ratio_valid_from: _dt.date | None = None,
 ) -> tuple[dict[str, list[float]], int]:
     """§4.4 own trailing multiples per quarter. book_value is PER SHARE and eps is
     TTM diluted (#2008 write-through, verified above), so P/E=close/eps,
     P/B=close/book_value, P/S=close*shares/revenue.
+
+    #2136: with ``ads_ratio`` set (a ``fpi_adr_ratio`` target) close is divided
+    by the ratio, giving the per-ordinary price its fundamentals pair with. The
+    ratio is CURRENT-only (sql/240: ratios change — AKTX in 2023, ZLAB pre-2022 —
+    and must not drive historical recompute), so only quarters on/after
+    ``ratio_valid_from`` are used; with no known date there is no own history
+    (the band degrades to peer-only, the existing synth path).
 
     Returns (multiples_by_bucket, own_capped_total) — the second element is the
     count of quarters dropped by the sanity cap, surfaced into basis so a name
@@ -1450,6 +1497,10 @@ def _own_series(
         close = _f(r["close"])
         if close is None or close <= 0:
             continue
+        if ads_ratio is not None:
+            if ratio_valid_from is None or r["as_of_date"] < ratio_valid_from:
+                continue
+            close = close / ads_ratio
         eps = _f(r["eps"])
         if eps is not None and eps > 0:
             _push("pe", close / eps)
@@ -1493,6 +1544,16 @@ def compute_band_for_instrument(conn: psycopg.Connection[Any], instrument_id: in
     target_sic = trow["sic"]
     target_total_assets = _f(trow["total_assets"])
 
+    ads_ratio: float | None = None
+    ratio_valid_from: _dt.date | None = None
+    if target_basis == "fpi_adr_ratio":
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(_ADS_RATIO_SQL, {"iid": instrument_id})
+            rrow = cur.fetchone()
+        if rrow is not None:
+            ads_ratio = _f(rrow["ratio"])
+            ratio_valid_from = rrow["valid_from"]
+
     t = TargetInputs(
         eps_diluted_ttm=_f(trow["eps_diluted_ttm"]),
         revenue_ttm=_f(trow["revenue_ttm"]),
@@ -1509,6 +1570,7 @@ def compute_band_for_instrument(conn: psycopg.Connection[Any], instrument_id: in
         short_term_debt=_f(trow["short_term_debt"]),
         cash=_f(trow["cash"]),
         interest_expense_ttm=_f(trow["interest_expense_ttm"]),
+        ads_ratio=ads_ratio,
     )
 
     # Currency gate (§4.1) — only when the name actually has a reporting currency
@@ -1557,7 +1619,9 @@ def compute_band_for_instrument(conn: psycopg.Connection[Any], instrument_id: in
         ]
         pe_earnings_gate = earnings_nonrepresentative(fy_ni_vals, fy_margins, t.net_income_ttm, t.revenue_ttm)
 
-    own_all, own_capped_total = _own_series(conn, instrument_id, as_of_date)
+    own_all, own_capped_total = _own_series(
+        conn, instrument_id, as_of_date, ads_ratio=ads_ratio, ratio_valid_from=ratio_valid_from
+    )
     own_by_multiple: dict[str, OwnPct] = {}
     own_points_by_multiple: dict[str, int] = {}
     peer_by_multiple: dict[str, PeerPct] = {}

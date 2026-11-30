@@ -712,3 +712,138 @@ def test_fy_history_sql_latest_filed_last_four(ebull_test_conn: psycopg.Connecti
         ("2021-12-31", 10.0),
         ("2020-12-31", 5.0),  # 2019 superseded excluded; window fills to 4
     ]
+
+
+# --- #2136: curated-ratio ADR/ADS (fpi_adr_ratio) priced per ordinary share ---
+
+_ADR_RATIO = 4.0
+
+
+def _seed_ads_ratio(
+    conn: psycopg.Connection[tuple],
+    iid: int,
+    ratio: float,
+    *,
+    effective_date: dt.date | None = None,
+    source_date: dt.date | None = None,
+) -> None:
+    conn.execute(
+        "INSERT INTO ads_ratio (instrument_id, ratio, effective_date, source_date) VALUES (%s, %s, %s, %s)",
+        (iid, ratio, effective_date, source_date),
+    )
+
+
+def test_materialize_divides_adr_member_close_by_ratio(ebull_test_conn: psycopg.Connection[tuple]) -> None:  # noqa: F811
+    """#2136: an ads_ratio member enters the cohort on close / ratio (per
+    ordinary share — its EPS, equity and shares are per ordinary), so peers see
+    a basis-consistent multiple. A curated dual-class member's close is never
+    divided (multiclass dominates, as in sql/241 and resolve_market_cap_basis)."""
+    conn = ebull_test_conn
+    _clear_band_tables(conn)
+    adr, dual = 8401, 8402
+    _seed_member(conn, adr, ps=10.0, pb=2.0, pe=20.0, total_assets=1.0e9, cik="1000008401")
+    _seed_ads_ratio(conn, adr, _ADR_RATIO)
+    _seed_dual_class(conn, dual, ps=12.0, pb=3.0, pe=24.0)
+    _seed_ads_ratio(conn, dual, _ADR_RATIO)
+    conn.commit()
+
+    materialize_cohort_members(conn, _AS_OF)
+
+    def _mults(iid: int) -> dict[str, float]:
+        rows = conn.execute(
+            "SELECT multiple, mult_value FROM fair_value_cohort_members WHERE instrument_id = %s AND as_of_date = %s",
+            (iid, _AS_OF),
+        ).fetchall()
+        return {m: float(v) for m, v in rows}
+
+    got_adr = _mults(adr)
+    assert got_adr["ps"] == pytest.approx(10.0 / _ADR_RATIO)
+    assert got_adr["pb"] == pytest.approx(2.0 / _ADR_RATIO)
+    assert got_adr["pe"] == pytest.approx(20.0 / _ADR_RATIO, abs=0.01)  # eps numeric(12,4) drift
+    got_dual = _mults(dual)
+    assert got_dual["ps"] == pytest.approx(12.0)
+    assert got_dual["pb"] == pytest.approx(3.0)
+    assert got_dual["pe"] == pytest.approx(24.0, abs=0.05)
+
+
+def test_own_series_adr_ratio_divides_and_drops_pre_ratio_quarters(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    """#2136: own history prices each quarter per ordinary share (close / ratio)
+    but ONLY from the date the curated CURRENT ratio is known to be in force —
+    sql/240 forbids historical recompute with it, so earlier quarters are
+    dropped rather than priced on the raw per-ADS close. No known date -> no
+    own history at all."""
+    from app.services.fair_value_band import _own_series
+
+    conn = ebull_test_conn
+    iid = 8410
+    conn.execute(
+        "INSERT INTO instruments (instrument_id, symbol, company_name, currency, is_tradable) "
+        "VALUES (%s, 'FVBADR', 'FVB ADR Co', 'USD', TRUE)",
+        (iid,),
+    )
+    quarters = (dt.date(2024, 3, 31), dt.date(2024, 6, 30), dt.date(2024, 9, 30), dt.date(2024, 12, 31))
+    for q in quarters:
+        conn.execute(
+            "INSERT INTO price_daily (instrument_id, price_date, close) VALUES (%s, %s, %s)",
+            (iid, q, _CLOSE),
+        )
+        conn.execute(
+            "INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, eps, book_value, revenue_ttm, "
+            "shares_outstanding) VALUES (%s, %s, 5, 10, 20000, 1000)",
+            (iid, q),
+        )
+    conn.commit()
+
+    plain, _ = _own_series(conn, iid, _AS_OF)
+    assert plain["pe"] == pytest.approx([20.0] * 4)
+
+    valid_from = dt.date(2024, 6, 30)
+    adr, _ = _own_series(conn, iid, _AS_OF, ads_ratio=_ADR_RATIO, ratio_valid_from=valid_from)
+    # 3 quarters on/after valid_from; per-ordinary price = 100 / 4 = 25.
+    assert adr["pe"] == pytest.approx([25.0 / 5] * 3)
+    assert adr["pb"] == pytest.approx([25.0 / 10] * 3)
+    assert adr["ps"] == pytest.approx([25.0 * 1000 / 20000] * 3)
+
+    undated, _ = _own_series(conn, iid, _AS_OF, ads_ratio=_ADR_RATIO, ratio_valid_from=None)
+    assert undated == {"pe": [], "ps": [], "pb": [], "ev_ebitda": []}
+
+
+def test_batch_publishes_per_ads_band_for_ratio_adr(ebull_test_conn: psycopg.Connection[tuple]) -> None:  # noqa: F811
+    """#2136 end to end: a curated-ratio ADR target (pre-#2136: fail-closed
+    no_multiple) gets a band, priced per ADS = ratio x the per-ordinary band.
+    Its multiples are unitless (per-ordinary both sides) and the peers do not
+    change, so the ADR band is exactly ratio x the same name's band without a
+    ratio row."""
+    conn = ebull_test_conn
+    _seed_cohort(conn)
+    materialize_cohort_members(conn, _AS_OF)
+    conn.commit()
+
+    assert refresh_fair_value_band_batch(conn, [_TARGET]) == {"written": 1, "statused": 0, "failed": 0}
+    conn.commit()
+    plain = conn.execute(
+        "SELECT reason, target_basis, bear_value, base_value, bull_value FROM fair_value_band_current "
+        "WHERE instrument_id = %s",
+        (_TARGET,),
+    ).fetchone()
+    assert plain is not None and plain[0] == "ok" and plain[1] == "not_multiclass"
+
+    _seed_ads_ratio(conn, _TARGET, _ADR_RATIO)
+    conn.commit()
+    assert refresh_fair_value_band_batch(conn, [_TARGET]) == {"written": 1, "statused": 0, "failed": 0}
+    conn.commit()
+    row = conn.execute(
+        "SELECT reason, target_basis, bear_value, base_value, bull_value, basis_json "
+        "FROM fair_value_band_current WHERE instrument_id = %s",
+        (_TARGET,),
+    ).fetchone()
+    assert row is not None
+    reason, basis, bear, base, bull, basis_json = row
+    assert reason == "ok"
+    assert basis == "fpi_adr_ratio"
+    assert float(bear) == pytest.approx(float(plain[2]) * _ADR_RATIO, rel=1e-5)
+    assert float(base) == pytest.approx(float(plain[3]) * _ADR_RATIO, rel=1e-5)
+    assert float(bull) == pytest.approx(float(plain[4]) * _ADR_RATIO, rel=1e-5)
+    assert basis_json["ads_ratio"] == _ADR_RATIO

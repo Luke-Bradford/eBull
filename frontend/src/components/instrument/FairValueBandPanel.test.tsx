@@ -120,7 +120,8 @@ describe("band copy helpers", () => {
 
   it("does not blame fundamentals for an ADR's suppressed band", () => {
     expect(bandReasonText("no_multiple", "fpi_adr_unavailable")).toMatch(/ADS ratio/);
-    expect(bandReasonText("no_multiple", "fpi_adr_ratio")).toMatch(/ADS ratio/);
+    // #2136: a curated-ratio ADR is ADS-adjusted, so no_multiple is about fundamentals.
+    expect(bandReasonText("no_multiple", "fpi_adr_ratio")).toMatch(/not positive/);
     expect(bandReasonText("no_multiple", "not_multiclass")).toMatch(/not positive/);
   });
 
