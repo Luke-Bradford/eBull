@@ -848,8 +848,14 @@ def run_discovery(
             # (the instrument is due again next run), and the run carries on to the scan.
             try:
                 with conn.transaction():
+                    # #1620: discovery does not normalise, so only the retention window goes to raw.
                     upserted += upsert_facts_for_instrument(
-                        conn, instrument_id=instrument_id, facts=facts, ingestion_run_id=run_id, complete_payload=True
+                        conn,
+                        instrument_id=instrument_id,
+                        facts=facts,
+                        ingestion_run_id=run_id,
+                        complete_payload=True,
+                        retention_window=True,
                     )[0]
             except psycopg.Error as exc:
                 logger.warning("dps inline scale discovery: instrument %s write failed: %r", instrument_id, exc)
@@ -981,26 +987,28 @@ def refill_and_normalise(
     ingestion_run_id: int,
     dps_inline_scale: bool,
 ) -> int:
-    """Amendment 1 A2 step 2, inside the caller's open transaction: take the instrument's normaliser lock, upsert the
-    prefetched companyfacts payload (which records the population, A1 (1)), then normalise over the refilled raw.
+    """Amendment 1 A2 step 2, inside the caller's open transaction: take the instrument's normaliser lock, store the
+    prefetched companyfacts payload's retention window (which records the population, A1 (1)), then normalise from
+    the payload (#1620: raw keeps only the window).
 
-    The lock is held to the end of the caller's transaction, and the retention sweep takes the same lock, so no sweep
-    removes facts between the upsert and the normalisation. Raises :class:`RefillFailed` when the normalisation
-    fails, so the caller rolls the upsert back with it: only a successful refill and normalisation may dequeue.
-    Returns the facts upserted."""
+    The lock is held to the end of the caller's transaction, and the retention sweep takes the same lock. Raises
+    :class:`RefillFailed` when the normalisation fails, so the caller rolls the upsert back with it: only a
+    successful refill and normalisation may dequeue. Returns the facts upserted."""
     from app.services.fundamentals import (  # cycle: fundamentals imports this module
         lock_instrument_for_normalize,
-        normalize_financial_periods,
-        upsert_facts_for_instrument,
+        store_and_normalise_payload,
     )
 
     if conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
         raise RuntimeError("refill_and_normalise runs inside the caller's transaction")
     lock_instrument_for_normalize(conn, instrument_id)
-    upserted, _ = upsert_facts_for_instrument(
-        conn, instrument_id=instrument_id, facts=facts, ingestion_run_id=ingestion_run_id, complete_payload=True
+    upserted, _, summary = store_and_normalise_payload(
+        conn,
+        instrument_id=instrument_id,
+        facts=facts,
+        ingestion_run_id=ingestion_run_id,
+        dps_inline_scale=dps_inline_scale,
     )
-    summary = normalize_financial_periods(conn, [instrument_id], dps_inline_scale=dps_inline_scale)
     if summary.instruments_failed:
         raise RefillFailed(f"normalisation of instrument {instrument_id} failed")
     return upserted

@@ -50,6 +50,8 @@ from app.services.filings import (
     filing_within_retention,
 )
 from app.services.filings_risk import score_filing_red_flag
+from app.services.financial_facts_retention import SWEPT_FORMS as _SWEPT_FORMS
+from app.services.financial_facts_retention import accessions_outside_retention
 from app.services.inline_xbrl_dps import CONCEPT as _DPS_INLINE_CONCEPT
 from app.services.inline_xbrl_dps import Occurrence
 from app.services.ownership_observations import (
@@ -216,6 +218,8 @@ class FactsRefreshSummary:
     facts_upserted: int
     facts_skipped: int
     symbols_failed: int
+    # #1620: the refresh normalises each instrument from its payload as it stores it.
+    periods: NormalizationSummary = field(default_factory=lambda: NormalizationSummary(0, 0, 0))
 
 
 def start_ingestion_run(
@@ -412,6 +416,7 @@ def upsert_facts_for_instrument(
     facts: Sequence[XbrlFact],
     ingestion_run_id: int,
     complete_payload: bool = False,
+    retention_window: bool = False,
 ) -> tuple[int, int]:
     """Upsert XBRL facts into ``financial_facts_raw``.
 
@@ -420,6 +425,12 @@ def upsert_facts_for_instrument(
     retention window; the population is durable), and, when ``complete_payload`` is True,
     marks the instrument discovered. Pass True only after fetching and parsing the CIK's
     whole companyfacts payload successfully; a partial write records population rows only.
+
+    #1620: with ``retention_window`` True, facts in accessions the retention sweep would
+    delete are not written. The accessions are ranked together with those raw already
+    holds, so the next sweep deletes nothing of this write. Normalisation then cannot read
+    the full history back from raw: a caller that normalises must pass the payload, as
+    :func:`store_and_normalise_payload` does.
 
     Returns ``(upserted_count, skipped_count)``. "Upserted" means the
     row was either INSERTed fresh or UPDATEd in place because the WHERE
@@ -445,6 +456,20 @@ def upsert_facts_for_instrument(
     _record_dps_inline_population(
         conn, instrument_id=instrument_id, accessions=dps_accessions, complete_payload=complete_payload
     )
+    if retention_window and facts:
+        stored = conn.execute(
+            """
+            SELECT accession_number, form_type, MAX(filed_date)
+            FROM financial_facts_raw
+            WHERE instrument_id = %(iid)s AND form_type = ANY(%(forms)s)
+            GROUP BY accession_number, form_type
+            """,
+            {"iid": instrument_id, "forms": list(_SWEPT_FORMS)},
+        ).fetchall()
+        evicted = accessions_outside_retention(
+            [*((f.accession_number, f.form_type, f.filed_date) for f in facts), *stored]
+        )
+        facts = [f for f in facts if f.accession_number not in evicted]
     if not facts:
         return 0, 0
 
@@ -560,7 +585,9 @@ def refresh_financial_facts(
         complete. ``psycopg.Connection`` is not thread-safe; per-
         instrument ``conn.transaction()`` blocks must remain on the
         caller's single thread. Each upsert is its own savepoint so
-        a single bad row can't roll back the whole batch.
+        a single bad row can't roll back the whole batch. It stores
+        the retention window and normalises the instrument from the
+        payload (#1620, :func:`store_and_normalise_payload`).
 
     Memory bound: only ``fetch_workers`` parsed payloads are
     in-flight at any moment — the streaming iterator yields each
@@ -600,6 +627,7 @@ def refresh_financial_facts(
     failed = 0
     total = len(symbols)
     done = 0
+    periods = NormalizationSummary(0, 0, 0)
 
     def _fetch_one(
         triple: tuple[str, int, str],
@@ -643,17 +671,14 @@ def refresh_financial_facts(
             continue
         try:
             with conn.transaction():
-                upserted, skipped = upsert_facts_for_instrument(
-                    conn,
-                    instrument_id=instrument_id,
-                    facts=facts,
-                    ingestion_run_id=run_id,
-                    complete_payload=True,
+                upserted, skipped, normalised = store_and_normalise_payload(
+                    conn, instrument_id=instrument_id, facts=facts, ingestion_run_id=run_id
                 )
                 if catalog_entries:
                     upsert_concept_catalog(conn, entries=catalog_entries)
                 total_upserted += upserted
                 total_skipped += skipped
+                periods = _add_summaries(periods, normalised)
                 logger.info(
                     "SEC facts for %s: %d upserted, %d skipped, %d catalog concepts",
                     symbol,
@@ -683,6 +708,7 @@ def refresh_financial_facts(
         facts_upserted=total_upserted,
         facts_skipped=total_skipped,
         symbols_failed=failed,
+        periods=periods,
     )
 
 
@@ -2797,11 +2823,16 @@ def normalize_financial_periods(
     instrument_ids: Sequence[int] | None = None,
     *,
     dps_inline_scale: bool | None = None,
+    payloads: Mapping[int, Sequence[XbrlFact]] | None = None,
 ) -> NormalizationSummary:
     """Full normalization pipeline: facts_raw -> periods_raw -> canonical.
 
     If ``instrument_ids`` is None, processes all instruments that have
     facts in financial_facts_raw.
+
+    ``payloads`` maps an instrument to its fetched companyfacts payload; such an instrument
+    derives from the payload instead of raw (#1620). Raw holds only the retention window,
+    so deriving from it alone loses older periods and changes some in-window values.
 
     ``dps_inline_scale`` applies the #3947 DPS inline-scale decisions; ``None``
     reads ``EBULL_DPS_INLINE_SCALE_ENABLED``. The A/B passes it explicitly.
@@ -2845,36 +2876,40 @@ def normalize_financial_periods(
                 # Held to the end of the instrument's transaction (the outer one when nested): two
                 # normalisations of one instrument never interleave their rewash (#3947).
                 lock_instrument_for_normalize(conn, iid)
-                # Step 1: Read facts for this instrument
-                cur = conn.execute(
-                    """
-                    SELECT concept, unit, period_start, period_end, val,
-                           frame, form_type, fiscal_year, fiscal_period,
-                           accession_number, filed_date
-                    FROM financial_facts_raw
-                    WHERE instrument_id = %(iid)s
-                      AND fiscal_year IS NOT NULL
-                      AND fiscal_period IS NOT NULL
-                    ORDER BY period_end, concept
-                    """,
-                    {"iid": iid},
-                )
-                fact_rows = [
-                    FactRow(
-                        concept=r[0],
-                        unit=r[1],
-                        period_start=r[2],
-                        period_end=r[3],
-                        val=r[4],
-                        frame=r[5],
-                        form_type=r[6],
-                        fiscal_year=r[7],
-                        fiscal_period=r[8],
-                        accession_number=r[9],
-                        filed_date=r[10],
+                # Step 1: Read facts for this instrument: from the caller's payload when it has one (#1620: raw
+                # holds only the retention window), else from raw.
+                if payloads is not None and iid in payloads:
+                    fact_rows = fact_rows_from_payload(payloads[iid])
+                else:
+                    cur = conn.execute(
+                        """
+                        SELECT concept, unit, period_start, period_end, val,
+                               frame, form_type, fiscal_year, fiscal_period,
+                               accession_number, filed_date
+                        FROM financial_facts_raw
+                        WHERE instrument_id = %(iid)s
+                          AND fiscal_year IS NOT NULL
+                          AND fiscal_period IS NOT NULL
+                        ORDER BY period_end, concept
+                        """,
+                        {"iid": iid},
                     )
-                    for r in cur.fetchall()
-                ]
+                    fact_rows = [
+                        FactRow(
+                            concept=r[0],
+                            unit=r[1],
+                            period_start=r[2],
+                            period_end=r[3],
+                            val=r[4],
+                            frame=r[5],
+                            form_type=r[6],
+                            fiscal_year=r[7],
+                            fiscal_period=r[8],
+                            accession_number=r[9],
+                            filed_date=r[10],
+                        )
+                        for r in cur.fetchall()
+                    ]
 
                 if not fact_rows:
                     continue
@@ -2967,6 +3002,75 @@ def normalize_financial_periods(
         periods_canonical_upserted=total_canonical,
         instruments_failed=total_failed,
     )
+
+
+_FACT_VAL_QUANTUM: Final = Decimal("0.000001")  # financial_facts_raw.val is NUMERIC(30,6)
+
+
+def fact_rows_from_payload(facts: Sequence[XbrlFact]) -> list[FactRow]:
+    """The rows :func:`normalize_financial_periods` would read back from raw had the whole payload been
+    upserted (#1620): one per raw identity key, the last occurrence winning as in the upsert, ``val``
+    rounded to the column's scale, rows without a fiscal year or period dropped, in the read's order."""
+    by_identity: dict[tuple[object, ...], XbrlFact] = {}
+    for f in facts:
+        by_identity[(f.concept, f.unit, f.period_start or date(1, 1, 1), f.period_end, f.accession_number)] = f
+    rows = [
+        FactRow(
+            concept=f.concept,
+            unit=f.unit,
+            period_start=f.period_start,
+            period_end=f.period_end,
+            val=f.val.quantize(_FACT_VAL_QUANTUM, rounding=ROUND_HALF_UP),
+            frame=f.frame,
+            form_type=f.form_type,
+            fiscal_year=f.fiscal_year,
+            fiscal_period=f.fiscal_period,
+            accession_number=f.accession_number,
+            filed_date=f.filed_date,
+        )
+        for f in by_identity.values()
+        if f.fiscal_year is not None and f.fiscal_period is not None
+    ]
+    rows.sort(key=lambda r: (r.period_end, r.concept))
+    return rows
+
+
+def _add_summaries(a: NormalizationSummary, b: NormalizationSummary) -> NormalizationSummary:
+    return NormalizationSummary(
+        instruments_processed=a.instruments_processed + b.instruments_processed,
+        periods_raw_upserted=a.periods_raw_upserted + b.periods_raw_upserted,
+        periods_canonical_upserted=a.periods_canonical_upserted + b.periods_canonical_upserted,
+        instruments_failed=a.instruments_failed + b.instruments_failed,
+    )
+
+
+def store_and_normalise_payload(
+    conn: psycopg.Connection[tuple],
+    *,
+    instrument_id: int,
+    facts: Sequence[XbrlFact],
+    ingestion_run_id: int,
+    dps_inline_scale: bool | None = None,
+) -> tuple[int, int, NormalizationSummary]:
+    """Write one instrument's whole fetched companyfacts payload (#1620): store the retention window in raw and
+    normalise its periods from the full payload, in the caller's transaction.
+
+    Before #1620 the whole payload went to raw so normalisation could read it back, and the retention sweep then
+    deleted most of it again (26.7M rows written and 26.3M deleted in ten weeks). A normalisation failure is
+    counted in the summary and leaves the raw write in place. An empty payload carries no history, so the
+    instrument is normalised from raw as before. Returns ``(upserted, skipped, summary)``."""
+    upserted, skipped = upsert_facts_for_instrument(
+        conn,
+        instrument_id=instrument_id,
+        facts=facts,
+        ingestion_run_id=ingestion_run_id,
+        complete_payload=True,
+        retention_window=True,
+    )
+    summary = normalize_financial_periods(
+        conn, [instrument_id], dps_inline_scale=dps_inline_scale, payloads={instrument_id: facts} if facts else None
+    )
+    return upserted, skipped, summary
 
 
 # ============================================================================
@@ -3085,6 +3189,10 @@ class RefreshOutcome:
     refreshed: int = 0
     submissions_advanced: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
+    # #1620: every written CIK is normalised from its payload as it is written.
+    periods_raw_upserted: int = 0
+    periods_canonical_upserted: int = 0
+    instruments_normalise_failed: int = 0
 
 
 def _load_covered_us_ciks(conn: psycopg.Connection[tuple]) -> list[str]:
@@ -3605,6 +3713,7 @@ def _run_cik_upsert(
     fundamentals_provider: SecFundamentalsProvider,
     run_id: int,
     failed: list[tuple[str, str]],
+    normalised: list[NormalizationSummary],
     known_top_accession: str | None = None,
     known_submissions: dict[str, Any] | None = None,
     new_filings: list[MasterIndexEntry] | None = None,
@@ -3628,7 +3737,10 @@ def _run_cik_upsert(
 
     Returns the number of fact rows upserted on success (``int >= 0``)
     or ``None`` on skip or failure. Failures additionally append
-    ``(cik, ExceptionName)`` to ``failed``; skips do not.
+    ``(cik, ExceptionName)`` to ``failed``; skips do not. A committed
+    write appends its normalisation summary to ``normalised``: the
+    instrument is normalised from the fetched payload in the same
+    transaction (#1620), since raw keeps only the retention window.
 
     All writes for one CIK happen inside one ``with conn.transaction()``
     block so on exception the facts upsert AND both watermark writes
@@ -3724,14 +3836,11 @@ def _run_cik_upsert(
             catalog_entries = []
         upserted_in_tx = 0
 
+        normalised_in_tx: NormalizationSummary | None = None
         with conn.transaction():
             if facts:
-                upserted, _skipped = upsert_facts_for_instrument(
-                    conn,
-                    instrument_id=instrument_id,
-                    facts=facts,
-                    ingestion_run_id=run_id,
-                    complete_payload=True,
+                upserted, _skipped, normalised_in_tx = store_and_normalise_payload(
+                    conn, instrument_id=instrument_id, facts=facts, ingestion_run_id=run_id
                 )
                 upserted_in_tx = upserted
             if catalog_entries:
@@ -3794,6 +3903,8 @@ def _run_cik_upsert(
         # upserts with it and the timing log must report 0 (not the
         # count that was never actually committed).
         facts_upserted = upserted_in_tx
+        if normalised_in_tx is not None:
+            normalised.append(normalised_in_tx)
         outcome = "success"
         return facts_upserted
     except Exception as exc:
@@ -3951,6 +4062,7 @@ def execute_refresh(
     submissions_advanced = 0
     facts_upserted_total = 0
     failed: list[tuple[str, str]] = []
+    normalised: list[NormalizationSummary] = []
     done = 0
     catastrophic_error: str | None = None
 
@@ -3976,6 +4088,7 @@ def execute_refresh(
                 fundamentals_provider=fundamentals_provider,
                 run_id=run_id,
                 failed=failed,
+                normalised=normalised,
             )
             if upserted is not None:
                 seeded += 1
@@ -3991,6 +4104,7 @@ def execute_refresh(
                 fundamentals_provider=fundamentals_provider,
                 run_id=run_id,
                 failed=failed,
+                normalised=normalised,
                 known_top_accession=top_accession,
                 known_submissions=plan.submissions_by_cik.get(cik),
                 new_filings=plan.new_filings_by_cik.get(cik),
@@ -4195,4 +4309,7 @@ def execute_refresh(
         refreshed=refreshed,
         submissions_advanced=submissions_advanced,
         failed=failed,
+        periods_raw_upserted=sum(n.periods_raw_upserted for n in normalised),
+        periods_canonical_upserted=sum(n.periods_canonical_upserted for n in normalised),
+        instruments_normalise_failed=sum(n.instruments_failed for n in normalised),
     )

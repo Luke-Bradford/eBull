@@ -2,7 +2,8 @@
 
 Status: executed on dev 2026-09-17. #3117 priority 4. **Re-measured 2026-11-30: the
 compaction did not hold. See the next section, which supersedes the September verdict's
-"steady state" argument.**
+"steady state" argument. Fixed in the same PR: refreshes now store only the retention
+window and normalise from the payload.**
 
 ## 2026-11-30 re-measurement: the space came back, and why
 
@@ -26,10 +27,8 @@ deleted **26,341,799** (98.5%). The old-period partitions show 9,359,319 inserts
 those partitions, so another one-off `VACUUM FULL` would regrow the same way. **Do not
 re-run `--apply` as a fix.**
 
-The loop cannot simply be cut. Normalisation rebuilds periods from whatever
-`financial_facts_raw` holds, so it needs the full payload present. `refill_and_normalise`
-(`app/services/dps_inline_scale_scan.py`) takes the sweep's lock between upsert and
-normalise for exactly that reason.
+The loop could not simply be cut. Normalisation rebuilt periods from whatever
+`financial_facts_raw` held, so it needed the full payload present.
 
 ### Full-population A/B: deriving from the window changes periods
 
@@ -51,8 +50,10 @@ against the SQL sweep).
 | full-history periods missing inside the window's span | 44,480 | 28,494 |
 | instruments with a value difference | 3,308 | 2,957 |
 
-Reproduce with `PYTHONPATH=. uv run python scripts/ab_1620_ingest_window.py
-[--keep-10k N --keep-10q N]`.
+Measured with the script at commit 0cab645. Reproduce today with
+`PYTHONPATH=. uv run python scripts/ab_1620_ingest_window.py --arm-b window
+[--keep-10k N --keep-10q N]` (the row counts move slightly: the script now dedupes rows
+and rounds `val` as the upsert does).
 
 Examples of differences: FY balance-sheet values (`total_assets`, `cash`,
 `long_term_debt`) present in arm A and missing in arm B, and an FY row whose
@@ -61,24 +62,84 @@ differences. The derivation reads across the whole filing history, so **no finit
 window reproduces it**. Skipping evicted accessions at ingest would overwrite good
 canonical rows on the next normalisation. That design is refuted at two widths.
 
-### What would fix it
+### The fix: store the window, normalise from the payload
 
-Normalise from the fetched payload in memory, and store only the retention window in
-`financial_facts_raw`. Every caller except one already holds the payload
-(`daily_financial_facts`, `force_refresh`, `refill_and_normalise`, bulk ingest). The
-derivation-only bootstrap run (`app/services/fundamentals/bootstrap.py`) reads raw as
-it stands. This is a change to the corpus-critical normaliser, so it needs its own plan
-and full-population A/B. Expected saving: the churn's free space (3,423.0 MiB
-reclaimable today) plus about 26M row writes and deletes per ten weeks, with their WAL.
+Every caller that fetches a companyfacts payload now goes through
+`store_and_normalise_payload` (`app/services/fundamentals/__init__.py`):
 
-### A defect found on the way
+- `upsert_facts_for_instrument(..., retention_window=True)` skips facts in accessions the
+  sweep would delete. It ranks the payload's accessions together with the ones raw already
+  holds, with `accessions_outside_retention`, the Python twin of the sweep's SQL. The next
+  sweep finds nothing of that write to delete. Forms the sweep does not touch (8-K, 20-F,
+  DEF 14A, ...) are stored as before.
+- `normalize_financial_periods(..., payloads={iid: facts})` derives that instrument from
+  the payload in memory (`fact_rows_from_payload`: the rows raw would have returned, with
+  the same identity dedupe, `val` scale, row filter and order). An empty payload falls
+  back to raw.
 
-Canonical values for in-window periods depend on **when** normalisation ran. After an
-ingest it derives from the full payload. After the sweep, for example in the bootstrap
-derivation-only run, it derives from the window, which this A/B shows differs for 3,308
-instruments. Evidence: GME's `financial_periods_raw` holds 14 rows against 87 canonical
-rows. `financial_periods_raw` reaches further back than the raw facts for 3,258 of 4,927
-instruments, so most were last normalised straight after an ingest.
+Callers moved: `daily_financial_facts` (each CIK is normalised inside its own write
+transaction; the job's second pass over raw is gone), `refresh_financial_facts` (so
+force-refresh and `scripts/backfill_company_facts.py`, whose universe re-normalise from
+raw is removed), the #3947 refill (`refill_and_normalise`), and #3947 discovery (stores the
+window; it never normalised).
+
+**Not moved: the bulk archive ingest** (`sec_companyfacts_ingest`). It runs once per
+install, and the bootstrap's derivation-only stage (`fundamentals_sync_bootstrap`)
+normalises from raw after it, so it must still find the whole payload there. The sweep
+trims it the next morning. That stage, and the one-off backfill scripts that call
+`normalize_financial_periods` without a payload, still derive from whatever raw holds, so
+re-running them after a sweep derives from the window (the defect below).
+
+The sweep stays as the backstop. No schema change and no migration. Rollback is reverting
+the code: refreshes write the whole payload again and the sweep deletes it, as before.
+
+### Full-population A/B: normalising from the payload
+
+`scripts/ab_1620_ingest_window.py` (default `--arm-b payload`), dev, 2026-11-30, read-only.
+Arm A rebuilds what normalisation read before the fix: each instrument's stored raw rows
+with the payload upserted over them by the upsert's own rule (a stored row is rewritten
+only when `val` or `frame` changed; stored rows the payload lacks stay). Arm B is
+`fact_rows_from_payload`, what it reads now. Both derive with `_derive_periods_from_facts`.
+
+| | |
+| --- | ---: |
+| CIKs / instruments | 5,393 / 5,440 |
+| fact rows, arm A / arm B | 18,571,533 / 18,559,639 |
+| stored raw rows the payload lacks | 15,322 |
+| stored rows with stale metadata | 2 |
+| periods both arms derive | 240,685 |
+| … differing in value | **88** (0.04%), in 31 instruments |
+| … of those, in an instrument whose raw holds rows the payload lacks | 68 |
+| periods only arm A derives | 163 |
+| periods only arm B derives | 0 |
+
+Where the differences come from:
+
+- **Raw holds rows the payload lacks (68 of 88).** Example: instrument 1051375 (CIK
+  0000813828). Its raw holds 1,541 rows from other filers' accessions (prefixes
+  0001493152-26, 0001193125-26 and others, filed 2025-08 to 2026-11, in thousands where the
+  issuer reports in millions); the CIK's own payload ends at 2025-07-31. Arm A mixes them
+  into the issuer's periods (FY2024 revenue 4,527,879 against 29,213,000,000). Arm B, from
+  the CIK's own payload, is the correct value. The 163 arm-A-only periods are of this kind
+  too: periods only the foreign rows derive.
+- **Tie order (confirmed for 1 of the other 20).** The raw read orders on
+  `(period_end, concept)` only, so rows tied on both come back in heap order, and the
+  derivation is sensitive to that order for some instruments. Example: instrument 1685
+  (CIK 0000040729): identical row sets in both arms, FY2021 derived with a different
+  `period_end_date`. That is the existing normaliser's non-determinism, not something the
+  fix adds. The script now counts it per run (`both_differ_value_same_rows_tie_order`, and
+  `instruments_tie_order_sensitive` by re-deriving arm B with the ties reversed); the
+  remaining 19 are attributed by the next full run.
+
+### Post-deploy steps (dev)
+
+1. Deploy and let one daily cycle run. Expect `financial_facts_retention_sweep`'s
+   `row_count` near 0 and `sec_edgar` ingestion `rows_upserted` near the window's size,
+   not the payload's.
+2. Then run `scripts/audit_1620_facts_footprint.py --apply` once (headroom: the largest
+   partition, about 211 MiB; ACCESS EXCLUSIVE for up to about 2 s per partition).
+3. A week later run `--plan`. Expected: 0 partitions selected. More than 5 partitions or
+   500 MiB means the loop is back.
 
 ### Levers re-checked
 

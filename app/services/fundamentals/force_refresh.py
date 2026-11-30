@@ -15,7 +15,7 @@ filing. Data treatment is unchanged from the daily path (settled
 Commit discipline (psycopg3 savepoint != commit): the resolver SELECT
 opens an implicit read transaction; we ``commit()`` it before any
 HTTP-backed work so the ``with conn.transaction()`` blocks inside
-``refresh_financial_facts`` / ``normalize_financial_periods`` run as
+``refresh_financial_facts`` (which also normalises, #1620) run as
 top-level transactions, not savepoints under one multi-minute outer tx
 that would leave the session idle-in-transaction and roll back the whole
 cohort on a late failure. Same pattern the per-CIK daily path uses.
@@ -33,7 +33,6 @@ from app.providers.implementations.sec_fundamentals import SecFundamentalsProvid
 from app.services.fundamentals import (
     FactsRefreshSummary,
     NormalizationSummary,
-    normalize_financial_periods,
     refresh_financial_facts,
 )
 
@@ -155,13 +154,10 @@ def run_force_refresh(
         triples = [(r.symbol, r.instrument_id, r.cik) for r in fetched]
         with SecFundamentalsProvider(user_agent=settings.sec_user_agent) as provider:
             facts = refresh_financial_facts(provider, conn, triples)
-        # Separate the fetch phase from normalization so the per-
-        # instrument transactions inside normalize are top-level.
         conn.commit()
-        # Normalize all fetched ids regardless of per-fetch outcome:
-        # idempotent — a fetch-failed instrument re-derives from its
-        # existing raw store (no corruption, no new data).
-        periods = normalize_financial_periods(conn, [r.instrument_id for r in fetched])
-        conn.commit()
+        # #1620: the refresh normalised each fetched instrument from its payload. A fetch-failed
+        # instrument is left as it was: raw holds only the retention window, so re-deriving from
+        # it would lose periods the payload carried.
+        periods = facts.periods
 
     return ForceRefreshResult(resolved=resolved, fetched=fetched, missing=missing, facts=facts, periods=periods)

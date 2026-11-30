@@ -1,8 +1,9 @@
 """Pure tests for the ingest-side retention window (#1620).
 
 ``accessions_outside_retention`` must pick exactly the accessions the SQL sweep
-(``financial_facts_retention._DELETE_SQL``) would delete, so ingest can skip them
-instead of writing rows the 02:45 sweep deletes again. The DB-side parity check
+(``financial_facts_retention._DELETE_SQL``) would delete, so
+``upsert_facts_for_instrument(retention_window=True)`` skips them instead of writing rows
+the 02:45 sweep deletes again. The DB-side parity check
 against the real SQL lives in ``tests/test_financial_facts_retention.py``.
 """
 

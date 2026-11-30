@@ -108,9 +108,9 @@ def accessions_outside_retention(
     """Return the accessions :data:`_DELETE_SQL` would delete, from one instrument's
     ``(accession_number, form_type, filed_date)`` rows (#1620).
 
-    Ingest uses it to skip accessions the sweep would delete again, ending a
-    write-then-delete loop (measured in
-    ``docs/proposals/infra/2026-09-17-1620-facts-raw-footprint.md``). It mirrors the SQL rule exactly:
+    ``upsert_facts_for_instrument(retention_window=True)`` uses it to skip accessions the
+    sweep would delete again, ending a write-then-delete loop (measured in the #1620
+    proposal under ``docs/proposals/infra/``). It mirrors the SQL rule exactly:
     only rows of a swept form rank an accession; an accession takes its latest
     ``filed_date`` and the text-MAX of its families, so a mixed accession ranks as
     ``QUARTERLY``; ties break on accession descending; an evicted accession goes whole.

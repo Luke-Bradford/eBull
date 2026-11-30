@@ -5276,37 +5276,17 @@ def daily_financial_facts() -> None:
                     len(outcome.failed),
                 )
 
-            touched_ciks = list(plan.seeds) + [cik for cik, _ in plan.refreshes]
-            if outcome.seeded + outcome.refreshed > 0 and touched_ciks:
-                # Phase 2: normalization for CIKs we actually touched this run.
-                from app.services.fundamentals import normalize_financial_periods
-
-                cur = conn.execute(
-                    """
-                    SELECT i.instrument_id
-                    FROM instruments i
-                    JOIN external_identifiers ei
-                        ON ei.instrument_id = i.instrument_id
-                        AND ei.provider = 'sec'
-                        AND ei.identifier_type = 'cik'
-                        AND ei.identifier_value = ANY(%s)
-                        AND ei.is_primary = TRUE
-                    WHERE i.is_tradable = TRUE
-                    """,
-                    (touched_ciks,),
+            if outcome.seeded + outcome.refreshed > 0:
+                # #1620: each written CIK was normalised from its fetched payload in its own
+                # transaction. Raw keeps only the retention window, so a separate pass over raw
+                # here would lose the periods the payload carried.
+                logger.info(
+                    "Normalization: %d raw periods, %d canonical, %d instruments failed",
+                    outcome.periods_raw_upserted,
+                    outcome.periods_canonical_upserted,
+                    outcome.instruments_normalise_failed,
                 )
-                instrument_ids = [row[0] for row in cur.fetchall()]
-                if instrument_ids:
-                    norm_summary = normalize_financial_periods(conn, instrument_ids)
-                    logger.info(
-                        "Normalization: %d instruments, %d raw periods, %d canonical",
-                        norm_summary.instruments_processed,
-                        norm_summary.periods_raw_upserted,
-                        norm_summary.periods_canonical_upserted,
-                    )
-                    tracker.row_count = outcome.seeded + outcome.refreshed + norm_summary.periods_canonical_upserted
-                else:
-                    tracker.row_count = outcome.seeded + outcome.refreshed
+                tracker.row_count = outcome.seeded + outcome.refreshed + outcome.periods_canonical_upserted
             else:
                 # No facts written this run. Submissions-only advances are
                 # watermark bookkeeping, not data ingestion — excluded from
