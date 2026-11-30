@@ -9,6 +9,7 @@ the full payload in memory, so financial history is not cut to the window.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -27,6 +28,7 @@ from app.services.fundamentals import (
     NormaliseFailed,
     RefreshPlan,
     execute_refresh,
+    force_refresh,
     refresh_financial_facts,
     start_ingestion_run,
     store_and_normalise_payload,
@@ -259,22 +261,50 @@ def test_daily_refresh_reports_a_failed_normalisation_and_keeps_nothing(
     )
 
     assert outcome.seeded == 0
-    assert [cik for cik, _ in outcome.failed] == [_CIK]
+    assert outcome.failed == [(_CIK, "NormaliseFailed")]
     assert _raw_accessions(ebull_test_conn) == set()
 
 
 def test_force_refresh_path_counts_a_failed_normalisation_as_a_failed_symbol(
-    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch
+    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _seed(ebull_test_conn)
     _fail_canonical_merge(monkeypatch)
-    summary = refresh_financial_facts(
-        cast(SecFundamentalsProvider, _Facts()), ebull_test_conn, [("PAY", _IID, _CIK)], fetch_workers=1
-    )
+    with caplog.at_level(logging.WARNING, logger="app.services.fundamentals"):
+        summary = refresh_financial_facts(
+            cast(SecFundamentalsProvider, _Facts()), ebull_test_conn, [("PAY", _IID, _CIK)], fetch_workers=1
+        )
     ebull_test_conn.commit()
 
     assert summary.symbols_failed == 1
+    assert "SEC facts for PAY: normalisation failed; write rolled back" in caplog.messages
     assert _raw_accessions(ebull_test_conn) == set()
+
+
+class _ProviderContext(_Facts):
+    def __init__(self, *, user_agent: str) -> None:
+        pass
+
+    def __enter__(self) -> _ProviderContext:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+@pytest.mark.parametrize("normalisation_fails", [False, True])
+def test_force_refresh_summary_covers_every_fetched_instrument(
+    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch, normalisation_fails: bool
+) -> None:
+    _seed(ebull_test_conn)
+    monkeypatch.setattr(force_refresh, "SecFundamentalsProvider", _ProviderContext)
+    if normalisation_fails:
+        _fail_canonical_merge(monkeypatch)
+
+    result = force_refresh.run_force_refresh(ebull_test_conn, ["PAY"])
+
+    assert result.periods.instruments_processed == 1
+    assert result.periods.instruments_failed == (1 if normalisation_fails else 0)
 
 
 def test_a_changed_filed_date_is_rewritten_so_raw_ranks_as_the_payload_does(

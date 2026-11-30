@@ -24,7 +24,7 @@ cohort on a late failure. Same pattern the per-CIK daily path uses.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import psycopg
 
@@ -155,9 +155,11 @@ def run_force_refresh(
         with SecFundamentalsProvider(user_agent=settings.sec_user_agent) as provider:
             facts = refresh_financial_facts(provider, conn, triples)
         conn.commit()
-        # #1620: the refresh normalised each fetched instrument from its payload. A fetch-failed
-        # instrument is left as it was: raw holds only the retention window, so re-deriving from
-        # it would lose periods the payload carried.
-        periods = facts.periods
+        # #1620: the refresh normalised each fetched instrument from its payload. A failed
+        # instrument (fetch, write or normalisation) is left as it was: raw holds only the
+        # retention window, so re-deriving from it would lose periods the payload carried. The
+        # summary still covers every fetched id, as before: processed = sent to normalisation,
+        # failed = the symbols the refresh reports failed.
+        periods = replace(facts.periods, instruments_processed=len(fetched), instruments_failed=facts.symbols_failed)
 
     return ForceRefreshResult(resolved=resolved, fetched=fetched, missing=missing, facts=facts, periods=periods)

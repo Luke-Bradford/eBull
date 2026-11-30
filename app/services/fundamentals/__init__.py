@@ -689,6 +689,10 @@ def refresh_financial_facts(
                     skipped,
                     len(catalog_entries),
                 )
+        except NormaliseFailed:
+            # #1620: the transaction rolled the window write back; the normaliser logged the traceback.
+            failed += 1
+            logger.warning("SEC facts for %s: normalisation failed; write rolled back", symbol)
         except Exception:
             failed += 1
             logger.exception("Failed to upsert SEC facts for %s", symbol)
@@ -3920,6 +3924,17 @@ def _run_cik_upsert(
             normalised.append(normalised_in_tx)
         outcome = "success"
         return facts_upserted
+    except NormaliseFailed as exc:
+        # #1620: the transaction rolled back the window write and both watermarks, so the next run
+        # fetches this CIK again. The normaliser already logged the traceback.
+        try:
+            conn.rollback()
+        except psycopg.Error:
+            logger.debug("rollback suppressed after normalisation failure", exc_info=True)
+        failed.append((cik, type(exc).__name__))
+        logger.warning("sec_incremental: normalisation failed for cik=%s; write rolled back for retry", cik)
+        outcome = f"error_{type(exc).__name__}"
+        return None
     except Exception as exc:
         # ``with conn.transaction()`` already rolled back on exception;
         # the explicit rollback here covers the pre-transaction path

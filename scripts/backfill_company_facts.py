@@ -159,7 +159,17 @@ def main(argv: list[str] | None = None) -> int:
             "prefix."
         ),
     )
+    parser.add_argument(
+        "--skip-normalize",
+        action="store_true",
+        help="No effect since #1620: each instrument is normalised from its payload as it is stored.",
+    )
     args = parser.parse_args(argv)
+    if args.skip_normalize:
+        logger.warning(
+            "backfill_company_facts: --skip-normalize has no effect since #1620; each instrument is "
+            "normalised from its fetched payload as it is stored"
+        )
 
     with psycopg.connect(settings.database_url) as conn:
         cohort = select_cohort(conn, start_from=args.start_from, limit=args.limit)
