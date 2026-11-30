@@ -1077,8 +1077,12 @@ def sync_def14a(
             f"""
             SELECT d14.instrument_id, d14.accession_number, d14.holder_name,
                    d14.holder_role, d14.shares, d14.percent_of_class,
-                   d14.as_of_date, d14.fetched_at
+                   d14.as_of_date, d14.fetched_at, fe.filing_date
             FROM def14a_beneficial_holdings d14
+            LEFT JOIN LATERAL (
+                SELECT MIN(filing_date) AS filing_date FROM filing_events
+                WHERE provider = 'sec' AND provider_filing_id = d14.accession_number
+            ) fe ON TRUE
             {where}
             {limit_sql}
             """,
@@ -1090,7 +1094,9 @@ def sync_def14a(
     for row in rows:
         summary.rows_scanned += 1
         iid = int(row["instrument_id"])
-        as_of = row["as_of_date"] or row["fetched_at"].date()
+        # Same fallback as the live writer (#3937): the filing date, not the
+        # ingest date, when the proxy states no Item 403 "as of" date.
+        as_of = row["as_of_date"] or row["filing_date"] or row["fetched_at"].date()
         # ESOP rows route to ownership_esop_observations, NOT the
         # general def14a observations path. The legacy ingest before
         # #843 tagged ESOP rows with the section-context role

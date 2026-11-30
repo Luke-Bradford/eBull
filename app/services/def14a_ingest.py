@@ -1226,6 +1226,35 @@ def _ingest_single_accession(
     )
 
 
+def _def14a_period_end_fallback(
+    conn: psycopg.Connection[Any],
+    *,
+    accession_number: str,
+    fetched_at: datetime,
+) -> date:
+    """``period_end`` for a DEF 14A whose Item 403 "as of" date was not parsed (#3937).
+
+    Item 403 states ownership "as of the most recent practicable date"; when
+    that date is unknown, the latest date the table can be true of is the
+    filing date. Uses ``filing_events.filing_date`` for the accession, and the
+    fetch date only when no filing event exists. A wall-clock fallback alone
+    re-dated the observations on every rewash. Share-class siblings carry the
+    same accession and filing date, so ``MIN`` just collapses them.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT MIN(filing_date) FROM filing_events
+            WHERE provider = 'sec' AND provider_filing_id = %s
+            """,
+            (accession_number,),
+        )
+        row = cur.fetchone()
+    if row is not None and row[0] is not None:
+        return row[0]
+    return fetched_at.date()
+
+
 def _record_def14a_observations_for_filing(
     conn: psycopg.Connection[Any],
     *,
@@ -1244,13 +1273,13 @@ def _record_def14a_observations_for_filing(
         and the legacy batch query enforces).
       - ``ownership_nature``: pinned to ``'beneficial'`` (DEF 14A's
         canonical table reports beneficial ownership per Rule 13d-3).
-      - ``period_end``: ``as_of_date`` when present, else falls back
-        to ``fetched_at.date()`` — matches the legacy
-        ``sync_def14a`` rule (``as_of_date OR fetched_at.date()``).
-        Codex pre-push review flagged this divergence — period_end
-        is part of the DEF 14A observation conflict key, so any
-        difference between legacy + inline produces a different
-        observation identity.
+      - ``period_end``: ``as_of_date`` when present, else the
+        accession's ``filing_events.filing_date``, else
+        ``fetched_at.date()`` (#3937, see
+        ``_def14a_period_end_fallback``) — matches the legacy
+        ``sync_def14a`` rule. period_end is part of the DEF 14A
+        observation conflict key, so any difference between legacy
+        + inline produces a different observation identity.
       - ``filed_at``: ``fetched_at`` from the row we just wrote (the
         column default is ``NOW()`` so this is current-transaction
         wall clock). Same value the legacy batch would have read.
@@ -1262,10 +1291,12 @@ def _record_def14a_observations_for_filing(
     fetched_at = datetime.now(tz=UTC)
     # Match legacy sync_def14a:
     #   filed_at = row.fetched_at OR (as_of midnight UTC fallback)
-    #   period_end = as_of_date OR row.fetched_at.date()
+    #   period_end = as_of_date OR filing_events.filing_date OR row.fetched_at.date()
     # Inline path: ``fetched_at`` is current wall-clock (the typed
     # row we just wrote has the same value via column default).
-    period_end: date = as_of_date or fetched_at.date()
+    period_end: date = as_of_date or _def14a_period_end_fallback(
+        conn, accession_number=accession_number, fetched_at=fetched_at
+    )
     filed_at = fetched_at
     run_id = uuid4()
 
@@ -1371,7 +1402,9 @@ def _record_esop_observations_for_filing(
     against the same provenance.
     """
     fetched_at = datetime.now(tz=UTC)
-    period_end: date = as_of_date or fetched_at.date()
+    period_end: date = as_of_date or _def14a_period_end_fallback(
+        conn, accession_number=accession_number, fetched_at=fetched_at
+    )
     filed_at = fetched_at
     run_id = uuid4()
 
