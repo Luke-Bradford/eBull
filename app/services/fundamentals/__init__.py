@@ -931,6 +931,8 @@ class PeriodRow:
     # #3947 A3 — the facts a ``dps_declared`` value was computed from (selected fact, YTD resolver inputs, or a
     # derived Q4's FY and Q1–Q3 leaves). Not persisted.
     dps_leaves: tuple[FactRow, ...] = field(default=(), compare=False, repr=False)
+    # #3914 — the fact that filled each non-DPS column, for the FY-basis Q4 derivation. Not persisted.
+    leaves: dict[str, FactRow] = field(default_factory=dict, compare=False, repr=False)
 
 
 def _months_between(start: date | None, end: date) -> int | None:
@@ -1661,8 +1663,48 @@ def _build_period_row(
             row.dps_leaves = (fact,)
         else:
             setattr(row, col_name, fact.val)
+            row.leaves[col_name] = fact
         col_priority[col_name] = priority
     return row
+
+
+def _q4_on_fy_basis(fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: date) -> Decimal | None:
+    """#3914 — a fiscal Q4 flow value on the basis of the filing that reported the FY value; None when it has none.
+
+    Source rule: interim statements report the year to date (17 CFR 210.10-01(c)), so the fourth quarter is the
+    year less its first nine months, the same de-cumulation :func:`_resolve_flow_leaves` applies to Q2 and Q3. Both
+    operands must share one basis: a 10-K's FY restated (a reverse merger, an error correction) minus the quarters as
+    first filed puts the restatement of the earlier quarters into Q4. In order:
+
+    1. the quarter-length fact ending at the FY end in the FY fact's own accession (the 10-K's own Q4);
+    2. FY minus the nine-month fact of the same concept, unit and start, filed with or before the FY fact (its own
+       accession first, then the latest filed): a later filing may recast the nine months on a basis the FY lacks.
+       Another filing's nine months count only when filed on or after ``quarters_filed``, the latest filing of the
+       Q1–Q3 rows inside the FY: a 10-Q/A filed after it amends the quarters that nine-month figure was built on.
+    """
+    lo, hi = _FLOW_DURATION_DAYS["Q4"]
+    same = [f for f in facts if f.concept == fy_fact.concept and f.unit == fy_fact.unit and f.period_start is not None]
+    own = [
+        f
+        for f in same
+        if f.accession_number == fy_fact.accession_number
+        and f.period_end == fy_fact.period_end
+        and lo <= (f.period_end - f.period_start).days <= hi  # type: ignore[operator]
+    ]
+    if own:
+        return own[0].val
+    nine = [
+        f
+        for f in same
+        if f.period_start == fy_fact.period_start
+        and lo <= (fy_fact.period_end - f.period_end).days <= hi
+        and f.filed_date <= fy_fact.filed_date
+        and (f.accession_number == fy_fact.accession_number or f.filed_date >= quarters_filed)
+    ]
+    if not nine:
+        return None
+    best = max(nine, key=lambda f: (f.accession_number == fy_fact.accession_number, f.filed_date, f.accession_number))
+    return fy_fact.val - best.val
 
 
 def _derive_periods_from_facts(
@@ -2024,14 +2066,29 @@ def _derive_periods_from_facts(
             balance_sheet_presented=fy_row.balance_sheet_presented,
         )
 
-        # Derive flow columns: Q4 = FY - Q1 - Q2 - Q3
-        # Only derive when FY AND all three quarters have the column (missing → skip, not zero).
+        # A quarter row ending after the FY is another year's, mis-stamped (#3914: ORCL, CECO): it says nothing of
+        # this year's nine months.
+        quarters_filed = max(
+            (q.filed_date or date.min for q in (q1, q2, q3) if q.period_end_date < q4_end), default=date.min
+        )
+        # Derive flow columns: Q4 on the FY filing's own basis (#3914, _q4_on_fy_basis), else Q4 = FY - Q1 - Q2 - Q3.
+        # Per-share columns keep FY - ΣQ: their nine-month figure is not additive, and the DPS gate reads that identity.
+        # The fallback derives only when FY AND all three quarters have the column (missing → skip, not zero).
         # EPS is included: while EPS isn't perfectly additive across periods with
         # changing share counts, the subtraction approximation (< 5% error typically)
         # is far better than assigning FY EPS to Q4 (which would cause TTM = Q1+Q2+Q3+FY).
         for col in _FLOW_COLUMNS:
             fy_val = getattr(fy_row, col)
             if fy_val is None:
+                continue
+            fy_leaf = fy_row.leaves.get(col)
+            on_basis = (
+                _q4_on_fy_basis(fy_leaf, facts, quarters_filed)
+                if fy_leaf is not None and col not in _PER_SHARE_COLUMNS
+                else None
+            )
+            if on_basis is not None:
+                setattr(q4, col, on_basis)
                 continue
             q1_val = getattr(q1, col)
             q2_val = getattr(q2, col)

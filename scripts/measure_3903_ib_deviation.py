@@ -8,10 +8,11 @@ else the consolidated one, and an unfiled DO or XI counts as zero. That last ste
 witness rules (``app/services/factor_panel.py`` ``companion``), stated, not hidden.
 
 Facts come from the local SEC ``companyfacts.zip`` (path, size and SHA-256 printed). For each complete-TTM row of
-``instrument_valuation`` with a positive ``market_cap_live``, the four window quarters are sql/220's. A quarter's value
-for a concept is the latest-filed fact ending on the quarter's ``period_end_date`` with a duration of 80–100 days;
-else, for a quarter whose FY fact (350–380 days) ends there, FY minus the latest-filed 9-month fact (260–285 days)
-sharing the FY start. A quarter with neither is unresolved for that concept.
+``instrument_valuation`` with a positive ``market_cap_live``, the four window quarters are sql/220's. Only periodic
+reports count (``FUNDAMENTALS_FORMS``; #3914). A quarter's value for a concept is the latest-filed fact ending on the
+quarter's ``period_end_date`` with a duration of 80–100 days; else, for a quarter whose FY fact (350–380 days) ends
+there, FY minus the latest-filed 9-month fact (260–285 days) sharing the FY start. A quarter with neither is unresolved
+for that concept.
 
 Validation first: the same rule applied to ``NetIncomeLoss`` is compared with the stored quarterly ``net_income``.
 
@@ -38,6 +39,7 @@ from psycopg.rows import dict_row
 
 from app.config import settings
 from app.security.master_key import resolve_data_dir
+from app.services.fundamentals import FUNDAMENTALS_FORMS
 
 NI = "NetIncomeLoss"
 IB = "IncomeLossFromContinuingOperations"
@@ -81,7 +83,10 @@ def _latest(facts: list[dict[str, Any]]) -> Decimal | None:
 
 def quarter_value(facts: list[dict[str, Any]], end: date) -> Decimal | None:
     e = end.isoformat()
-    durational = [f for f in facts if f.get("start") and f["end"] == e]
+    # #3914: periodic reports only. A DEF 14A pay-versus-performance table tags NetIncomeLoss too, sometimes in
+    # thousands, and as the latest-filed fact it would win; normalisation never reads it (it carries no fiscal period).
+    periodic = [f for f in facts if f.get("form") in FUNDAMENTALS_FORMS]
+    durational = [f for f in periodic if f.get("start") and f["end"] == e]
     q = _latest([f for f in durational if 80 <= _days(f) <= 100])
     if q is not None:
         return q
@@ -89,7 +94,7 @@ def quarter_value(facts: list[dict[str, Any]], end: date) -> Decimal | None:
     if not fy:
         return None
     fy_latest = max(fy, key=lambda f: (f["filed"], f["accn"]))
-    nine = _latest([f for f in facts if f.get("start") == fy_latest["start"] and 260 <= _days(f) <= 285])
+    nine = _latest([f for f in periodic if f.get("start") == fy_latest["start"] and 260 <= _days(f) <= 285])
     return None if nine is None else Decimal(str(fy_latest["val"])) - nine
 
 
