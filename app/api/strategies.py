@@ -2590,7 +2590,7 @@ def get_strategy_overview(
     # would average two arithmetics into one rate (#2670's lesson).
     fire_rate_by_strategy = load_fire_rate(conn, versions=scan_version_values)
     # Scan basis: a decision context hangs off `strategy_signals`.
-    decision_counts = load_decision_context_counts(conn, versions=scan_version_values)
+    decision_counts = load_decision_context_counts(conn, versions=scan_versions)
     # ⚠⚠ THE DEPLOYMENT VERSIONS STAY IN THE FILTER. The per-strategy card
     # below still pools owned P&L over every deployed version, including retired
     # ones. Dropping them would not raise: a missing key defaults to

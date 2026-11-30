@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from app.services.strategy_cohort_report import UNPOOLED_KEY, CohortKey, CohortStability
+from app.services.strategy_cohort_report import UNPOOLED_KEY, CohortKey, CohortStability, StabilityRefusal
 from app.services.strategy_operating_domain import (
     AbstentionCondition,
     DecisionContextCounts,
@@ -18,8 +18,8 @@ _NO_CONTEXTS = DecisionContextCounts(eligible=0, refused=0, conditions=())
 
 
 def _stability(key: CohortKey, *, stable: bool) -> CohortStability:
-    refusals = () if stable else ("cohort_not_economically_positive_in_every_window",)
-    return CohortStability(key=key, stable=stable, window_count=3, refusals=refusals)  # type: ignore[arg-type]
+    refusals: tuple[StabilityRefusal, ...] = () if stable else ("cohort_not_economically_positive_in_every_window",)
+    return CohortStability(key=key, stable=stable, window_count=3, refusals=refusals)
 
 
 def test_no_stored_cohort_evidence_is_named_not_assumed() -> None:

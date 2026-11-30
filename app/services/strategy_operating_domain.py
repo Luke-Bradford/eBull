@@ -114,26 +114,35 @@ def derive_operating_domain(
 _COUNTS_SQL: Final = """
     SELECT strategy_id, strategy_version, candidate_verdict, refusal_reason, count(*) AS decisions
       FROM strategy_decision_contexts
-     WHERE strategy_version = ANY(%(versions)s)
+     WHERE (strategy_id, strategy_version) IN (
+               SELECT * FROM unnest(%(strategy_ids)s::text[], %(versions)s::text[])
+           )
      GROUP BY strategy_id, strategy_version, candidate_verdict, refusal_reason
 """
 
 
 def load_decision_context_counts(
-    conn: psycopg.Connection[Any], *, versions: Sequence[str]
+    conn: psycopg.Connection[Any], *, versions: Mapping[str, str]
 ) -> Mapping[tuple[str, str], DecisionContextCounts]:
     """Eligible/refused counts and abstention conditions per (strategy, version).
 
-    ``versions`` is the SCAN basis: contexts hang off ``strategy_signals``.
+    ``versions`` maps strategy id to its SCAN version (contexts hang off
+    ``strategy_signals``). Only those exact pairs are read, so a version string
+    another strategy also uses is not pulled in.
     """
     eligible: Counter[tuple[str, str]] = Counter()
     refused: Counter[tuple[str, str]] = Counter()
     reasons: dict[tuple[str, str], Counter[str]] = {}
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
-        cur.execute(_COUNTS_SQL, {"versions": list(versions)})
+        cur.execute(
+            _COUNTS_SQL,
+            {"strategy_ids": list(versions), "versions": list(versions.values())},
+        )
         for row in cur.fetchall():
             key = (str(row["strategy_id"]), str(row["strategy_version"]))
             decisions = int(row["decisions"])
+            # sql/302 CHECKs: the verdict is 'eligible' or 'refused', and
+            # refusal_reason is non-NULL exactly when the verdict is 'refused'.
             if row["candidate_verdict"] == "eligible":
                 eligible[key] += decisions
             else:

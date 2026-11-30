@@ -29,6 +29,7 @@ from app.services.position_builder import RULE_SET_VERSION as POSITION_RULE_SET_
 from app.services.research_price_structure_store import QUARANTINE_RULE_SET_VERSION
 from app.services.result_ledger import store_holdout_result, store_in_sample_result
 from app.services.strategy_decision_context import DecisionInputs, build_decision_context, store_decision_context
+from app.services.strategy_operating_domain import load_decision_context_counts
 from app.services.strategy_engine_capital import EngineCapitalObservationError
 from app.services.strategy_manifest import STRATEGY_MANIFEST
 from app.services.strategy_recent_evidence import RECENT_EVIDENCE_WINDOWS
@@ -994,3 +995,39 @@ def test_overview_reports_abstention_conditions_from_stored_decision_contexts_wi
     for key, card in after.items():
         assert card.allocation_ready == before[key].allocation_ready
         assert card.allocation_refusals == before[key].allocation_refusals
+
+
+def test_decision_context_counts_read_only_the_requested_strategy_version_pairs(
+    ebull_test_conn: psycopg.Connection[tuple],
+) -> None:
+    """#2508 review: a version string shared by another strategy is not read."""
+    instrument_id = 2_508_102
+    ebull_test_conn.execute(
+        """
+        INSERT INTO instruments (
+            instrument_id, symbol, company_name, exchange, currency, sector,
+            is_tradable, instrument_type_id, first_seen_at, last_seen_at
+        ) VALUES (%s, 'DOM2508B', 'Domain Test B', '4', 'USD', '8', TRUE, 5, NOW(), NOW())
+        """,
+        (instrument_id,),
+    )
+    empty_inputs = DecisionInputs(*([None] * len(fields(DecisionInputs))))
+    for strategy_id in ("s4-volatility-compression-breakout", "s5-support-bounce"):
+        store_decision_context(
+            ebull_test_conn,
+            build_decision_context(
+                strategy_id=strategy_id,
+                strategy_version="shared-v1",
+                instrument_id=instrument_id,
+                decision_at=datetime(2026, 11, 3, 15, tzinfo=UTC),
+                signal_id=None,
+                classification=None,
+                inputs=empty_inputs,
+            ),
+        )
+    ebull_test_conn.commit()
+
+    counts = load_decision_context_counts(ebull_test_conn, versions={"s4-volatility-compression-breakout": "shared-v1"})
+
+    assert set(counts) == {("s4-volatility-compression-breakout", "shared-v1")}
+    assert counts[("s4-volatility-compression-breakout", "shared-v1")].refused == 1
