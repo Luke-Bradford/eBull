@@ -805,6 +805,10 @@ _PER_SHARE_SCALE = Decimal("0.0001")
 _EPS_SHARES_COLUMN: dict[str, str] = {"eps_basic": "shares_basic", "eps_diluted": "shares_diluted"}
 _EPS_IDENTITY_BOUND = Decimal("1e5")
 _DEI_SHARES_OUTSTANDING_CONCEPT = "EntityCommonStockSharesOutstanding"
+# #3922 — see _share_counts_contradicting_cover. Fixed by construction (no source rule exists):
+# scripts/measure_3922_shares_vs_cover.py prints the population's excess bands.
+_BALANCE_SHARES_CONCEPT = "CommonStockSharesOutstanding"
+COVER_BRACKET_EXCESS_BOUND = Decimal("0.05")
 
 # Fiscal period label -> (period_type, fiscal_quarter)
 _FP_MAP: dict[str, tuple[str, int | None]] = {
@@ -1320,6 +1324,77 @@ def _eps_facts_contradicting_identity(facts: Sequence[FactRow]) -> set[int]:
     return refuted
 
 
+def cover_bracket_excess(balance: Decimal, previous_cover: Decimal, cover: Decimal) -> Decimal:
+    """How far ``balance`` sits outside [min, max] of the two cover counts, over the nearer bound (0 inside)."""
+    lo, hi = min(previous_cover, cover), max(previous_cover, cover)
+    if balance < lo:
+        return (lo - balance) / lo
+    if balance > hi:
+        return (balance - hi) / hi
+    return Decimal(0)
+
+
+def _share_counts_contradicting_cover(facts: Sequence[FactRow]) -> set[int]:
+    """Indexes of balance-sheet share counts the issuer's own cover counts refute.
+
+    #3922 — MTD's 10-Qs tag a stale ``CommonStockSharesOutstanding`` inside
+    ``ix:hidden`` (the same 21,683,802 in four quarters), while the visible
+    statement of equity shows the cover count. companyfacts strips that
+    dimensioned visible fact, so only the stale one reaches us.
+
+    Source rule: none fixes this test, so it is fixed by construction. Shares
+    outstanding move only by issuance and buyback. A filing's balance date P
+    lies between the issuer's previous cover date (on or before P, from an
+    earlier-filed accession) and this filing's cover date, so a count that moved
+    one way sits inside the two cover counts. The filing's count at P is dropped
+    when it sits more than ``COVER_BRACKET_EXCESS_BOUND`` outside them. Getting
+    there needs gross issuance plus buyback beyond that bound inside one window.
+
+    Only the filing's own latest instant is tested, and only when the filing
+    tags another mapped fact at that date. A filing or a previous
+    cover with several cover values (share classes) keeps its count, and so
+    does a filing with no previous cover. A split between the covers widens
+    the bracket across both scales, so it never refutes.
+    """
+    covers: dict[str, set[tuple[date, Decimal]]] = defaultdict(set)
+    filed: dict[str, date] = {}
+    balances: dict[str, list[int]] = defaultdict(list)
+    # Ends at which a filing tags another mapped fact: only a count dated at such an end is tested, so dropping it
+    # never moves the period a filing's row reports.
+    other_ends: dict[str, set[date]] = defaultdict(set)
+    for i, f in enumerate(facts):
+        if f.concept in _TAG_TO_COLUMN and f.concept != _BALANCE_SHARES_CONCEPT:
+            other_ends[f.accession_number].add(f.period_end)
+        if f.unit != "shares" or f.period_start is not None:
+            continue
+        if f.concept == _DEI_SHARES_OUTSTANDING_CONCEPT:
+            covers[f.accession_number].add((f.period_end, f.val))
+            filed[f.accession_number] = f.filed_date
+        elif f.concept == _BALANCE_SHARES_CONCEPT:
+            balances[f.accession_number].append(i)
+    single = {acc: max(vals) for acc, vals in covers.items() if len({v for _, v in vals}) == 1}
+
+    refuted: set[int] = set()
+    for acc, idxs in balances.items():
+        if acc not in single:
+            continue
+        p = max(facts[i].period_end for i in idxs)
+        at_p = [i for i in idxs if facts[i].period_end == p]
+        if p not in other_ends[acc] or len({facts[i].val for i in at_p}) != 1:
+            continue
+        balance = facts[at_p[0]].val
+        _, cover = single[acc]
+        earlier = [(d, filed[a], a, v) for a, (d, v) in single.items() if (filed[a], a) < (filed[acc], acc) and d <= p]
+        if not earlier or balance <= 0 or cover <= 0:
+            continue
+        *_, previous = max(earlier)
+        if previous <= 0:
+            continue
+        if cover_bracket_excess(balance, previous, cover) > COVER_BRACKET_EXCESS_BOUND:
+            refuted.update(at_p)
+    return refuted
+
+
 @dataclass(frozen=True)
 class DpsScaleDecision:
     """How derivation reads one ``CommonStockDividendsPerShareDeclared`` fact (#3947).
@@ -1617,7 +1692,7 @@ def _derive_periods_from_facts(
     dps_values = dps_values or {}
     # Filtered once here: the YTD pool below reads ``facts`` too, not only ``grouped``.
     facts = [f for f in facts if _per_share_value_is_representable(f) and _fact_period_ended_by_filing(f)]
-    refuted = _eps_facts_contradicting_identity(facts)
+    refuted = _eps_facts_contradicting_identity(facts) | _share_counts_contradicting_cover(facts)
     facts = [f for i, f in enumerate(facts) if i not in refuted]
 
     # Group facts by (fiscal_year, fiscal_period)

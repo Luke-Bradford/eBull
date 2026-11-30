@@ -13876,3 +13876,14 @@ neighbouring container and match it.**
 - Enforced in: `app/services/sec_manifest.py::manifest_subject_admits` (called first in `record_manifest_entry`);
   `tests/test_3973_manifest_subject_admits.py`; `scripts/repair_3973_form345_filer_subjects.py` (issuer from the
   document, `tests/test_3973_form345_filer_subject_repair.py`).
+
+### A companyfacts instant can be a hidden stale tag while the visible figure is dimensioned and stripped (#3922, 2026-11-30)
+
+- First seen in: #3922. MTD's 10-Qs tag `CommonStockSharesOutstanding` 21,683,802 inside `ix:hidden` in four
+  quarters, while the visible statement of equity shows 20,036,559 on an equity-component axis. companyfacts keeps
+  only undimensioned facts, so the stale hidden value reached `financial_periods.shares_outstanding`.
+- Prevention: before trusting a companyfacts instant that disagrees with the same filing's cover or statements, open
+  the Inline XBRL document and check whether the fact is hidden and whether a dimensioned fact carries the visible
+  figure. Test a balance-sheet count against the issuer's own cover counts, not against itself.
+- Enforced in: `app/services/fundamentals/__init__.py::_share_counts_contradicting_cover`;
+  `tests/test_financial_normalization.py::TestShareCountCoverBracket3922`; `scripts/measure_3922_shares_vs_cover.py`.
