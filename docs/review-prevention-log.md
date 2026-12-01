@@ -13887,3 +13887,16 @@ neighbouring container and match it.**
   figure. Test a balance-sheet count against the issuer's own cover counts, not against itself.
 - Enforced in: `app/services/fundamentals/__init__.py::_share_counts_contradicting_cover`;
   `tests/test_financial_normalization.py::TestShareCountCoverBracket3922`; `scripts/measure_3922_shares_vs_cover.py`.
+
+### A pure cross-sectional fit must refuse duplicate keys and fail closed on non-finite values (#1660, 2026-12-01)
+
+- First seen in: #1660 review. The size-debias OLS let a repeated `instrument_id` enter the fit twice while its
+  output overwrote silently, and one NaN or out-of-float-range Decimal could raise or turn every residual into NaN.
+- Prevention: a function that fits across a cross-section refuses a repeated key before fitting, checks each
+  value is finite (`Decimal.is_finite()` before any comparison, since comparing a NaN Decimal raises) and marks
+  that row unavailable rather than letting it reach the fit. Take logs of a Decimal in Decimal (`Decimal.ln()`),
+  not through `float`. A degenerate spread gets its own reason and a tolerance, not an exact `== 0`.
+  Test the extremes it must survive: a finite Decimal beyond float range (`Decimal("1e400")`, where `float()` gives
+  inf) and exponents beyond the context's Emax (`Decimal("1e999999999")`).
+- Enforced in: `app/services/ownership_size_debias.py::size_debias_institutional_ownership`;
+  `tests/test_ownership_size_debias.py`.

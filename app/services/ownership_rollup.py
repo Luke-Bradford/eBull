@@ -6146,7 +6146,7 @@ _CATEGORY_ORDER: tuple[SliceCategory, ...] = (
 )
 
 
-_INSTITUTIONAL_CATEGORIES: frozenset[SliceCategory] = frozenset({"institutions", "etfs"})
+INSTITUTIONAL_CATEGORIES: frozenset[SliceCategory] = frozenset({"institutions", "etfs"})
 
 
 def _compute_sanity(slices: Sequence[OwnershipSlice], outstanding: Decimal) -> SanityChecks:
@@ -6166,7 +6166,7 @@ def _compute_sanity(slices: Sequence[OwnershipSlice], outstanding: Decimal) -> S
             any_pie_slice_over_100pct=False,
         )
     inst_shares = sum(
-        (s.total_shares for s in pie if s.category in _INSTITUTIONAL_CATEGORIES),
+        (s.total_shares for s in pie if s.category in INSTITUTIONAL_CATEGORIES),
         Decimal(0),
     )
     institutions_pct = inst_shares / outstanding
@@ -6564,7 +6564,7 @@ def count_additive_institutional_holders(slices: Sequence[OwnershipSlice]) -> in
     return sum(
         1
         for s in slices
-        if s.denominator_basis == "pie_wedge" and s.category in _INSTITUTIONAL_CATEGORIES
+        if s.denominator_basis == "pie_wedge" and s.category in INSTITUTIONAL_CATEGORIES
         for h in s.holders
         if h.shares >= 1
     )

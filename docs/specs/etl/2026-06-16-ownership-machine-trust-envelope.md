@@ -139,3 +139,25 @@ Pure read-path → clauses 8-12 (ETL smoke/backfill) N/A; record that. Live
 endpoint verified on dev panel (AAPL/GME/MSFT/JPM/HD) showing the envelope
 fields populate (AAPL institutions `mixed_period=true`, `distinct_quarters`
 ≥2). Codex ckpt-1 (spec) + ckpt-2 (pre-push diff).
+
+## Downstream: size-debiased institutional ownership (#1660)
+
+`app/services/ownership_size_debias.py` is the first decision-side consumer of
+`mixed_period`. Raw institutional % is size-correlated, so a ranking factor on
+the level mostly re-ranks by market cap. The module fits institutional pct
+(institutions + ETFs pie wedges, `institutional_inputs`) on ln(market cap) by
+OLS across one cross-section and returns each instrument's residual plus
+`size_debiased_available`.
+
+- **Precondition:** a `mixed_period=true` row gets no residual and stays out of
+  the fit (`unavailable_reason="mixed_period"`).
+- **Fail-closed:** fewer than `MIN_CROSS_SECTION` eligible rows
+  (`cross_section_too_small`), or ln-cap variance at float-noise level
+  (`constant_market_cap`), leaves every row unavailable. A NaN or infinite pct or
+  cap fails closed for that row alone (`non_finite_input`; a `-Infinity` cap is
+  `non_finite_input`, not `no_market_cap`, and so is a pct too large for a float). A repeated
+  `instrument_id` raises, as it would be counted twice in the fit.
+- **Source rule:** none exists for this residualisation; the method is fixed by
+  construction and frozen in `SIZE_DEBIAS_VERSION`.
+- Pure function, no engine consumer yet. Wiring it into scoring is a model
+  change and needs its own full-population A/B.
