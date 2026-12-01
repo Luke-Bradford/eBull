@@ -613,9 +613,13 @@ def sec_submissions_files_walk_job() -> None:
             bulk_dir = resolve_data_dir() / "sec" / "bulk"
             assert_c1b_preconditions(conn, bootstrap_run_id=run_id, bulk_dir=bulk_dir)
 
-    with psycopg.connect(settings.database_url) as conn:
+    # autocommit=True is load-bearing (#2273). The walk reads watermarks before
+    # its loop, so on a default connection every per-filing and per-page
+    # watermark ``transaction()`` is a SAVEPOINT and the whole walk commits once
+    # at the end: a restart loses every page, and the next run re-fetches them
+    # all instead of 304-skipping the pages whose watermark should have landed.
+    with psycopg.connect(settings.database_url, autocommit=True) as conn:
         result = walk_files_pages(conn=conn)
-        conn.commit()
     logger.info(
         "sec_submissions_files_walk: ciks=%d pages=%d filings=%d "
         "no_overflow=%d empty_sidecar=%d not_modified=%d parse_errors=%d "

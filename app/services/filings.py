@@ -563,7 +563,20 @@ def refresh_filings(
 
     provider_name: e.g. 'sec', 'companies_house'.
     identifier_type: e.g. 'cik', 'company_number'.
+
+    CONNECTION CONTRACT (#2273): ``conn`` must be autocommit, or the
+    per-instrument commit below does not exist. The identifier SELECT opens an
+    implicit transaction on a default connection, so every
+    ``with conn.transaction()`` degrades to a SAVEPOINT and nothing is durable
+    until the caller commits: a 2-12k instrument walk lost whole to a restart
+    or a bootstrap cancel. The caller owns the connection, so this only warns.
     """
+    if not conn.autocommit:
+        logger.warning(
+            "refresh_filings called on a NON-AUTOCOMMIT connection (%d instruments): per-instrument "
+            "transactions degrade to savepoints and nothing is durable until the caller commits (#2273).",
+            len(instrument_ids),
+        )
     if not instrument_ids:
         return FilingsRefreshSummary(
             instruments_attempted=0,
