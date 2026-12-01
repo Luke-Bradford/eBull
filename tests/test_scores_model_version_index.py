@@ -44,11 +44,14 @@ def test_index_leads_with_model_version_then_scored_at_desc(ebull_test_conn: psy
 
 
 def test_latest_run_max_uses_the_index(ebull_test_conn: psycopg.Connection[tuple]) -> None:
-    with ebull_test_conn.cursor() as cur:
+    # An explicit transaction scopes SET LOCAL whatever the fixture's autocommit
+    # state; force_rollback discards the setting afterwards.
+    with ebull_test_conn.transaction(force_rollback=True), ebull_test_conn.cursor() as cur:
         cur.execute("SET LOCAL enable_seqscan = off")
+        cur.execute("SHOW enable_seqscan")
+        assert cur.fetchone() == ("off",)
         cur.execute("EXPLAIN SELECT MAX(scored_at) FROM scores WHERE model_version = 'v1.5-balanced'")
         plan = "\n".join(r[0] for r in cur.fetchall())
-    ebull_test_conn.rollback()
     assert _INDEX in plan, f"latest-run MAX cannot use {_INDEX}; planner chose:\n{plan}"
     conds = [line.strip() for line in plan.splitlines() if line.strip().startswith("Index Cond:")]
     assert any("model_version" in cond for cond in conds), plan
