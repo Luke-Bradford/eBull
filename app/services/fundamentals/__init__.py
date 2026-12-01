@@ -37,7 +37,12 @@ from app.providers.implementations.sec_edgar import (
     SecFilingsProvider,
     parse_master_index,
 )
-from app.providers.implementations.sec_fundamentals import RAW_ONLY_CONCEPTS, TRACKED_CONCEPTS
+from app.providers.implementations.sec_fundamentals import (
+    EQUITY_NCI_INCLUSIVE,
+    EQUITY_PARENT_FROM_NCI_INCLUSIVE,
+    RAW_ONLY_CONCEPTS,
+    TRACKED_CONCEPTS,
+)
 from app.services.bootstrap_state import (
     resolve_progress_context,
     set_stage_processed,
@@ -748,6 +753,20 @@ for _col_name, _tags in TRACKED_CONCEPTS.items():
     for _idx, _tag in enumerate(_tags):
         _TAG_TO_COLUMN[_tag] = (_col_name, _idx)
 
+# #3921 — the be_x parts and the NCI attach to a period at its end but never define one. Filers tag them at
+# off-period instants (a preferred issuance after quarter end, an acquisition date); as boundary facts they moved a
+# quarter's end and minted FY rows that displaced the real period in the merge (the full-population A/B).
+_PERIOD_PART_COLUMNS: frozenset[str] = frozenset(
+    {"minority_interest", "deferred_tax_liabilities", "investment_tax_credit", "preferred_stock"}
+)
+
+
+def _defines_period(concept: str) -> bool:
+    """Whether a fact of ``concept`` can set a period's boundary: a mapped concept other than a #3921 part."""
+    mapping = _TAG_TO_COLUMN.get(concept)
+    return mapping is not None and mapping[0] not in _PERIOD_PART_COLUMNS
+
+
 # DEI cover-page public-float concept (#735). Deliberately NOT in
 # _TAG_TO_COLUMN — it is projected by an FY-only overlay so its
 # cover-page period_end (issuer Q2-end) never lifts the FY anchor (#558).
@@ -822,6 +841,11 @@ _BALANCE_SHEET_COLUMNS: frozenset[str] = frozenset(
         "additional_paid_in_capital",
         "accumulated_oci",
         "antidilutive_securities",
+        # #3921 — JKP be_x parts and the NCI subtracted from the NCI-inclusive equity fallback.
+        "minority_interest",
+        "deferred_tax_liabilities",
+        "investment_tax_credit",
+        "preferred_stock",
     }
 )
 
@@ -979,6 +1003,12 @@ class PeriodRow:
     discontinued_ops: Decimal | None = None
     extraordinary_items: Decimal | None = None
 
+    # #3921 — JKP be_x parts; sql/524's financial_periods_ttm.book_equity combines them with shareholders_equity.
+    minority_interest: Decimal | None = None
+    deferred_tax_liabilities: Decimal | None = None
+    investment_tax_credit: Decimal | None = None
+    preferred_stock: Decimal | None = None
+
     # Provenance
     source: str = "sec_edgar"
     source_ref: str = ""
@@ -998,6 +1028,9 @@ class PeriodRow:
     leaves: dict[str, FactRow] = field(default_factory=dict, compare=False, repr=False)
     # #3916 — the us-gaap concept ``dividends_paid`` was read from (a derived Q4's weakest operand); None when NULL.
     dividends_paid_concept: str | None = None
+    # #3921 — which of EQUITY_PARENT, EQUITY_PARENT_FROM_NCI_INCLUSIVE, EQUITY_NCI_INCLUSIVE supplied
+    # ``shareholders_equity``; None when NULL.
+    shareholders_equity_concept: str | None = None
 
 
 def _months_between(start: date | None, end: date) -> int | None:
@@ -1453,7 +1486,7 @@ def _share_counts_contradicting_cover(facts: Sequence[FactRow]) -> set[int]:
     # never moves the period a filing's row reports.
     other_ends: dict[str, set[date]] = defaultdict(set)
     for i, f in enumerate(facts):
-        if f.concept in _TAG_TO_COLUMN and f.concept != _BALANCE_SHARES_CONCEPT:
+        if _defines_period(f.concept) and f.concept != _BALANCE_SHARES_CONCEPT:
             other_ends[f.accession_number].add(f.period_end)
         if f.unit != "shares" or f.period_start is not None:
             continue
@@ -1755,7 +1788,31 @@ def _build_period_row(
             if col_name == "dividends_paid":
                 row.dividends_paid_concept = fact.concept
         col_priority[col_name] = priority
+    _separate_noncontrolling_interest(row)
     return row
+
+
+def _separate_noncontrolling_interest(row: PeriodRow) -> None:
+    """#3921 — ``shareholders_equity`` holds the parent's equity, with the concept that supplied it.
+
+    Compustat SEQ, JKP's ``seq``, is the parent's equity: ``StockholdersEquity``. When only the NCI-inclusive total
+    is filed, us-gaap's calculation (total = parent + ``MinorityInterest``) gives the parent's share when the same
+    filing reports the NCI. Another filing may sit on another basis, so its NCI is not subtracted. With no NCI the
+    total stands, as JKP's own NCI-inclusive last branch (``at − lt``) does.
+
+    The NCI is subtracted with its sign as filed, and the result is not range-checked. A deficit NCI is legitimate
+    (ASC 810-10-45-21), and so is a negative parent equity. Within one filing the identity holds with the filed
+    signs at 109,237 of 110,642 instants in companyfacts (spec "Concept equivalence"), so a sign guard would refuse
+    real values.
+    """
+    leaf = row.leaves.get("shareholders_equity")
+    if leaf is None:
+        return
+    row.shareholders_equity_concept = leaf.concept
+    nci = row.leaves.get("minority_interest")
+    if leaf.concept == EQUITY_NCI_INCLUSIVE and nci is not None and nci.accession_number == leaf.accession_number:
+        row.shareholders_equity = leaf.val - nci.val
+        row.shareholders_equity_concept = EQUITY_PARENT_FROM_NCI_INCLUSIVE
 
 
 def _q4_on_fy_basis(fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: date) -> Decimal | None:
@@ -1966,7 +2023,7 @@ def _derive_periods_from_facts(
     _acc_fp_facts: dict[tuple[str, str], list[FactRow]] = defaultdict(list)
     for (_stamped_fy, fp), period_facts in grouped.items():
         for f in period_facts:
-            if f.concept in _TAG_TO_COLUMN:
+            if _defines_period(f.concept):
                 _acc_fp_facts[(f.accession_number, fp)].append(f)
     # When two accessions each treat the same period_end as their primary but stamp
     # it with different ``fy`` (a fiscal-year re-label / source error), the
@@ -2049,14 +2106,15 @@ def _derive_periods_from_facts(
             )
             continue
 
-        if not mapped_facts:
-            # Group has only DEI / unmapped concepts — no real fiscal period to
-            # anchor; skip rather than fabricate one from filing-date metadata.
+        boundary_facts = [f for f in mapped_facts if _defines_period(f.concept)]
+        if not boundary_facts:
+            # Group has only DEI / unmapped concepts (or #3921 parts) — no real fiscal
+            # period to anchor; skip rather than fabricate one from filing-date metadata.
             continue
         # #682: the filing re-stamps its comparatives with its own fp, so keep only
         # the max period_end (the filing's own quarter); latest-filed wins per
         # concept on restatement (10-K/A amendments).
-        period_end = max(f.period_end for f in mapped_facts)
+        period_end = max(f.period_end for f in boundary_facts)
         canonical_facts = sorted(
             [f for f in mapped_facts if f.period_end == period_end],
             key=lambda f: (f.filed_date, f.accession_number),
@@ -2096,10 +2154,13 @@ def _derive_periods_from_facts(
     # period_end itself (the SEC stamp is only reliable for a filing's own primary
     # period; comparatives inherit the filing's stamp — #682).
     for period_end, mapped_facts in fy_facts_by_end.items():
-        if not _fy_period_is_presented(mapped_facts, fy_primary_end):
+        # #3921: only boundary facts present a period; the parts join one that is.
+        boundary_facts = [f for f in mapped_facts if _defines_period(f.concept)]
+        if not _fy_period_is_presented(boundary_facts, fy_primary_end):
             continue
         canonical_facts = sorted(mapped_facts, key=lambda f: (f.filed_date, f.accession_number), reverse=True)
-        fiscal_year = _resolve_period_fiscal_year(anchor_fy, "FY", period_end, canonical_facts[0].fiscal_year)
+        stamp = max(boundary_facts, key=lambda f: (f.filed_date, f.accession_number)).fiscal_year
+        fiscal_year = _resolve_period_fiscal_year(anchor_fy, "FY", period_end, stamp)
         fy_row = _build_period_row(
             period_type="FY",
             fiscal_quarter=_fy_fiscal_quarter,
@@ -2324,6 +2385,10 @@ def _derive_periods_from_facts(
             fy_val = getattr(fy_row, col)
             if fy_val is not None:
                 setattr(q4, col, fy_val)
+                # The be_x parts (minority_interest, deferred taxes, ITC, preferred stock) are balance columns, so
+                # this loop copies them; the concept is copied only with the FY equity it describes.
+                if col == "shareholders_equity":
+                    q4.shareholders_equity_concept = fy_row.shareholders_equity_concept
 
         # Weighted average shares: use FY values for Q4 (approximate)
         for col in ("shares_basic", "shares_diluted"):
@@ -2369,9 +2434,10 @@ def _upsert_period_raw(
             additional_paid_in_capital, accumulated_oci,
             antidilutive_securities,
             income_continuing_ops, discontinued_ops, extraordinary_items,
+            minority_interest, deferred_tax_liabilities, investment_tax_credit, preferred_stock,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
-            balance_sheet_presented, ingestion_run_id, dividends_paid_concept
+            balance_sheet_presented, ingestion_run_id, dividends_paid_concept, shareholders_equity_concept
         ) VALUES (
             %(instrument_id)s, %(period_end_date)s, %(period_type)s,
             %(fiscal_year)s, %(fiscal_quarter)s, %(period_start_date)s, %(months_covered)s,
@@ -2392,9 +2458,11 @@ def _upsert_period_raw(
             %(additional_paid_in_capital)s, %(accumulated_oci)s,
             %(antidilutive_securities)s,
             %(income_continuing_ops)s, %(discontinued_ops)s, %(extraordinary_items)s,
+            %(minority_interest)s, %(deferred_tax_liabilities)s, %(investment_tax_credit)s, %(preferred_stock)s,
             %(source)s, %(source_ref)s, %(reported_currency)s,
             %(form_type)s, %(filed_date)s, %(is_restated)s, %(is_derived)s,
-            %(balance_sheet_presented)s, %(ingestion_run_id)s, %(dividends_paid_concept)s
+            %(balance_sheet_presented)s, %(ingestion_run_id)s, %(dividends_paid_concept)s,
+            %(shareholders_equity_concept)s
         )
         ON CONFLICT (instrument_id, period_end_date, period_type, source, source_ref)
         DO UPDATE SET
@@ -2450,6 +2518,10 @@ def _upsert_period_raw(
             income_continuing_ops = EXCLUDED.income_continuing_ops,
             discontinued_ops = EXCLUDED.discontinued_ops,
             extraordinary_items = EXCLUDED.extraordinary_items,
+            minority_interest = EXCLUDED.minority_interest,
+            deferred_tax_liabilities = EXCLUDED.deferred_tax_liabilities,
+            investment_tax_credit = EXCLUDED.investment_tax_credit,
+            preferred_stock = EXCLUDED.preferred_stock,
             form_type = EXCLUDED.form_type,
             filed_date = EXCLUDED.filed_date,
             is_restated = EXCLUDED.is_restated,
@@ -2457,6 +2529,7 @@ def _upsert_period_raw(
             balance_sheet_presented = EXCLUDED.balance_sheet_presented,
             ingestion_run_id = EXCLUDED.ingestion_run_id,
             dividends_paid_concept = EXCLUDED.dividends_paid_concept,
+            shareholders_equity_concept = EXCLUDED.shareholders_equity_concept,
             fetched_at = NOW()
         """,
         {
@@ -2519,6 +2592,10 @@ def _upsert_period_raw(
             "income_continuing_ops": period.income_continuing_ops,
             "discontinued_ops": period.discontinued_ops,
             "extraordinary_items": period.extraordinary_items,
+            "minority_interest": period.minority_interest,
+            "deferred_tax_liabilities": period.deferred_tax_liabilities,
+            "investment_tax_credit": period.investment_tax_credit,
+            "preferred_stock": period.preferred_stock,
             "source": period.source,
             "source_ref": period.source_ref,
             "reported_currency": period.reported_currency,
@@ -2529,6 +2606,7 @@ def _upsert_period_raw(
             "balance_sheet_presented": period.balance_sheet_presented,
             "ingestion_run_id": ingestion_run_id,
             "dividends_paid_concept": period.dividends_paid_concept,
+            "shareholders_equity_concept": period.shareholders_equity_concept,
         },
     )
     return cur.rowcount > 0
@@ -2716,9 +2794,10 @@ def _canonical_merge_instrument(
             deferred_income_tax, other_nonoperating_income,
             antidilutive_securities,
             income_continuing_ops, discontinued_ops, extraordinary_items,
+            minority_interest, deferred_tax_liabilities, investment_tax_credit, preferred_stock,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
-            dividends_paid_concept, normalization_status
+            dividends_paid_concept, shareholders_equity_concept, normalization_status
         )
         -- #2182 part B: a row whose balance sheet no retained filing presents
         -- (balance_sheet_presented = FALSE; the Rule 3-02 P−2 year) keeps the
@@ -2781,9 +2860,21 @@ def _canonical_merge_instrument(
             b.deferred_income_tax, b.other_nonoperating_income,
             b.antidilutive_securities,
             b.income_continuing_ops, b.discontinued_ops, b.extraordinary_items,
+            CASE WHEN b.balance_sheet_presented THEN b.minority_interest
+                 ELSE COALESCE(c.minority_interest, b.minority_interest) END,
+            CASE WHEN b.balance_sheet_presented THEN b.deferred_tax_liabilities
+                 ELSE COALESCE(c.deferred_tax_liabilities, b.deferred_tax_liabilities) END,
+            CASE WHEN b.balance_sheet_presented THEN b.investment_tax_credit
+                 ELSE COALESCE(c.investment_tax_credit, b.investment_tax_credit) END,
+            CASE WHEN b.balance_sheet_presented THEN b.preferred_stock
+                 ELSE COALESCE(c.preferred_stock, b.preferred_stock) END,
             b.source, b.source_ref, b.reported_currency,
             b.form_type, b.filed_date, b.is_restated, b.is_derived,
-            b.dividends_paid_concept, 'normalized'
+            b.dividends_paid_concept,
+            -- #3921: the concept travels with the shareholders_equity value the CASE above keeps.
+            CASE WHEN NOT b.balance_sheet_presented AND c.shareholders_equity IS NOT NULL
+                 THEN c.shareholders_equity_concept ELSE b.shareholders_equity_concept END,
+            'normalized'
         FROM best_source b
         LEFT JOIN financial_periods c
           ON c.instrument_id = %(iid)s
@@ -2849,6 +2940,10 @@ def _canonical_merge_instrument(
             income_continuing_ops = EXCLUDED.income_continuing_ops,
             discontinued_ops = EXCLUDED.discontinued_ops,
             extraordinary_items = EXCLUDED.extraordinary_items,
+            minority_interest = EXCLUDED.minority_interest,
+            deferred_tax_liabilities = EXCLUDED.deferred_tax_liabilities,
+            investment_tax_credit = EXCLUDED.investment_tax_credit,
+            preferred_stock = EXCLUDED.preferred_stock,
             source = EXCLUDED.source,
             source_ref = EXCLUDED.source_ref,
             form_type = EXCLUDED.form_type,
@@ -2856,6 +2951,7 @@ def _canonical_merge_instrument(
             is_restated = EXCLUDED.is_restated,
             is_derived = EXCLUDED.is_derived,
             dividends_paid_concept = EXCLUDED.dividends_paid_concept,
+            shareholders_equity_concept = EXCLUDED.shareholders_equity_concept,
             normalization_status = 'normalized'
         """,
         {"iid": instrument_id},

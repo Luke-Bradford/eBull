@@ -277,7 +277,11 @@ _MAX_TOKENS_CRITIC = 2048
 # numerator is now JKP's NI* (sql/522): TTM income from continuing operations,
 # else net income less discontinued operations and extraordinary items, not
 # TTM net income. _WRITER_SYSTEM states the numerator.
-_PROMPT_VERSION = "v13"
+# v14 (#3921): a context field's MEANING changes. `valuation.pb_ratio` and
+# `valuation.roe` now divide by JKP's book equity be_x (sql/524): the selected
+# parent equity plus deferred taxes and investment tax credit, less preferred
+# stock, not the stored equity alone. _WRITER_SYSTEM states the book equity.
+_PROMPT_VERSION = "v14"
 
 # thesis_runs.trigger — matches the table CHECK in sql/218.
 RunTrigger = Literal["manual", "cascade", "scheduled"]
@@ -1364,11 +1368,13 @@ You will be given a research context including:
   close of `session`, whether or not `is_complete_ttm` is true. P/E is market
   cap / TTM earnings before discontinued operations and extraordinary items
   (income from continuing operations where filed, else net income less those
-  items), and P/B is market cap / the selected equity: the
-  latest annual equity when it is reported, usable through the month-end 18
-  months after its period end (as of today) and in the quarter's currency,
-  unless the latest quarter reports equity at a later period end; otherwise
-  the latest quarter's. Neither is price / the context's per-share
+  items), and P/B is market cap / book equity: the parent's equity plus
+  deferred taxes and investment tax credit, less preferred stock, from the
+  selected period: the latest annual one when it reports equity, usable
+  through the month-end 18 months after its period end (as of today) and in
+  the quarter's currency, unless the latest quarter reports equity at a later
+  period end; otherwise the latest quarter's. ROE divides TTM net income by
+  the same book equity. Neither is price / the context's per-share
   `fundamentals.eps` or `fundamentals.book_value`.
   Dividend yield is TTM cash dividends paid / market cap, in percent; zero
   means no cash dividends recorded in the window.

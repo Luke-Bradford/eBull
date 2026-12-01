@@ -187,6 +187,23 @@ def _classify_period_rejection(
     return None
 
 
+# #3921 — JKP book equity, ``be_x = seq_x + coalesce(txditc_x, 0) − coalesce(pstk_x, 0)``
+# (``accounting_chars.sas:208-218``). Spec: docs/specs/fundamentals/2026-12-01-3921-book-equity-be-x.md.
+# SEQ is the parent's equity. The NCI-inclusive total is its fallback; the normaliser subtracts
+# ``MinorityInterest`` from the same filing when filed (us-gaap: the total is parent + NCI), and records
+# which of the three supplied ``shareholders_equity`` (``PeriodRow.shareholders_equity_concept``).
+EQUITY_PARENT: Final = "StockholdersEquity"
+EQUITY_NCI_INCLUSIVE: Final = "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+#: Provenance value, not a concept: the NCI-inclusive total less ``MinorityInterest``.
+EQUITY_PARENT_FROM_NCI_INCLUSIVE: Final = f"{EQUITY_NCI_INCLUSIVE}-MinorityInterest"
+MINORITY_INTEREST: Final = ("MinorityInterest",)
+#: TXDITC has no us-gaap balance concept (``DeferredIncomeTaxesAndTaxCredits`` is the expense), so
+#: ``txditc_x`` is JKP's ``sum(txdb, itcb)`` branch. TXDB is a proxy (netting scope differs).
+TXDB: Final = ("DeferredTaxLiabilitiesNoncurrent", "DeferredIncomeTaxLiabilitiesNet")
+ITCB: Final = ("AccumulatedDeferredInvestmentTaxCredit",)
+#: ``pstk_x = coalesce(pstkrv, pstkl, pstk)``.
+PSTK: Final = ("PreferredStockRedemptionAmount", "PreferredStockLiquidationPreferenceValue", "PreferredStockValue")
+
 # ── Expanded XBRL tags for financial_facts_raw pipeline ──────────
 TRACKED_CONCEPTS: dict[str, tuple[str, ...]] = {
     "revenue": (
@@ -224,10 +241,12 @@ TRACKED_CONCEPTS: dict[str, tuple[str, ...]] = {
     "sbc_expense": ("AllocatedShareBasedCompensationExpense", "ShareBasedCompensation"),
     "total_assets": ("Assets",),
     "total_liabilities": ("Liabilities",),
-    "shareholders_equity": (
-        "StockholdersEquity",
-        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
-    ),
+    "shareholders_equity": (EQUITY_PARENT, EQUITY_NCI_INCLUSIVE),
+    # #3921: be_x parts and the NCI the normaliser subtracts from the NCI-inclusive fallback.
+    "minority_interest": MINORITY_INTEREST,
+    "deferred_tax_liabilities": TXDB,
+    "investment_tax_credit": ITCB,
+    "preferred_stock": PSTK,
     "cash": (
         "CashAndCashEquivalentsAtCarryingValue",
         "CashCashEquivalentsAndShortTermInvestments",
