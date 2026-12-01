@@ -55,8 +55,10 @@ ALL_IDS = [*PAID, LEGACY]
 def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
     conn = ebull_test_conn
     for iid in ALL_IDS:
+        # #3920 (sql/525): USD keeps dividend_yield's currency guard out of these tests.
         conn.execute(
-            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES (%s, %s, %s, TRUE)",
+            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
+            "VALUES (%s, %s, %s, TRUE, 'USD')",
             (iid, f"D{iid}", f"Dividend Total Form {iid}"),
         )
     for iid, quarters in PAID.items():

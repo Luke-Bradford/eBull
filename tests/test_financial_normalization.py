@@ -636,6 +636,7 @@ class TestPriorYearComparativeMisattribution:
         return [
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("6.00"),  # comparative two years prior
                 period_end="2023-12-31",
                 period_start="2023-01-01",
@@ -648,6 +649,7 @@ class TestPriorYearComparativeMisattribution:
             ),
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("3.50"),  # comparative one year prior
                 period_end="2024-12-31",
                 period_start="2024-01-01",
@@ -660,6 +662,7 @@ class TestPriorYearComparativeMisattribution:
             ),
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("2.00"),  # actual current FY value
                 period_end="2025-12-31",
                 period_start="2025-01-01",
@@ -889,6 +892,7 @@ class TestQ4DerivationAfterCanonicalFix:
             # Three quarterly facts at $0.50 each.
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("0.50"),
                 period_end="2025-03-31",
                 period_start="2025-01-01",
@@ -901,6 +905,7 @@ class TestQ4DerivationAfterCanonicalFix:
             ),
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("0.50"),
                 period_end="2025-06-30",
                 period_start="2025-04-01",
@@ -913,6 +918,7 @@ class TestQ4DerivationAfterCanonicalFix:
             ),
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("0.50"),
                 period_end="2025-09-30",
                 period_start="2025-07-01",
@@ -926,6 +932,7 @@ class TestQ4DerivationAfterCanonicalFix:
             # FY 10-K with three comparative-year FY rows under fy=2025/fp=FY.
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("6.00"),
                 period_end="2023-12-31",
                 period_start="2023-01-01",
@@ -938,6 +945,7 @@ class TestQ4DerivationAfterCanonicalFix:
             ),
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("3.50"),
                 period_end="2024-12-31",
                 period_start="2024-01-01",
@@ -950,6 +958,7 @@ class TestQ4DerivationAfterCanonicalFix:
             ),
             _fact(
                 concept="CommonStockDividendsPerShareDeclared",
+                unit="USD/shares",
                 val=Decimal("2.00"),
                 period_end="2025-12-31",
                 period_start="2025-01-01",

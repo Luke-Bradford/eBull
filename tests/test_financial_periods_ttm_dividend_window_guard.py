@@ -111,7 +111,9 @@ def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
     for (name, positive), iid in IDS.items():
         members = CASES[name][0]
         conn.execute(
-            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES (%s, %s, %s, TRUE)",
+            # #3920 (sql/525): USD keeps the count-based columns' currency guard out of these tests.
+            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
+            "VALUES (%s, %s, %s, TRUE, 'USD')",
             (iid, f"W{iid}", f"Dividend Window {iid}"),
         )
         first_end = members[0][1]

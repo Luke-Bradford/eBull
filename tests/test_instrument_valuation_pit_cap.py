@@ -46,15 +46,18 @@ def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         113: "No Close Before Frontier",
     }
     for iid, name in names.items():
+        # #3920 (sql/525): USD, and a snapshot period end within 18 months of SESSION, keep p_fcf_ratio's own guards
+        # out of these tests.
         conn.execute(
-            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES (%s, %s, %s, TRUE)",
+            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
+            "VALUES (%s, %s, %s, TRUE, 'USD')",
             (iid, f"S{iid}", name),
         )
         conn.execute(
             "INSERT INTO fundamentals_snapshot "
             "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
             " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-            "VALUES (%s, '2025-01-01', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
+            "VALUES (%s, '2026-06-30', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
             (iid,),
         )
     for iid, factor in ((101, 1.0), (102, 2.0), (103, 0.5), (107, 1.0), (108, 1.0), (109, 1.0)):

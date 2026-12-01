@@ -23,9 +23,11 @@ from tests.fixtures.pit_market_cap import seed_pit_step
 def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tuple]:
     conn = ebull_test_conn
     # 1,2 = dual-class siblings sharing one SEC CIK; 3 = single-class control.
+    # #3920 (sql/525): USD, and a snapshot period end within 18 months of the session, keep the count-based
+    # columns' own guards out of these tests.
     conn.execute(
-        "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES "
-        "(1,'DCA','Dual A',TRUE),(2,'DCB','Dual B',TRUE),(3,'SC','Single Class',TRUE)"
+        "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) VALUES "
+        "(1,'DCA','Dual A',TRUE,'USD'),(2,'DCB','Dual B',TRUE,'USD'),(3,'SC','Single Class',TRUE,'USD')"
     )
     conn.execute(
         "INSERT INTO external_identifiers "
@@ -54,7 +56,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
             "INSERT INTO fundamentals_snapshot "
             "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
             " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-            "VALUES (%s, '2025-01-01', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
+            "VALUES (%s, '2026-06-30', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
             (iid,),
         )
     # #3850: the control's cap is the #3841 PIT cap at its session.
@@ -92,6 +94,6 @@ def test_single_class_control_unchanged(_seed: psycopg.Connection[tuple]) -> Non
     row = _val(_seed, 3)
     assert row["market_cap_live"] is not None
     assert row["fcf_yield"] is not None
-    # sql/509 (#3903): P/B needs stored quarterly equity and a USD instrument, neither seeded here.
+    # sql/509 (#3903): P/B needs stored quarterly equity, none seeded here.
     assert row["pb_ratio"] is None
     assert row["debt_equity_ratio"] is not None

@@ -8,7 +8,7 @@ shared build at the first seeded session. Instruments are on the legacy arm (``f
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import psycopg
@@ -39,17 +39,20 @@ def _build(conn: psycopg.Connection[Any], build_id: int, build_date: date) -> No
     )
 
 
-def _instrument(conn: psycopg.Connection[Any], iid: int) -> None:
+def _instrument(conn: psycopg.Connection[Any], iid: int, as_of: date = date(2026, 6, 30)) -> None:
+    # #3920 (sql/525): USD, and a snapshot period end within 18 months of every session, keep p_fcf_ratio's own guards
+    # out of these tests.
     conn.execute(
-        "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES (%s, %s, %s, TRUE)",
+        "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
+        "VALUES (%s, %s, %s, TRUE, 'USD')",
         (iid, f"S{iid}", f"Stale {iid}"),
     )
     conn.execute(
         "INSERT INTO fundamentals_snapshot "
         "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
         " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-        "VALUES (%s, '2025-01-01', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
-        (iid,),
+        "VALUES (%s, %s, 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
+        (iid, as_of),
     )
 
 
@@ -87,7 +90,7 @@ def test_calendar_month_bound(
     conn = ebull_test_conn
     _build(conn, BUILD_ID, build_date)
     for iid, session in ((201, refused), (202, published)):
-        _instrument(conn, iid)
+        _instrument(conn, iid, as_of=build_date - timedelta(days=90))
         seed_pit_step(conn, iid, session=session, close=150, shares=1e9)
     conn.commit()
     stale = _val(conn, 201)
