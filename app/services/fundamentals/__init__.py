@@ -2244,11 +2244,7 @@ def _derive_periods_from_facts(
                 else None
             )
             if on_basis is not None:
-                if (
-                    col in _RECLASS_COLUMNS
-                    and fy_leaf is not None
-                    and _q4_nine_months_recast(fy_leaf, facts, on_basis)
-                ):
+                if col in _RECLASS_COLUMNS and fy_leaf is not None and _q4_nine_months_recast(fy_leaf, facts, on_basis):
                     continue  # the window quarter falls back to NI (#3913)
                 setattr(q4, col, on_basis)
                 if col == "dividends_paid":
