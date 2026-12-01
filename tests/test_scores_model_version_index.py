@@ -2,7 +2,8 @@
 
 #3427. ``SELECT MAX(scored_at) FROM scores WHERE model_version = %(mv)s`` runs on
 every ``GET /rankings``, ``GET /rankings/coverage`` and ``GET /rankings/verdict/{id}``.
-No index led with ``model_version``, so it scanned the table (97 ms on dev).
+No index led with ``model_version``, so it scanned the table (97 ms on dev in the ticket, 136.5 ms
+when re-measured on 2026-12-01: a parallel seq scan over 457k rows).
 
 As in ``test_def14a_holdings_accession_index.py``, the plan test sets
 ``enable_seqscan = off`` so the planner falls back to a seq scan only when no
@@ -28,11 +29,9 @@ def test_index_leads_with_model_version_then_scored_at_desc(ebull_test_conn: psy
     with ebull_test_conn.cursor() as cur:
         cur.execute(
             """
-            SELECT pi.indexdef, ix.indisvalid
-            FROM pg_indexes pi
-            JOIN pg_class c ON c.relname = pi.indexname
-            JOIN pg_index ix ON ix.indexrelid = c.oid
-            WHERE pi.tablename = 'scores' AND pi.indexname = %s
+            SELECT pg_get_indexdef(ix.indexrelid), ix.indisvalid
+            FROM pg_index ix
+            WHERE ix.indexrelid = to_regclass(%s) AND ix.indrelid = 'scores'::regclass
             """,
             (_INDEX,),
         )
@@ -48,7 +47,7 @@ def test_index_leads_with_model_version_then_scored_at_desc(ebull_test_conn: psy
 def test_latest_run_max_uses_the_index(ebull_test_conn: psycopg.Connection[tuple]) -> None:
     with ebull_test_conn.cursor() as cur:
         cur.execute("SET LOCAL enable_seqscan = off")
-        cur.execute("EXPLAIN SELECT MAX(scored_at) FROM scores WHERE model_version = 'v1.5'")
+        cur.execute("EXPLAIN SELECT MAX(scored_at) FROM scores WHERE model_version = 'v1.5-balanced'")
         plan = "\n".join(r[0] for r in cur.fetchall())
     ebull_test_conn.rollback()
     assert _INDEX in plan, f"latest-run MAX cannot use {_INDEX}; planner chose:\n{plan}"
@@ -62,10 +61,14 @@ def test_migration_is_autocommit_and_replays_cleanly(ebull_test_conn: psycopg.Co
     assert _wants_autocommit(sql_text)
     ebull_test_conn.rollback()
     ebull_test_conn.autocommit = True
-    for stmt in _split_autocommit_statements(sql_text):
-        ebull_test_conn.execute(stmt)  # type: ignore[arg-type]
-    row = ebull_test_conn.execute(
-        "SELECT ix.indisvalid FROM pg_index ix JOIN pg_class c ON c.oid = ix.indexrelid WHERE c.relname = %s",
-        (_INDEX,),
-    ).fetchone()
+    try:
+        for stmt in _split_autocommit_statements(sql_text):
+            ebull_test_conn.execute(stmt)  # type: ignore[arg-type]
+        row = ebull_test_conn.execute(
+            "SELECT ix.indisvalid FROM pg_index ix "
+            "WHERE ix.indexrelid = to_regclass(%s) AND ix.indrelid = 'scores'::regclass",
+            (_INDEX,),
+        ).fetchone()
+    finally:
+        ebull_test_conn.autocommit = False
     assert row == (True,)
