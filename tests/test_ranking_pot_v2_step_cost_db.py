@@ -64,7 +64,11 @@ from app.services.scoring import _DEFAULT_MODEL_VERSION
 from app.workers.scheduler import JOB_RANKING_POT_STEP, JOB_RANKING_POT_V2_STEP, SCHEDULED_JOBS
 from tests.test_ranking_pot_rebalance_db import _decided, _insert
 
-pytestmark = pytest.mark.skipif(os.environ.get("EBULL_MEASURE_3592") != "1", reason="dev measurement (#3592 A67)")
+pytestmark = [
+    pytest.mark.skipif(os.environ.get("EBULL_MEASURE_3592") != "1", reason="dev measurement (#3592 A67)"),
+    # Replays the operator's dev data read-only (the freezes run with apply=False); #3788.
+    pytest.mark.dev_db,
+]
 
 Conn = psycopg.Connection[Any]
 #: The replay's first target session; 20 sessions from it cross into September (a second rebalance).

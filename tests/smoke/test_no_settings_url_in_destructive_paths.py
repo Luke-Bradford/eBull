@@ -48,6 +48,13 @@ tests. Defence in depth for the runtime case lives in
 runs ``SELECT current_database()`` before any TRUNCATE and refuses
 to proceed against anything but ``ebull_test``.
 
+Nor can a grep see a test that calls a PRODUCTION function which opens
+its own connection on ``settings.database_url`` (``reap_orphaned_syncs``,
+``_tracked_job``). The runtime backstop for both gaps is the #3788
+per-test refusal in ``tests/fixtures/dev_db_guard.py``: any connection
+to the dev cluster from a non-smoke test is refused before it opens,
+unless the test is marked ``dev_db``.
+
 If you are a future test author hitting this guard
 ---------------------------------------------------
 * Do NOT add yourself to ``_ALLOWED`` to make the test pass.

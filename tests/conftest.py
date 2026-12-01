@@ -1,6 +1,6 @@
 """Shared pytest configuration for eBull tests.
 
-Three responsibilities:
+Four responsibilities:
 
 1. Auth bypass for the broad set of pre-existing API tests
    (``require_session_or_service_token`` no-op override). The
@@ -15,6 +15,11 @@ Three responsibilities:
    at session end. Catches a test that opens a raw
    ``psycopg.connect(settings.database_url)`` outside the fixture and
    writes through it. Tripwire only — see the fixture docstring.
+4. Per-test redirect of ``settings.database_url`` to the worker test DB,
+   and refusal of any connection to the dev cluster (#3788,
+   ``tests/fixtures/dev_db_guard.py``), which also catches production
+   functions that open their own connection on ``settings.database_url``.
+   Exempt: ``tests/smoke/`` and tests marked ``dev_db``.
 """
 
 from __future__ import annotations
@@ -51,6 +56,10 @@ import pytest  # noqa: E402
 from app.api.auth import require_session_or_service_token  # noqa: E402
 from app.main import app  # noqa: E402
 from app.security import unattended_guard  # noqa: E402
+from tests.fixtures.dev_db_guard import DEV_DB_MARKER  # noqa: E402
+from tests.fixtures.dev_db_guard import (  # noqa: E402
+    _refuse_dev_db_connections as _refuse_dev_db_connections,  # noqa: F401 — autouse; #3788
+)
 from tests.fixtures.ebull_test_db import (  # noqa: E402, F401
     _force_drop_invalid_test_dbs,  # noqa: E402 — #1455 session-start corpse sweep
     _run_id,  # noqa: E402
@@ -501,6 +510,12 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "db: test needs a real Postgres connection (auto-applied at collection). "
         "Excluded from the fast pre-push gate; run the integration tier with `-m db`.",
+    )
+    config.addinivalue_line(
+        "markers",
+        f"{DEV_DB_MARKER}: test connects to the operator's dev DB on purpose; exempt from the "
+        "#3788 test-DB redirect and dev-cluster refusal in tests/fixtures/dev_db_guard.py. "
+        "Say why next to the marker.",
     )
 
     if _is_xdist_worker(config):
