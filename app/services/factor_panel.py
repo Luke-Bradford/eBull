@@ -27,6 +27,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Final, Protocol
 
+from app.providers.implementations.sec_fundamentals import EQUITY_PARENT, PSTK, TXDB
 from app.services.pit_fundamentals import FactKey, PrefixRead, ReadStatus, ValueRead, acceptance_ny_date, form_family
 
 # --------------------------------------------------------------------------- constants (spec, by construction)
@@ -126,9 +127,9 @@ DO_WITNESSES: Final = (XIDO_PARENT, XIDO_CONSOLIDATED, DO_NCI, *DO_DETAIL)
 OCF_DO_WITNESSES: Final = (OCF_DISCONTINUED, DISCONTINUED_CASH, *DO_WITNESSES)
 AT: Final = ("Assets",)
 LT: Final = ("Liabilities",)
-SEQ: Final = ("StockholdersEquity",)
-TXDITC: Final = ("DeferredTaxLiabilitiesNoncurrent", "DeferredIncomeTaxLiabilitiesNet")
-PSTK: Final = ("PreferredStockRedemptionAmount", "PreferredStockLiquidationPreferenceValue", "PreferredStockValue")
+SEQ: Final = (EQUITY_PARENT,)
+#: The TXDB proxy (the ingest's book-equity lists are the one source, #3921); ITCB is not read here.
+TXDITC: Final = TXDB
 DEI_SHARES: Final = ("dei", "EntityCommonStockSharesOutstanding")
 BALANCE_SHEET_SHARES: Final = ("us-gaap", "CommonStockSharesOutstanding")
 
