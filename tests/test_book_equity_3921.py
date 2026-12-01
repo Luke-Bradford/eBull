@@ -162,3 +162,35 @@ def test_derived_q4_carries_the_fy_equity_concept() -> None:
     assert q4.shareholders_equity_concept == EQUITY_PARENT_FROM_NCI_INCLUSIVE
     assert q4.investment_tax_credit == Decimal("7")
     assert q4.minority_interest == Decimal("100")
+
+
+def test_an_off_period_part_never_moves_a_quarter() -> None:
+    """A 10-Q tags preferred stock at a later instant (an issuance after quarter end): the quarter keeps its own end.
+
+    The full-population A/B found this shape (and the FY one below) moving or minting period rows; the be_x parts and
+    the NCI attach to a period at its end but never define one.
+    """
+    rows = _derive_periods_from_facts(
+        [
+            _fact(EQUITY_PARENT, "100", Q1),
+            _fact(PSTK[2], "4", Q1),
+            _fact(PSTK[2], "500", ("Q1", "2024-05-01", "10-Q", "q1")),
+        ]
+    )
+    assert [(p.period_type, p.period_end_date, p.preferred_stock) for p in rows] == [
+        ("Q1", date(2024, 3, 31), Decimal("4"))
+    ]
+
+
+def test_an_off_period_part_never_mints_an_fy_row() -> None:
+    rows = _derive_periods_from_facts(
+        [
+            _fact(EQUITY_PARENT, "100", FY),
+            _fact(MINORITY_INTEREST[0], "5", ("FY", "2025-02-14", "10-K", "fy")),
+            _fact(TXDB[0], "9", ("FY", "2025-02-14", "10-K", "fy")),
+        ]
+    )
+    fy = [p for p in rows if p.period_type == "FY"]
+    assert [(p.period_end_date, p.shareholders_equity, p.minority_interest) for p in fy] == [
+        (date(2024, 12, 31), Decimal("100"), None)
+    ]

@@ -753,6 +753,20 @@ for _col_name, _tags in TRACKED_CONCEPTS.items():
     for _idx, _tag in enumerate(_tags):
         _TAG_TO_COLUMN[_tag] = (_col_name, _idx)
 
+# #3921 — the be_x parts and the NCI attach to a period at its end but never define one. Filers tag them at
+# off-period instants (a preferred issuance after quarter end, an acquisition date); as boundary facts they moved a
+# quarter's end and minted FY rows that displaced the real period in the merge (the full-population A/B).
+_PERIOD_PART_COLUMNS: frozenset[str] = frozenset(
+    {"minority_interest", "deferred_tax_liabilities", "investment_tax_credit", "preferred_stock"}
+)
+
+
+def _defines_period(concept: str) -> bool:
+    """Whether a fact of ``concept`` can set a period's boundary: a mapped concept other than a #3921 part."""
+    mapping = _TAG_TO_COLUMN.get(concept)
+    return mapping is not None and mapping[0] not in _PERIOD_PART_COLUMNS
+
+
 # DEI cover-page public-float concept (#735). Deliberately NOT in
 # _TAG_TO_COLUMN — it is projected by an FY-only overlay so its
 # cover-page period_end (issuer Q2-end) never lifts the FY anchor (#558).
@@ -1428,7 +1442,7 @@ def _share_counts_contradicting_cover(facts: Sequence[FactRow]) -> set[int]:
     # never moves the period a filing's row reports.
     other_ends: dict[str, set[date]] = defaultdict(set)
     for i, f in enumerate(facts):
-        if f.concept in _TAG_TO_COLUMN and f.concept != _BALANCE_SHARES_CONCEPT:
+        if _defines_period(f.concept) and f.concept != _BALANCE_SHARES_CONCEPT:
             other_ends[f.accession_number].add(f.period_end)
         if f.unit != "shares" or f.period_start is not None:
             continue
@@ -1954,7 +1968,7 @@ def _derive_periods_from_facts(
     _acc_fp_facts: dict[tuple[str, str], list[FactRow]] = defaultdict(list)
     for (_stamped_fy, fp), period_facts in grouped.items():
         for f in period_facts:
-            if f.concept in _TAG_TO_COLUMN:
+            if _defines_period(f.concept):
                 _acc_fp_facts[(f.accession_number, fp)].append(f)
     # When two accessions each treat the same period_end as their primary but stamp
     # it with different ``fy`` (a fiscal-year re-label / source error), the
@@ -2037,14 +2051,15 @@ def _derive_periods_from_facts(
             )
             continue
 
-        if not mapped_facts:
-            # Group has only DEI / unmapped concepts — no real fiscal period to
-            # anchor; skip rather than fabricate one from filing-date metadata.
+        boundary_facts = [f for f in mapped_facts if _defines_period(f.concept)]
+        if not boundary_facts:
+            # Group has only DEI / unmapped concepts (or #3921 parts) — no real fiscal
+            # period to anchor; skip rather than fabricate one from filing-date metadata.
             continue
         # #682: the filing re-stamps its comparatives with its own fp, so keep only
         # the max period_end (the filing's own quarter); latest-filed wins per
         # concept on restatement (10-K/A amendments).
-        period_end = max(f.period_end for f in mapped_facts)
+        period_end = max(f.period_end for f in boundary_facts)
         canonical_facts = sorted(
             [f for f in mapped_facts if f.period_end == period_end],
             key=lambda f: (f.filed_date, f.accession_number),
@@ -2084,10 +2099,13 @@ def _derive_periods_from_facts(
     # period_end itself (the SEC stamp is only reliable for a filing's own primary
     # period; comparatives inherit the filing's stamp — #682).
     for period_end, mapped_facts in fy_facts_by_end.items():
-        if not _fy_period_is_presented(mapped_facts, fy_primary_end):
+        # #3921: only boundary facts present a period; the parts join one that is.
+        boundary_facts = [f for f in mapped_facts if _defines_period(f.concept)]
+        if not _fy_period_is_presented(boundary_facts, fy_primary_end):
             continue
         canonical_facts = sorted(mapped_facts, key=lambda f: (f.filed_date, f.accession_number), reverse=True)
-        fiscal_year = _resolve_period_fiscal_year(anchor_fy, "FY", period_end, canonical_facts[0].fiscal_year)
+        stamp = max(boundary_facts, key=lambda f: (f.filed_date, f.accession_number)).fiscal_year
+        fiscal_year = _resolve_period_fiscal_year(anchor_fy, "FY", period_end, stamp)
         fy_row = _build_period_row(
             period_type="FY",
             fiscal_quarter=_fy_fiscal_quarter,
