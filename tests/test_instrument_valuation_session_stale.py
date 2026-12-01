@@ -40,7 +40,7 @@ def _build(conn: psycopg.Connection[Any], build_id: int, build_date: date) -> No
 
 
 def _instrument(conn: psycopg.Connection[Any], iid: int, as_of: date = date(2026, 6, 30)) -> None:
-    # #3920 (sql/523): USD, and a snapshot period end within 18 months of every session, keep p_fcf_ratio's own guards
+    # #3920 (sql/525): USD, and a snapshot period end within 18 months of every session, keep p_fcf_ratio's own guards
     # out of these tests.
     conn.execute(
         "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "

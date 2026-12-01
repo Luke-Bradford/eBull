@@ -1,8 +1,8 @@
 """#3920 A/B: every count-based column of ``instrument_valuation`` carries pb_ratio's USD guard and 18-month bound.
 
-Spec: ``docs/specs/fundamentals/2026-12-01-3920-count-based-guards.md``. The control is sql/522's
-``instrument_valuation`` body and the treatment is sql/523's. Each is created from its file as a TEMPORARY view, because
-the pre-push smoke applies sql/523 to the dev database before merge. Everything runs in one REPEATABLE READ transaction
+Spec: ``docs/specs/fundamentals/2026-12-01-3920-count-based-guards.md``. The control is sql/524's
+``instrument_valuation`` body and the treatment is sql/525's. Each is created from its file as a TEMPORARY view, because
+the pre-push smoke applies sql/525 to the dev database before merge. Everything runs in one REPEATABLE READ transaction
 that is rolled back: nothing is written.
 
 Prints, and exits non-zero on any failure:
@@ -44,8 +44,8 @@ from app.providers.implementations.sec_fundamentals import RAW_ONLY_CONCEPTS
 from app.services.fundamentals import _TAG_TO_COLUMN, FactRow, _fact_unit_fits_column
 
 SQL_DIR: Final = Path(__file__).resolve().parents[1] / "sql"
-CONTROL: Final = SQL_DIR / "522_ni_star_concepts.sql"
-TREATMENT: Final = SQL_DIR / "523_instrument_valuation_count_based_guards.sql"
+CONTROL: Final = SQL_DIR / "524_financial_periods_book_equity.sql"
+TREATMENT: Final = SQL_DIR / "525_instrument_valuation_count_based_guards.sql"
 CAP_COLUMNS: Final = (
     "enterprise_value",
     "pe_ratio",
@@ -131,7 +131,7 @@ def main() -> int:
         deployed = _rows(conn, "SELECT * FROM public.instrument_valuation")
         if deployed != (trt if applied else ctl):
             failures.append(f"wiring: deployed view differs from the {'treatment' if applied else 'control'} arm")
-        print(f"1. ids {len(trt)} | sql/523 applied {applied}")
+        print(f"1. ids {len(trt)} | sql/525 applied {applied}")
 
         # 2. The oracle, from the sources.
         currency = {int(r[0]): r[1] for r in conn.execute("SELECT instrument_id, currency FROM instruments")}

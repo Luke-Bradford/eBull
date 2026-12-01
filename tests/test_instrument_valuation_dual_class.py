@@ -23,7 +23,7 @@ from tests.fixtures.pit_market_cap import seed_pit_step
 def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tuple]:
     conn = ebull_test_conn
     # 1,2 = dual-class siblings sharing one SEC CIK; 3 = single-class control.
-    # #3920 (sql/523): USD, and a snapshot period end within 18 months of the session, keep the count-based
+    # #3920 (sql/525): USD, and a snapshot period end within 18 months of the session, keep the count-based
     # columns' own guards out of these tests.
     conn.execute(
         "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) VALUES "

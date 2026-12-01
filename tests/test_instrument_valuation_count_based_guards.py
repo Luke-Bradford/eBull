@@ -1,4 +1,4 @@
-"""#3920: every count-based column of ``instrument_valuation`` carries pb_ratio's two guards (sql/523).
+"""#3920: every count-based column of ``instrument_valuation`` carries pb_ratio's two guards (sql/525).
 
 The USD guard: a cap is set against an accounting value only when the instrument trades in USD (a NULL currency
 refuses). The 18-month bound (JKP ``max_data_lag``): the value is usable through the month-end 18 months after its
@@ -28,9 +28,9 @@ Q_END = date(2026, 6, 30)
 LEAP_END = date(2024, 2, 29)
 BOUND = date(2025, 8, 31)
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql"
-SQL_522 = SQL_DIR / "522_ni_star_concepts.sql"
-SQL_523 = SQL_DIR / "523_instrument_valuation_count_based_guards.sql"
-ROLLBACK_523 = SQL_DIR / "rollback" / "523_instrument_valuation_count_based_guards.sql"
+SQL_524 = SQL_DIR / "524_financial_periods_book_equity.sql"
+SQL_525 = SQL_DIR / "525_instrument_valuation_count_based_guards.sql"
+ROLLBACK_525 = SQL_DIR / "rollback" / "525_instrument_valuation_count_based_guards.sql"
 
 # Columns that set the cap against a flow: both guards.
 CAP_COLUMNS = (
@@ -197,15 +197,15 @@ def _shape_and_rows(conn: psycopg.Connection[Any]) -> tuple[list[tuple[str, str]
 
 
 @pytest.mark.db
-def test_rollback_restores_sql_522(_seed: psycopg.Connection[Any]) -> None:
-    _apply(_seed, SQL_523)
+def test_rollback_restores_sql_524(_seed: psycopg.Connection[Any]) -> None:
+    _apply(_seed, SQL_525)
     forward = _shape_and_rows(_seed)
     _seed.rollback()
-    _apply(_seed, SQL_522)
+    _apply(_seed, SQL_524)
     control = _shape_and_rows(_seed)
     _seed.rollback()
-    _apply(_seed, SQL_523)
-    _apply(_seed, ROLLBACK_523)
+    _apply(_seed, SQL_525)
+    _apply(_seed, ROLLBACK_525)
     restored = _shape_and_rows(_seed)
     _seed.rollback()
     assert forward[0] == control[0]

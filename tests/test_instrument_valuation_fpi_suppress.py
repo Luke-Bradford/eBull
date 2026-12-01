@@ -31,7 +31,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
     # #2117: 24 = ratio-known ADR (fpi + ads_ratio row, ratio=10) → corrected,
     # not suppressed; 25 = multiclass issuer that ALSO has an ads_ratio row —
     # curated multiclass must DOMINATE (price NOT divided; Codex ckpt-1 #1).
-    # #3920 (sql/523): USD, and a snapshot period end within 18 months of the session, keep the count-based
+    # #3920 (sql/525): USD, and a snapshot period end within 18 months of the session, keep the count-based
     # columns' own guards out of these tests.
     conn.execute(
         "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) VALUES "

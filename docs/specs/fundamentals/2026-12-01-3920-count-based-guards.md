@@ -4,7 +4,7 @@
 departure 4, `2026-10-21-3919-ttm-stock-items-jkp-combine.md`). **Status:** build.
 
 sql/509 gave `instrument_valuation.pb_ratio` two guards. The other count-based and accounting columns had neither, so
-P/B and P/E could disagree on a non-USD or stale row. sql/523 puts both guards on every column that sets the cap
+P/B and P/E could disagree on a non-USD or stale row. sql/525 puts both guards on every column that sets the cap
 against an accounting value, and the age bound on ROE and ROA.
 
 ## Source rule
@@ -18,7 +18,8 @@ against an accounting value, and the age bound on ROE and ROA.
 
 ## Changes
 
-1. **sql/523**, `instrument_valuation` only. Output columns, their order and types, and the row set are unchanged.
+1. **sql/525**, `instrument_valuation` only, on sql/524's body (#3921's book equity). Output columns, their order
+   and types, and the row set are unchanged.
    - Both guards, through one lateral `gc.cap` (NULL unless the currency is `USD` and the session is inside the
      flows' bound): `enterprise_value`, `pe_ratio`, `price_sales`, `p_fcf_ratio`, `fcf_yield`, `ev_revenue`,
      `ev_ebitda`, `dividend_yield`.
@@ -56,7 +57,7 @@ against an accounting value, and the age bound on ROE and ROA.
    Same file.
 3. A fact in the wrong unit for its column is dropped and a matching fact is kept, including when both are filed for
    one period. `tests/test_fundamentals_unit_binding_3920.py`.
-4. The rollback restores sql/522's shape and rows. Same file as 1.
+4. The rollback restores sql/524's shape and rows. Same file as 1.
 5. The full-population A/B, `scripts/ab_3920_count_based_guards.py`: see below.
 
 Older view fixtures that inserted instruments with no currency, or snapshots dated 2025-01-01, would now be refused by
@@ -65,9 +66,10 @@ unchanged.
 
 ## A/B
 
-`PYTHONPATH=. uv run python scripts/ab_3920_count_based_guards.py` on the dev database, 2026-12-01 13:39Z. Control is
-sql/522's view body, treatment sql/523's, in one rolled-back REPEATABLE READ transaction. The dev stack keeps
-ingesting, so these counts compare only within this run.
+`PYTHONPATH=. uv run python scripts/ab_3920_count_based_guards.py` on the dev database, 2026-12-01 13:39Z. Control was
+sql/522's view body, treatment the same guards as a draft sql/523, in one rolled-back REPEATABLE READ transaction. The
+dev stack keeps ingesting, so these counts compare only within this run. The script now compares sql/524 with sql/525;
+it is re-run at the final commit after #3921 merges, and these numbers are replaced with that run's.
 
 - **Oracle:** PASS over 4,632 rows. Every cell equals the oracle derived from `instruments.currency`,
   `financial_periods_ttm` and `fundamentals_snapshot`.
