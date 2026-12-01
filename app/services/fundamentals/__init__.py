@@ -837,6 +837,27 @@ _PER_SHARE_COLUMNS: frozenset[str] = frozenset({"eps_basic", "eps_diluted", "dps
 _PER_SHARE_VALUE_BOUND = Decimal("1e8")
 _PER_SHARE_SCALE = Decimal("0.0001")
 
+# #3920 — the unit each column kind takes; see _fact_unit_fits_column. Every tracked column not named here as
+# per-share, a share count or a ratio is monetary.
+_PER_SHARE_UNIT_COLUMNS: frozenset[str] = _PER_SHARE_COLUMNS | {"dps_cash_paid", "dividends_payable_per_share"}
+_SHARE_COUNT_COLUMNS: frozenset[str] = frozenset(
+    {
+        "shares_basic",
+        "shares_diluted",
+        "shares_outstanding",
+        "shares_issued_new",
+        "buyback_shares",
+        "treasury_shares",
+        "shares_authorized",
+        "shares_issued",
+        "antidilutive_securities",
+    }
+)
+_RATIO_COLUMNS: frozenset[str] = frozenset({"effective_tax_rate"})
+_MONETARY_COLUMNS: frozenset[str] = (
+    frozenset(TRACKED_CONCEPTS) - _PER_SHARE_UNIT_COLUMNS - _SHARE_COUNT_COLUMNS - _RATIO_COLUMNS
+)
+
 # #3344 — EPS column -> the weighted-average share column it divides by (ASC 260).
 # See _eps_facts_contradicting_identity.
 _EPS_SHARES_COLUMN: dict[str, str] = {"eps_basic": "shares_basic", "eps_diluted": "shares_diluted"}
@@ -1307,6 +1328,29 @@ def _fact_period_ended_by_filing(fact: FactRow) -> bool:
     keeps the fact as filed, only period derivation ignores it.
     """
     return fact.period_end <= fact.filed_date
+
+
+def _fact_unit_fits_column(fact: FactRow, reported_currency: str) -> bool:
+    """False for a monetary or per-share fact whose unit is not that kind's.
+
+    #3920 — the extractor admits ``USD``, ``USD/shares``, ``shares`` and ``pure``
+    for every concept (``_UNIT_PRIORITY``), so nothing bound a unit to the field
+    it fills: a ``Revenues`` fact tagged in ``shares`` filled ``revenue``, and
+    could displace the currency fact for the same period. A monetary column
+    (and a raw-only concept, all monetary) takes only the reported currency; a
+    per-share column only ``<currency>/shares``. Share-count and ``pure``
+    columns are not checked.
+    """
+    if fact.concept in RAW_ONLY_CONCEPTS:
+        return fact.unit == reported_currency
+    mapping = _TAG_TO_COLUMN.get(fact.concept)
+    if mapping is None:
+        return True
+    if mapping[0] in _PER_SHARE_UNIT_COLUMNS:
+        return fact.unit == f"{reported_currency}/shares"
+    if mapping[0] in _MONETARY_COLUMNS:
+        return fact.unit == reported_currency
+    return True
 
 
 def _eps_facts_contradicting_identity(facts: Sequence[FactRow]) -> set[int]:
@@ -1880,7 +1924,13 @@ def _derive_periods_from_facts(
     """
     dps_values = dps_values or {}
     # Filtered once here: the YTD pool below reads ``facts`` too, not only ``grouped``.
-    facts = [f for f in facts if _per_share_value_is_representable(f) and _fact_period_ended_by_filing(f)]
+    facts = [
+        f
+        for f in facts
+        if _per_share_value_is_representable(f)
+        and _fact_period_ended_by_filing(f)
+        and _fact_unit_fits_column(f, reported_currency)
+    ]
     refuted = _eps_facts_contradicting_identity(facts) | _share_counts_contradicting_cover(facts)
     facts = [f for i, f in enumerate(facts) if i not in refuted]
 

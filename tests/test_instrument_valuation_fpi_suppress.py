@@ -31,11 +31,13 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
     # #2117: 24 = ratio-known ADR (fpi + ads_ratio row, ratio=10) → corrected,
     # not suppressed; 25 = multiclass issuer that ALSO has an ads_ratio row —
     # curated multiclass must DOMINATE (price NOT divided; Codex ckpt-1 #1).
+    # #3920 (sql/523): USD, and a snapshot period end within 18 months of the session, keep the count-based
+    # columns' own guards out of these tests.
     conn.execute(
-        "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES "
-        "(21,'FADR','Foreign Issuer Co',TRUE),(22,'DOM','Domestic Co',TRUE),"
-        "(23,'DADR','Domestic Filer Ltd-ADR',TRUE),(24,'RADR','Ratio ADR Co',TRUE),"
-        "(25,'MCLS','Multiclass Issuer Co',TRUE)"
+        "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) VALUES "
+        "(21,'FADR','Foreign Issuer Co',TRUE,'USD'),(22,'DOM','Domestic Co',TRUE,'USD'),"
+        "(23,'DADR','Domestic Filer Ltd-ADR',TRUE,'USD'),(24,'RADR','Ratio ADR Co',TRUE,'USD'),"
+        "(25,'MCLS','Multiclass Issuer Co',TRUE,'USD')"
     )
     conn.execute(
         "INSERT INTO external_identifiers "
@@ -60,7 +62,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
             "INSERT INTO fundamentals_snapshot "
             "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
             " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-            "VALUES (%s, '2025-01-01', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
+            "VALUES (%s, '2026-06-30', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
             (iid,),
         )
     # #2117 curated ADS ratios: 24 → 10:1 (corrected), 25 → 5:1 (must be

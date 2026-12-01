@@ -49,7 +49,9 @@ def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
     conn = ebull_test_conn
     for iid, quarters in NI_QUARTER.items():
         conn.execute(
-            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable) VALUES (%s, %s, %s, TRUE)",
+            # #3920 (sql/523): USD keeps the count-based columns' currency guard out of these tests.
+            "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
+            "VALUES (%s, %s, %s, TRUE, 'USD')",
             (iid, f"T{iid}", f"Total Form {iid}"),
         )
         for i, (end, qt, ni) in enumerate(zip(Q_ENDS, Q_TYPES, quarters, strict=True)):
