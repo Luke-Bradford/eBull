@@ -70,6 +70,39 @@ def test_rediscovery_without_a_date_keeps_the_stored_filing_date(
     assert row.filed_at == instant
 
 
+def test_read_back_maps_filing_date_and_the_columns_after_it_by_name(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    # filing_date sits mid-SELECT but last in ManifestRow; the dict_row mapping must keep every later column in place.
+    conn = ebull_test_conn
+    _seed(conn)
+    url = "https://www.sec.gov/Archives/edgar/data/386901/000038690126000002/x.htm"
+    _record(conn, "0000386901-26-000001", filed_at=datetime(2026, 11, 27, tzinfo=UTC), filing_date=date(2026, 11, 27))
+    record_manifest_entry(
+        conn,
+        "0000386901-26-000002",
+        cik=_CIK,
+        form="8-K/A",
+        source="sec_8k",
+        subject_type="issuer",
+        subject_id=str(_IID),
+        instrument_id=_IID,
+        filed_at=datetime(2026, 11, 30, tzinfo=UTC),
+        primary_document_url=url,
+        is_amendment=True,
+        amends_accession="0000386901-26-000001",
+        filing_date=date(2026, 11, 30),
+    )
+    row = get_manifest_row(conn, "0000386901-26-000002")
+    assert row is not None
+    assert row.filing_date == date(2026, 11, 30)
+    assert row.accepted_at is None
+    assert row.primary_document_url == url
+    assert row.is_amendment is True
+    assert row.amends_accession == "0000386901-26-000001"
+    assert row.ingest_status == "pending"
+
+
 def test_daily_index_reconcile_writes_the_index_date(ebull_test_conn: psycopg.Connection[tuple]) -> None:  # noqa: F811
     conn = ebull_test_conn
     _seed(conn)
