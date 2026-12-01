@@ -3,9 +3,10 @@
 Spec: ``docs/specs/fundamentals/2026-10-21-3919-ttm-stock-items-jkp-combine.md`` ("Acceptance", tests 1-14). One
 fixture instrument per case, expected values written out by hand. The view's annual bound reads ``CURRENT_DATE``,
 which a test cannot set, so period ends are placed relative to the database's ``CURRENT_DATE`` (month granularity,
-test 6), and the day-granularity boundary is tested by applying sql/512's own body with ``CURRENT_DATE`` replaced by a
-literal clock. ``financial_periods.reported_currency`` is NOT NULL, so the NULL-currency variants of test 8 drop the
-constraint inside their own rolled-back transaction: the guard is defence in depth, and the test pins it anyway.
+test 6), and the day-granularity boundary is tested by applying the deployed body (sql/522's, which keeps sql/512's
+combine) with ``CURRENT_DATE`` replaced by a literal clock. ``financial_periods.reported_currency`` is NOT NULL, so
+the NULL-currency variants of test 8 drop the constraint inside their own rolled-back transaction: the guard is
+defence in depth, and the test pins it anyway.
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ from tests.fixtures.pit_market_cap import seed_pit_step
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql"
 SQL_508 = SQL_DIR / "508_financial_periods_ttm_dividend_window_guard.sql"
 SQL_509 = SQL_DIR / "509_instrument_valuation_pb_total_form.sql"
-SQL_512 = SQL_DIR / "512_financial_periods_ttm_stock_items_combine.sql"
+#: #3913: sql/522 re-creates sql/512's financial_periods_ttm with ni_star_ttm appended; its body is the deployed one.
+SQL_522 = SQL_DIR / "522_ni_star_concepts.sql"
 ROLLBACK_512 = SQL_DIR / "rollback" / "512_financial_periods_ttm_stock_items_combine.sql"
 
 (
@@ -318,12 +320,13 @@ def test_6_the_annual_row_is_usable_through_its_bound_month_end(
 
 @pytest.mark.db
 def test_6_day_granularity_bound_through_the_view_body(_seed: psycopg.Connection[Any]) -> None:
-    """sql/512's own body under literal clocks: usable on the bound's month-end, unusable the day after."""
+    """The deployed body (sql/512's combine, re-created by sql/522) under literal clocks: usable on the bound's
+    month-end, unusable the day after."""
     fy = _months_back(CLOCK.today, 18)
     bound = _month_end(CLOCK.today)
     got = {}
     for clock in (bound, bound + timedelta(days=1)):
-        _apply(_seed, SQL_512, clock=clock)
+        _apply(_seed, SQL_522, clock=clock)
         got[clock] = _eq(_seed, BOUND_IN)
         _seed.rollback()
     assert got == {bound: (200, fy), bound + timedelta(days=1): (100, fy - timedelta(days=10))}
@@ -461,7 +464,8 @@ def _binds(conn: psycopg.Connection[Any]) -> bool:
 @pytest.mark.db
 def test_13_rollback_restores_sql_508_and_509(_seed: psycopg.Connection[Any]) -> None:
     forward = _meta(_seed)
-    assert forward[0][5][-1] == "shareholders_equity_end date"
+    # sql/512 appended shareholders_equity_end; sql/522 (#3913) appends ni_star_ttm after it.
+    assert forward[0][5][-2:] == ["shareholders_equity_end date", "ni_star_ttm numeric"]
     _apply(_seed, ROLLBACK_512)
     restored = _meta(_seed)
     assert _binds(_seed)

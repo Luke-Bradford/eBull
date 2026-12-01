@@ -354,6 +354,16 @@ TRACKED_CONCEPTS: dict[str, tuple[str, ...]] = {
     # treated as a point-in-time stock (mirrors how shares_basic /
     # shares_diluted are aggregated — TTM uses latest, not sum).
     "antidilutive_securities": ("AntidilutiveSecuritiesExcludedFromComputationOfEarningsPerShareAmount",),
+    # #3913: JKP's NI* inputs. NI* is IB, else NI − xido* (JKP Table 5); our IB mapping is
+    # IncomeLossFromContinuingOperations (app/services/factor_panel.py ``IB``). Discontinued operations read the
+    # parent concept first, then the consolidated one: NetIncomeLoss is the parent's, so its deduction should be
+    # too when filed. sql/522's financial_periods_ttm.ni_star_ttm combines them per quarter.
+    "income_continuing_ops": ("IncomeLossFromContinuingOperations",),
+    "discontinued_ops": (
+        "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
+        "IncomeLossFromDiscontinuedOperationsNetOfTax",
+    ),
+    "extraordinary_items": ("ExtraordinaryItemNetOfTax",),
 }
 
 # DEI (document-and-entity-information) cover-page facts. Thin set —

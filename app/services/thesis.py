@@ -273,7 +273,11 @@ _MAX_TOKENS_CRITIC = 2048
 # annual/quarterly combine (sql/512): the latest usable FY value unless the
 # latest quarter's is reported at a later period end, not the latest quarter
 # alone. _WRITER_SYSTEM states the selected equity.
-_PROMPT_VERSION = "v12"
+# v13 (#3913): a context field's MEANING changes. `valuation.pe_ratio`'s
+# numerator is now JKP's NI* (sql/522): TTM income from continuing operations,
+# else net income less discontinued operations and extraordinary items, not
+# TTM net income. _WRITER_SYSTEM states the numerator.
+_PROMPT_VERSION = "v13"
 
 # thesis_runs.trigger — matches the table CHECK in sql/218.
 RunTrigger = Literal["manual", "cascade", "scheduled"]
@@ -1358,7 +1362,9 @@ You will be given a research context including:
   `price_as_of`. The market-cap multiples (P/E, P/B, P/FCF, FCF yield,
   dividend yield, EV/revenue, EV/EBITDA) are priced at `valuation_price`, the
   close of `session`, whether or not `is_complete_ttm` is true. P/E is market
-  cap / TTM net income and P/B is market cap / the selected equity: the
+  cap / TTM earnings before discontinued operations and extraordinary items
+  (income from continuing operations where filed, else net income less those
+  items), and P/B is market cap / the selected equity: the
   latest annual equity when it is reported, usable through the month-end 18
   months after its period end (as of today) and in the quarter's currency,
   unless the latest quarter reports equity at a later period end; otherwise

@@ -784,6 +784,10 @@ _FLOW_COLUMNS: frozenset[str] = frozenset(
         "intangible_amortization",
         "deferred_income_tax",
         "other_nonoperating_income",
+        # #3913 — JKP NI* inputs (IB, discontinued operations, extraordinary items).
+        "income_continuing_ops",
+        "discontinued_ops",
+        "extraordinary_items",
     }
 )
 
@@ -948,6 +952,11 @@ class PeriodRow:
     additional_paid_in_capital: Decimal | None = None
     accumulated_oci: Decimal | None = None
     antidilutive_securities: Decimal | None = None
+
+    # #3913 — JKP NI* inputs; sql/522's financial_periods_ttm.ni_star_ttm combines them per quarter.
+    income_continuing_ops: Decimal | None = None
+    discontinued_ops: Decimal | None = None
+    extraordinary_items: Decimal | None = None
 
     # Provenance
     source: str = "sec_edgar"
@@ -1755,6 +1764,42 @@ def _q4_on_fy_basis(fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: 
     return fy_fact.val - best.pop() if len(best) == 1 else None
 
 
+#: #3913 — the columns a reclass to discontinued operations moves value between. NI is the sum of both, so it stays.
+_RECLASS_COLUMNS: frozenset[str] = frozenset({"income_continuing_ops", "discontinued_ops"})
+
+
+def _q4_nine_months_recast(fy_fact: FactRow, facts: Sequence[FactRow], q4_val: Decimal) -> bool:
+    """#3913 — True when a derived Q4 subtracted nine months another filing reported and a later one recast.
+
+    A 10-K that moves a segment to discontinued operations recasts the year's IB and DO, but the nine months it is
+    reduced by were first filed in the Q3 10-Q, before the move: the segment's nine months land in Q4 (HON, Q4 2025:
+    IB $835M against $2,855M on the recast basis). The 10-K's own Q4 or own nine months are one basis and are kept.
+    Otherwise a nine-month fact filed after the 10-K that differs from the one subtracted shows the bases differ.
+    """
+    lo, hi = _FLOW_DURATION_DAYS["Q4"]
+    fy_lo, fy_hi = _FLOW_DURATION_DAYS["FY"]
+    same = [f for f in facts if f.concept == fy_fact.concept and f.unit == fy_fact.unit and f.period_start is not None]
+    own_q4 = {
+        f.val
+        for f in same
+        if f.accession_number == fy_fact.accession_number
+        and f.period_end == fy_fact.period_end
+        and lo <= (f.period_end - f.period_start).days <= hi  # type: ignore[operator]
+    }
+    nine_months = [
+        f
+        for f in same
+        if f.period_start == fy_fact.period_start
+        and lo <= (fy_fact.period_end - f.period_end).days <= hi
+        and fy_lo - hi <= (f.period_end - f.period_start).days <= fy_hi - lo  # type: ignore[operator]
+    ]
+    # _q4_on_fy_basis's rules 1 and 2 on the 10-K's own accession.
+    if len(own_q4) == 1 or any(f.accession_number == fy_fact.accession_number for f in nine_months):
+        return False
+    subtracted = fy_fact.val - q4_val
+    return any(f.filed_date > fy_fact.filed_date and f.val != subtracted for f in nine_months)
+
+
 def _weakest_dividends_paid_concept(rows: Sequence[PeriodRow]) -> str | None:
     """#3916 — the provenance of a Q4 derived as FY − Q1 − Q2 − Q3: the lowest-priority concept among its operands.
 
@@ -2199,6 +2244,8 @@ def _derive_periods_from_facts(
                 else None
             )
             if on_basis is not None:
+                if col in _RECLASS_COLUMNS and fy_leaf is not None and _q4_nine_months_recast(fy_leaf, facts, on_basis):
+                    continue  # the window quarter falls back to NI (#3913)
                 setattr(q4, col, on_basis)
                 if col == "dividends_paid":
                     q4.dividends_paid_concept = fy_row.dividends_paid_concept
@@ -2214,6 +2261,8 @@ def _derive_periods_from_facts(
             if q1_val is None or q2_val is None or q3_val is None:
                 continue  # cannot derive — would overstate Q4
             derived = fy_val - q1_val - q2_val - q3_val
+            if col in _RECLASS_COLUMNS and fy_leaf is not None and _q4_nine_months_recast(fy_leaf, facts, derived):
+                continue  # the window quarter falls back to NI (#3913)
             setattr(q4, col, derived)
             if col == "dividends_paid":
                 q4.dividends_paid_concept = _weakest_dividends_paid_concept((fy_row, q1, q2, q3))
@@ -2269,6 +2318,7 @@ def _upsert_period_raw(
             deferred_income_tax, other_nonoperating_income,
             additional_paid_in_capital, accumulated_oci,
             antidilutive_securities,
+            income_continuing_ops, discontinued_ops, extraordinary_items,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
             balance_sheet_presented, ingestion_run_id, dividends_paid_concept
@@ -2291,6 +2341,7 @@ def _upsert_period_raw(
             %(deferred_income_tax)s, %(other_nonoperating_income)s,
             %(additional_paid_in_capital)s, %(accumulated_oci)s,
             %(antidilutive_securities)s,
+            %(income_continuing_ops)s, %(discontinued_ops)s, %(extraordinary_items)s,
             %(source)s, %(source_ref)s, %(reported_currency)s,
             %(form_type)s, %(filed_date)s, %(is_restated)s, %(is_derived)s,
             %(balance_sheet_presented)s, %(ingestion_run_id)s, %(dividends_paid_concept)s
@@ -2346,6 +2397,9 @@ def _upsert_period_raw(
             additional_paid_in_capital = EXCLUDED.additional_paid_in_capital,
             accumulated_oci = EXCLUDED.accumulated_oci,
             antidilutive_securities = EXCLUDED.antidilutive_securities,
+            income_continuing_ops = EXCLUDED.income_continuing_ops,
+            discontinued_ops = EXCLUDED.discontinued_ops,
+            extraordinary_items = EXCLUDED.extraordinary_items,
             form_type = EXCLUDED.form_type,
             filed_date = EXCLUDED.filed_date,
             is_restated = EXCLUDED.is_restated,
@@ -2412,6 +2466,9 @@ def _upsert_period_raw(
             "additional_paid_in_capital": period.additional_paid_in_capital,
             "accumulated_oci": period.accumulated_oci,
             "antidilutive_securities": period.antidilutive_securities,
+            "income_continuing_ops": period.income_continuing_ops,
+            "discontinued_ops": period.discontinued_ops,
+            "extraordinary_items": period.extraordinary_items,
             "source": period.source,
             "source_ref": period.source_ref,
             "reported_currency": period.reported_currency,
@@ -2608,6 +2665,7 @@ def _canonical_merge_instrument(
             comprehensive_income, intangible_amortization,
             deferred_income_tax, other_nonoperating_income,
             antidilutive_securities,
+            income_continuing_ops, discontinued_ops, extraordinary_items,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
             dividends_paid_concept, normalization_status
@@ -2672,6 +2730,7 @@ def _canonical_merge_instrument(
             b.comprehensive_income, b.intangible_amortization,
             b.deferred_income_tax, b.other_nonoperating_income,
             b.antidilutive_securities,
+            b.income_continuing_ops, b.discontinued_ops, b.extraordinary_items,
             b.source, b.source_ref, b.reported_currency,
             b.form_type, b.filed_date, b.is_restated, b.is_derived,
             b.dividends_paid_concept, 'normalized'
@@ -2737,6 +2796,9 @@ def _canonical_merge_instrument(
             additional_paid_in_capital = EXCLUDED.additional_paid_in_capital,
             accumulated_oci = EXCLUDED.accumulated_oci,
             antidilutive_securities = EXCLUDED.antidilutive_securities,
+            income_continuing_ops = EXCLUDED.income_continuing_ops,
+            discontinued_ops = EXCLUDED.discontinued_ops,
+            extraordinary_items = EXCLUDED.extraordinary_items,
             source = EXCLUDED.source,
             source_ref = EXCLUDED.source_ref,
             form_type = EXCLUDED.form_type,
