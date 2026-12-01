@@ -784,6 +784,10 @@ _FLOW_COLUMNS: frozenset[str] = frozenset(
         "intangible_amortization",
         "deferred_income_tax",
         "other_nonoperating_income",
+        # #3913 — JKP NI* inputs (IB, discontinued operations, extraordinary items).
+        "income_continuing_ops",
+        "discontinued_ops",
+        "extraordinary_items",
     }
 )
 
@@ -948,6 +952,11 @@ class PeriodRow:
     additional_paid_in_capital: Decimal | None = None
     accumulated_oci: Decimal | None = None
     antidilutive_securities: Decimal | None = None
+
+    # #3913 — JKP NI* inputs; sql/522's financial_periods_ttm.ni_star_ttm combines them per quarter.
+    income_continuing_ops: Decimal | None = None
+    discontinued_ops: Decimal | None = None
+    extraordinary_items: Decimal | None = None
 
     # Provenance
     source: str = "sec_edgar"
@@ -2193,6 +2202,7 @@ def _upsert_period_raw(
             deferred_income_tax, other_nonoperating_income,
             additional_paid_in_capital, accumulated_oci,
             antidilutive_securities,
+            income_continuing_ops, discontinued_ops, extraordinary_items,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
             balance_sheet_presented, ingestion_run_id
@@ -2215,6 +2225,7 @@ def _upsert_period_raw(
             %(deferred_income_tax)s, %(other_nonoperating_income)s,
             %(additional_paid_in_capital)s, %(accumulated_oci)s,
             %(antidilutive_securities)s,
+            %(income_continuing_ops)s, %(discontinued_ops)s, %(extraordinary_items)s,
             %(source)s, %(source_ref)s, %(reported_currency)s,
             %(form_type)s, %(filed_date)s, %(is_restated)s, %(is_derived)s,
             %(balance_sheet_presented)s, %(ingestion_run_id)s
@@ -2270,6 +2281,9 @@ def _upsert_period_raw(
             additional_paid_in_capital = EXCLUDED.additional_paid_in_capital,
             accumulated_oci = EXCLUDED.accumulated_oci,
             antidilutive_securities = EXCLUDED.antidilutive_securities,
+            income_continuing_ops = EXCLUDED.income_continuing_ops,
+            discontinued_ops = EXCLUDED.discontinued_ops,
+            extraordinary_items = EXCLUDED.extraordinary_items,
             form_type = EXCLUDED.form_type,
             filed_date = EXCLUDED.filed_date,
             is_restated = EXCLUDED.is_restated,
@@ -2335,6 +2349,9 @@ def _upsert_period_raw(
             "additional_paid_in_capital": period.additional_paid_in_capital,
             "accumulated_oci": period.accumulated_oci,
             "antidilutive_securities": period.antidilutive_securities,
+            "income_continuing_ops": period.income_continuing_ops,
+            "discontinued_ops": period.discontinued_ops,
+            "extraordinary_items": period.extraordinary_items,
             "source": period.source,
             "source_ref": period.source_ref,
             "reported_currency": period.reported_currency,
@@ -2530,6 +2547,7 @@ def _canonical_merge_instrument(
             comprehensive_income, intangible_amortization,
             deferred_income_tax, other_nonoperating_income,
             antidilutive_securities,
+            income_continuing_ops, discontinued_ops, extraordinary_items,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
             normalization_status
@@ -2594,6 +2612,7 @@ def _canonical_merge_instrument(
             b.comprehensive_income, b.intangible_amortization,
             b.deferred_income_tax, b.other_nonoperating_income,
             b.antidilutive_securities,
+            b.income_continuing_ops, b.discontinued_ops, b.extraordinary_items,
             b.source, b.source_ref, b.reported_currency,
             b.form_type, b.filed_date, b.is_restated, b.is_derived,
             'normalized'
@@ -2659,6 +2678,9 @@ def _canonical_merge_instrument(
             additional_paid_in_capital = EXCLUDED.additional_paid_in_capital,
             accumulated_oci = EXCLUDED.accumulated_oci,
             antidilutive_securities = EXCLUDED.antidilutive_securities,
+            income_continuing_ops = EXCLUDED.income_continuing_ops,
+            discontinued_ops = EXCLUDED.discontinued_ops,
+            extraordinary_items = EXCLUDED.extraordinary_items,
             source = EXCLUDED.source,
             source_ref = EXCLUDED.source_ref,
             form_type = EXCLUDED.form_type,
