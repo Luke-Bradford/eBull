@@ -5189,7 +5189,9 @@ def daily_research_refresh() -> None:
         else:
             with (
                 SecFilingsProvider(user_agent=settings.sec_user_agent) as sec,
-                connect_job() as conn,
+                # autocommit=True is load-bearing (#2273): refresh_filings
+                # commits per instrument only on an autocommit connection.
+                connect_job(autocommit=True) as conn,
             ):
                 # #1011 — daily incremental uses the same three-tier
                 # allow-list as the bootstrap. Pre-fix this was
@@ -5221,7 +5223,7 @@ def daily_research_refresh() -> None:
         if settings.companies_house_api_key:
             with (
                 CompaniesHouseFilingsProvider(api_key=settings.companies_house_api_key) as ch,
-                connect_job() as conn,
+                connect_job(autocommit=True) as conn,  # #2273, as above
             ):
                 ch_summary: FilingsRefreshSummary = refresh_filings(
                     provider=ch,
@@ -10566,7 +10568,10 @@ def drs_disclosure_refresh() -> None:
 
     with _tracked_job(JOB_DRS_DISCLOSURE_REFRESH) as tracker:
         with (
-            connect_job() as conn,
+            # autocommit=True (#2273): each filing's write commits on its own,
+            # so the stored-observation frontier advances as the run goes and a
+            # restart resumes instead of re-fetching every filing.
+            connect_job(autocommit=True) as conn,
             SecFilingsProvider(user_agent=settings.sec_user_agent) as provider,
         ):
             result = refresh_drs_disclosures(conn, provider)
@@ -11030,7 +11035,10 @@ def filings_history_seed(params: Mapping[str, Any]) -> None:
 
         with (
             SecFilingsProvider(user_agent=settings.sec_user_agent) as sec,
-            connect_job() as conn,
+            # autocommit=True is load-bearing (#2273): without it the whole
+            # CIK-mapped walk commits once, and an operator cancel or a
+            # restart throws every instrument's filings away.
+            connect_job(autocommit=True) as conn,
         ):
             summary = refresh_filings(
                 provider=sec,

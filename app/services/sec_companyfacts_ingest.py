@@ -173,9 +173,15 @@ def ingest_companyfacts_archive(
     XBRL facts into ``financial_facts_raw`` for matching universe instruments.
 
     Returns a summary suitable for stage telemetry. Per-entry parse
-    errors are counted, not raised. The caller (orchestrator) commits
-    the surrounding transaction so all facts ingested in this archive
-    are atomically visible.
+    errors are counted, not raised.
+
+    Each CIK entry commits on its own; the archive is NOT one atomic unit
+    (#2273). The start row is committed before the loop and nothing runs on
+    ``conn`` between entries, so every per-CIK ``with conn.transaction()``
+    starts on an idle connection and is a real ``BEGIN``/``COMMIT``, not a
+    savepoint. Keep it that way: a read on ``conn`` inside the loop would
+    re-open an implicit transaction and turn the rest of the archive into
+    savepoints held until the end.
     """
     if cik_to_instrument is None:
         cik_to_instrument = _load_cik_to_instrument(conn)

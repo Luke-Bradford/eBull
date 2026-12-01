@@ -895,6 +895,11 @@ def backfill_cusip_coverage(
     sweep = SweepReport(candidates_seen=0, promoted=0, rewashed=0, rewash_deferred=0, rewash_failed=0)
     while True:
         pass_report = sweep_resolvable_unresolved_cusips(conn)
+        # Commit each pass (#2273). Without it the 1000-row cap bounds
+        # nothing: every pass's per-row savepoints ride ONE transaction that
+        # lasts the whole backlog drain. The first commit also lands the
+        # mappings inserted above, which the final commit would land anyway.
+        conn.commit()
         sweep = SweepReport(
             candidates_seen=sweep.candidates_seen + pass_report.candidates_seen,
             promoted=sweep.promoted + pass_report.promoted,
