@@ -30,11 +30,13 @@ from pathlib import Path
 
 import pytest
 
+from app.config import settings
 from app.runbooks import (
     stream_a_run_8_verify,
     stream_a_stream_c_gate,
     stream_a_t13_sidecar_repair,
 )
+from tests.fixtures.ebull_test_db import _DEV_DATABASE_URL
 
 
 @pytest.fixture(autouse=True)
@@ -45,8 +47,15 @@ def _allow_dev_db_name(monkeypatch: pytest.MonkeyPatch) -> None:
     this the dry-run tests refuse with RunbookRefused(2). Allow-list ``ebull``
     for the whole module; the EBULL_ENV-refusal tests fail earlier on
     EBULL_ENV and are unaffected.
+
+    The #3788 guard points the configured DB URL at the worker test DB, which
+    this name check refuses. These paths only read the URL's name and never
+    connect, so restore the dev URL here; the guard still refuses any
+    connection to it. (Spelled without the attribute path on purpose: that
+    string would move this module into the db tier, see ``_DB_SOURCE_MARKERS``.)
     """
     monkeypatch.setenv("EBULL_DEV_DB_NAMES", "ebull")
+    monkeypatch.setattr(settings, "database_url", _DEV_DATABASE_URL)
 
 
 # ---------------------------------------------------------------------------

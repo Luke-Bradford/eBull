@@ -65,8 +65,10 @@ def test_beat_inserts_then_updates_row(_cleanup_subsystems: list[str]) -> None:
 
 def test_beat_swallows_db_errors() -> None:
     """A heartbeat write that fails must not raise — the next tick resyncs."""
+    # Port 1 refuses the connection. Not the dev cluster: the #3788 guard
+    # refuses any test connection to it, even one meant to fail.
     writer = HeartbeatWriter(
-        "postgresql://postgres:wrongpw@127.0.0.1:5432/ebull",
+        "postgresql://postgres:wrongpw@127.0.0.1:1/ebull",
         pid=99999,
         process_started_at=datetime.now(UTC),
     )
