@@ -102,22 +102,17 @@ def test_q4_on_one_concept_still_derives_by_subtraction() -> None:
     assert rows["Q4"].dividends_paid_concept == GENERIC
 
 
-def test_ordinary_dividends_is_the_last_resort() -> None:
-    """26 lost publications file only ``PaymentsOfOrdinaryDividends`` in a window quarter (#3903 section 7)."""
-    order = TRACKED_CONCEPTS["dividends_paid"]
-    assert order[-1] == "PaymentsOfOrdinaryDividends"
-    (row,) = _derive_periods_from_facts(
-        [_fact("PaymentsOfOrdinaryDividends", "7", "2025-01-01", "2025-03-31", fp="Q1", accn="q1")]
-    )
-    assert (row.dividends_paid, row.dividends_paid_concept) == (Decimal("7"), "PaymentsOfOrdinaryDividends")
+def test_specials_ordinary_deductions_and_declared_cash_are_raw_only() -> None:
+    """Stored in ``financial_facts_raw`` for readers to screen with; never a ``dividends_paid`` value.
 
-
-def test_specials_deductions_and_declared_cash_are_raw_only() -> None:
-    """Stored in ``financial_facts_raw`` for readers to screen with; never a ``dividends_paid`` value."""
+    ``PaymentsOfOrdinaryDividends`` included: read into ``dividends_paid`` it puts BAC at 1.195x its filed
+    ``DividendsCommonStockCash`` (preferred dividends inside), and the #3903 generic-concept candidates rise
+    (scripts/ab_3916_dividends_paid.py section 5)."""
     from app.providers.implementations.sec_fundamentals import _ALL_TRACKED_TAGS, RAW_ONLY_CONCEPTS
     from app.services.fundamentals import _TAG_TO_COLUMN
 
     for concept in (
+        "PaymentsOfOrdinaryDividends",
         "PaymentsOfCapitalDistribution",
         "PaymentsOfDividendsPreferredStockAndPreferenceStock",
         "PaymentsOfDividendsMinorityInterest",
@@ -130,6 +125,7 @@ def test_specials_deductions_and_declared_cash_are_raw_only() -> None:
         [
             _fact("Revenues", "100", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
             _fact("PaymentsOfCapitalDistribution", "9", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
+            _fact("PaymentsOfOrdinaryDividends", "7", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
         ]
     )
     assert row.dividends_paid is None

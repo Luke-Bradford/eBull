@@ -1,5 +1,4 @@
-"""#3916 A/B: ``dividends_paid`` read from the common-stock concept first and ``PaymentsOfOrdinaryDividends`` as the
-last resort, against main's concept order.
+"""#3916 A/B: ``dividends_paid`` read from the common-stock concept first, against main's concept order.
 
 Read-only; one REPEATABLE READ snapshot. For every instrument with facts in ``financial_facts_raw``, the normaliser's
 ``_derive_periods_from_facts`` runs twice on the same facts (the normaliser's own query):
@@ -18,16 +17,25 @@ Prints, and exits non-zero on a wiring failure:
    cells, the control and the treatment, checked against the view for the stored cells, ÷ ``market_cap_live``.
    Every instrument whose yield moves between control and treatment is listed with each changed member and its cause;
 4. the window members still on ``PaymentsOfDividends`` or ``PaymentsOfOrdinaryDividends`` in the treatment, i.e. the
-   generic-concept members a reader can now see and refuse.
+   generic-concept members a reader can now see and refuse;
+5. with ``--companyfacts``, the #3903 acceptance counts per arm, before any backfill: each window member against the
+   filing rule (``measure_3903_dividend_premise.priority_value`` under that arm's concept order, as of the member's
+   own filed date): agreeing within 0.5%, a member defect (differs), a missed member (NULL where the rule derives a
+   nonzero payment), unresolved or no fact; and the generic-concept candidates of #3903 Amendment 1 (a window with a
+   member on ``PaymentsOfDividends`` whose four-quarter Σ over the filed ``DividendsCommonStockCash`` lies outside
+   [0.95, 1.05]), listed by name per arm.
 
-    PYTHONPATH=. uv run python scripts/ab_3916_dividends_paid.py
+    PYTHONPATH=. uv run python scripts/ab_3916_dividends_paid.py --companyfacts .scratch/companyfacts.zip
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import logging
 import subprocess
 import sys
+import zipfile
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -38,6 +46,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 import app.services.fundamentals as fundamentals
+from app.providers.implementations.sec_fundamentals import TRACKED_CONCEPTS
+from scripts import measure_3903_dividend_premise as premise
 
 COL: Final = "dividends_paid"
 #: ``TRACKED_CONCEPTS["dividends_paid"]`` on main before #3916.
@@ -49,6 +59,12 @@ MAIN_ORDER: Final = (
     "DistributionMadeToLimitedLiabilityCompanyLLCMemberCashDistributionsPaid",
 )
 GENERIC: Final = ("PaymentsOfDividends", "PaymentsOfOrdinaryDividends")
+DECLARED: Final = "DividendsCommonStockCash"
+TOLERANCE: Final = Decimal("0.005")
+_CIK = (
+    "SELECT instrument_id, lpad(identifier_value, 10, '0') FROM external_identifiers "
+    "WHERE provider = 'sec' AND identifier_type = 'cik' AND is_primary"
+)
 
 _FACTS = """
     SELECT concept, unit, period_start, period_end, val, frame, form_type, fiscal_year, fiscal_period,
@@ -124,8 +140,142 @@ def _yield(obs: Decimal | None, cap: Decimal | None) -> Decimal | None:
     return (obs / cap * 100).quantize(Decimal("0.0001"))
 
 
+#: Concepts the #3903 rule reads: both arms' payment concepts and the declared screen.
+_RULE_CONCEPTS: Final = (*MAIN_ORDER, "PaymentsOfOrdinaryDividends", DECLARED)
+
+
+def _refetched(gaap: dict[str, Any]) -> list[fundamentals.FactRow]:
+    """Facts a re-fetch adds to ``financial_facts_raw``: the newly tracked, raw-only ``PaymentsOfOrdinaryDividends``,
+    USD, from the periodic forms the normaliser reads. The "after re-fetch" arm shows they move no member."""
+    out = []
+    for f in gaap.get("PaymentsOfOrdinaryDividends", {}).get("units", {}).get("USD", []):
+        if f.get("form") not in fundamentals.FUNDAMENTALS_FORMS or f.get("fy") is None or f.get("fp") is None:
+            continue
+        out.append(
+            fundamentals.FactRow(
+                concept="PaymentsOfOrdinaryDividends",
+                unit="USD",
+                period_start=date.fromisoformat(f["start"]) if f.get("start") else None,
+                period_end=date.fromisoformat(f["end"]),
+                val=Decimal(str(f["val"])),
+                frame=f.get("frame"),
+                form_type=f["form"],
+                fiscal_year=int(f["fy"]),
+                fiscal_period=f["fp"],
+                accession_number=f["accn"],
+                filed_date=date.fromisoformat(f["filed"]),
+            )
+        )
+    return out
+
+
+def rule_check(
+    gaap: dict[str, list[dict[str, Any]]],
+    window: list[dict[str, Any]],
+    cells: list[fundamentals.PeriodRow | None],
+    order: tuple[str, ...],
+) -> list[str]:
+    """Each member's state against the filing rule under ``order``, as of the member's own filed date."""
+    out = []
+    spans = premise.bounds(sorted(window, key=lambda r: r["period_end_date"]), Counter())
+    by_end = {e: s for s, e in spans}
+    with mock.patch.object(premise, "PAID", order):
+        for r, p in zip(window, cells, strict=True):
+            qe = r["period_end_date"]
+            as_of = None if p is None else p.filed_date
+            k, v, _ = premise.priority_value(gaap, by_end[qe], qe, as_of)
+            got = None if p is None else p.dividends_paid
+            if k != "value":
+                out.append(k)
+            elif got is None:
+                out.append("missed" if v else "zero not stored")
+            elif abs(got - v) <= TOLERANCE * max(abs(v), Decimal(1)):  # type: ignore[operator]
+                out.append("agree")
+            else:
+                out.append("defect")
+    return out
+
+
+def declared_ratio(gaap: dict[str, list[dict[str, Any]]], window: list[dict[str, Any]], total: Decimal) -> Any:
+    """Σ stored members ÷ the window's filed ``DividendsCommonStockCash``; None when a quarter does not resolve."""
+    spans = premise.bounds(sorted(window, key=lambda r: r["period_end_date"]), Counter())
+    declared = Decimal(0)
+    for qs, qe in spans:
+        k, v = premise.quarter_value(gaap.get(DECLARED, []), qs, qe)
+        if k != "value" or v is None:
+            return None
+        declared += v
+    if declared == 0:
+        return "paid against zero declared" if total > 0 else None
+    return total / declared
+
+
+def section5(
+    path: str,
+    gaaps: dict[int, dict[str, list[dict[str, Any]]]],
+    windows: dict[int, list[dict[str, Any]]],
+    arms: dict[str, dict[int, dict[tuple[str, date], fundamentals.PeriodRow]]],
+    symbols: dict[int, str],
+) -> None:
+    print(f"\n5. the #3903 acceptance counts per arm (companyfacts {path})")
+    new_order = tuple(TRACKED_CONCEPTS[COL])
+    orders = {"control": MAIN_ORDER, "treatment": new_order, "treatment after re-fetch": new_order}
+    states: dict[str, Counter[str]] = {a: Counter() for a in arms}
+    candidates: dict[str, list[str]] = {a: [] for a in arms}
+    defects: dict[str, set[str]] = {a: set() for a in arms}
+    for iid, w in sorted(windows.items()):
+        gaap = gaaps.get(iid)
+        if len(w) != 4 or gaap is None:
+            continue
+        for arm, cells_by in arms.items():
+            cells = [cells_by.get(iid, {}).get((r["period_type"], r["period_end_date"])) for r in w]
+            st = rule_check(gaap, w, cells, orders[arm])
+            states[arm].update(st)
+            if "defect" in st or "missed" in st:
+                defects[arm].add(str(symbols.get(iid)))
+            vals = [None if p is None else p.dividends_paid for p in cells]
+            if any(v is None for v in vals) or not any(
+                p is not None and p.dividends_paid_concept in GENERIC for p in cells
+            ):
+                continue
+            total = sum((v for v in vals if v is not None), Decimal(0))
+            ratio = declared_ratio(gaap, w, total)
+            if isinstance(ratio, str) or (ratio is not None and not (Decimal("0.95") <= ratio <= Decimal("1.05"))):
+                shown = ratio if isinstance(ratio, str) else f"{ratio:.3f}"
+                candidates[arm].append(f"{symbols.get(iid)} {shown}")
+    for arm in arms:
+        print(f"   {arm}: members {dict(states[arm].most_common())}")
+        print(f"   {arm}: windows with a member defect or missed member {len(defects[arm])}")
+        print(f"   {arm}: generic-concept candidates {len(candidates[arm])}: {', '.join(sorted(candidates[arm]))}")
+    refetch_moves = []
+    for iid, w in sorted(windows.items()):
+        pairs = [
+            (r, arms["treatment"].get(iid, {}).get(k), arms["treatment after re-fetch"].get(iid, {}).get(k))
+            for r in w
+            for k in [(r["period_type"], r["period_end_date"])]
+        ]
+        moved = [
+            f"{r['period_type']} {r['period_end_date']} {a and a.dividends_paid} -> {b and b.dividends_paid} "
+            f"[{b and b.dividends_paid_concept}]"
+            for r, a, b in pairs
+            if (a and a.dividends_paid) != (b and b.dividends_paid)
+        ]
+        if moved:
+            refetch_moves.append(f"   {symbols.get(iid)}: " + "; ".join(moved))
+    print(f"   window members changed by the re-fetch (treatment -> after re-fetch): {len(refetch_moves)} windows")
+    for line in refetch_moves:
+        print(line)
+    after = defects["treatment after re-fetch"]
+    print(f"   defect windows fixed (control -> after re-fetch): {', '.join(sorted(defects['control'] - after))}")
+    print(f"   defect windows new (control -> after re-fetch): {', '.join(sorted(after - defects['control']))}")
+
+
 def main() -> int:
     from app.config import settings
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--companyfacts", help="path to the SEC companyfacts.zip; enables section 5")
+    args = ap.parse_args()
 
     failures: list[str] = []
     logging.disable(logging.WARNING)  # the normaliser's fiscal-year collision log, once per arm per instrument
@@ -139,11 +289,15 @@ def main() -> int:
     other_differ = set_differ = 0
     changed: dict[int, dict[tuple[str, date], tuple[Any, Any]]] = defaultdict(dict)
     control_cells: dict[int, dict[tuple[str, date], fundamentals.PeriodRow]] = {}
+    refetch_cells: dict[int, dict[tuple[str, date], fundamentals.PeriodRow]] = {}
+    gaaps: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    zf = zipfile.ZipFile(args.companyfacts) if args.companyfacts else None
     treat_cells: dict[int, dict[tuple[str, date], fundamentals.PeriodRow]] = {}
     with psycopg.connect(settings.database_url) as conn:
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         conn.execute("SET statement_timeout = '600s'")
         symbols: dict[int, str] = dict(conn.execute("SELECT instrument_id, symbol FROM instruments").fetchall())
+        ciks: dict[int, str] = dict(conn.execute(_CIK).fetchall())
         windows: dict[int, list[dict[str, Any]]] = defaultdict(list)
         with conn.cursor(row_factory=dict_row) as cur:
             for r in cur.execute(_RANKED).fetchall():
@@ -160,6 +314,19 @@ def main() -> int:
                 control = {_key(p): p for p in fundamentals._derive_periods_from_facts(facts)}
             treat = {_key(p): p for p in fundamentals._derive_periods_from_facts(facts)}
             control_cells[iid], treat_cells[iid] = control, treat
+            if zf is not None and iid in ciks and len(windows.get(iid, [])) == 4:
+                try:
+                    g = json.loads(zf.read(f"CIK{ciks[iid]}.json")).get("facts", {}).get("us-gaap", {})
+                except KeyError:
+                    g = None
+                if g is not None:
+                    gaaps[iid] = {c: premise._cf_facts(g, c) for c in _RULE_CONCEPTS}
+                    extra = _refetched(g)
+                    refetch_cells[iid] = (
+                        {_key(p): p for p in fundamentals._derive_periods_from_facts([*facts, *extra])}
+                        if extra
+                        else treat
+                    )
             if control.keys() != treat.keys():
                 set_differ += 1
             for k, c in control.items():
@@ -256,6 +423,10 @@ def main() -> int:
                 names[p.dividends_paid_concept].add(str(symbols.get(iid)))
     for concept, k in generic.most_common():
         print(f"   {concept}: {k} members over {len(names[concept])} instruments")
+
+    if args.companyfacts:
+        arms = {"control": control_cells, "treatment": treat_cells, "treatment after re-fetch": refetch_cells}
+        section5(args.companyfacts, gaaps, windows, arms, symbols)
 
     print("\nRESULT:", "PASS" if not failures else "FAIL " + "; ".join(failures))
     return 0 if not failures else 1

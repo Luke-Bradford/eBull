@@ -257,14 +257,15 @@ TRACKED_CONCEPTS: dict[str, tuple[str, ...]] = {
     # shareholders of the parent entity") is read first. ``PaymentsOfDividends``
     # also covers preferred and noncontrolling-interest payments (us-gaap
     # definition), so it is the last resort; the concept that filled each cell is
-    # recorded as ``PeriodRow.dividends_paid_concept``.
+    # recorded as ``PeriodRow.dividends_paid_concept``. ``PaymentsOfOrdinaryDividends``
+    # is raw-only (RAW_ONLY_CONCEPTS): read here it put BAC at 1.195x its filed
+    # common cash dividends declared (scripts/ab_3916_dividends_paid.py section 5).
     "dividends_paid": (
         "PaymentsOfDividendsCommonStock",
         "DistributionMadeToLimitedPartnerCashDistributionsPaid",
         "DistributionMadeToMemberOrLimitedPartnerCashDistributionsPaid",
         "DistributionMadeToLimitedLiabilityCompanyLLCMemberCashDistributionsPaid",
         "PaymentsOfDividends",
-        "PaymentsOfOrdinaryDividends",
     ),
     # Per-unit/share declared. SEC tags partnership distributions
     # under three parallel concepts depending on the issuer's legal
@@ -433,12 +434,15 @@ IFRS_TRACKED_CONCEPTS: dict[str, tuple[str, ...]] = {
 # when no total-semantics concept is tagged).
 #
 # #3916: dividend concepts kept beside ``dividends_paid`` for screening it, never
-# summed into it — specials (``PaymentsOfCapitalDistribution``), the payments to
-# holders other than the parent's common (preferred, noncontrolling interest), and
-# common cash dividends declared (``DividendsCommonStockCash``).
+# summed into it — ordinary dividends to every holder class
+# (``PaymentsOfOrdinaryDividends``), specials (``PaymentsOfCapitalDistribution``),
+# the payments to holders other than the parent's common (preferred,
+# noncontrolling interest), and common cash dividends declared
+# (``DividendsCommonStockCash``).
 RAW_ONLY_CONCEPTS: frozenset[str] = frozenset(
     {
         "Depreciation",
+        "PaymentsOfOrdinaryDividends",
         "PaymentsOfCapitalDistribution",
         "PaymentsOfDividendsPreferredStockAndPreferenceStock",
         "PaymentsOfDividendsMinorityInterest",
