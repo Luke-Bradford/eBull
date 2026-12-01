@@ -82,7 +82,8 @@ keeps them. The P/E "after" is the stored window's NI* once the backfill has run
 else the stored `net_income` less the treatment's DO and XI. The script lists every row named below with its
 window quarters in $M.
 
-Run at 0e4ec4b, the last code commit (the PR quotes the same run; later commits touch docs only), over 5,454 CIK-mapped instruments with an archive entry:
+Run at 0e4ec4b, the last commit that changes code (every later commit is docs or ruff formatting, so the result
+stands at the head; the PR description quotes the same run), over 5,454 CIK-mapped instruments with an archive entry:
 
 - **Wiring.** The merged row sets are identical across arms, and no other column differs. Six treatment-only FY
   rows exist (GILT, CNSY, AREC, EDTK, BFRG, RENX): a new concept's fact on an odd period end. Each shares a fiscal
