@@ -2,8 +2,7 @@
 
 #3427. ``SELECT MAX(scored_at) FROM scores WHERE model_version = %(mv)s`` runs on
 every ``GET /rankings``, ``GET /rankings/coverage`` and ``GET /rankings/verdict/{id}``.
-No index led with ``model_version``, so it scanned the table (97 ms on dev in the ticket, 136.5 ms
-when re-measured on 2026-12-01: a parallel seq scan over 457k rows).
+No index led with ``model_version``, so it was a parallel seq scan over the whole table.
 
 As in ``test_def14a_holdings_accession_index.py``, the plan test sets
 ``enable_seqscan = off`` so the planner falls back to a seq scan only when no
