@@ -66,10 +66,9 @@ unchanged.
 
 ## A/B
 
-`PYTHONPATH=. uv run python scripts/ab_3920_count_based_guards.py` on the dev database, 2026-12-01 13:39Z. Control was
-sql/522's view body, treatment the same guards as a draft sql/523, in one rolled-back REPEATABLE READ transaction. The
-dev stack keeps ingesting, so these counts compare only within this run. The script now compares sql/524 with sql/525;
-it is re-run at the final commit after #3921 merges, and these numbers are replaced with that run's.
+`PYTHONPATH=. uv run python scripts/ab_3920_count_based_guards.py` on the dev database, 2026-12-01 16:29Z, at commit
+70d9e8a. Control was sql/524's view body, treatment sql/525's, in one rolled-back REPEATABLE READ transaction. The dev
+stack keeps ingesting, so these counts compare only within this run. Result: PASS, 0 failures.
 
 - **Oracle:** PASS over 4,632 rows. Every cell equals the oracle derived from `instruments.currency`,
   `financial_periods_ttm` and `fundamentals_snapshot`.
@@ -78,8 +77,8 @@ it is re-run at the final commit after #3921 merges, and these numbers are repla
 - **ROE and ROA:** 11 rows change, 11 `roa` and 10 `roe` cells. Each is a complete TTM window ending more than 18
   months before the session: PBR, PBR.A (2011-09-30), VALE (2012-12-31), FMS (2016-12-31), KXIN (2019-03-31),
   SAIH (2022-03-31), MLGO, HOLO (2023-03-31), TSPH (2023-09-30), VISL (2024-12-31) and CURR (2025-03-31).
-- **Latency:** 50 single reads took 0.666 s on control and 0.860 s on treatment. Bulk reads took 20.971 s and 11.543 s
-  (cache variance). Both are within 2x.
+- **Latency:** 50 single reads took 0.638 s on control and 0.847 s on treatment. Bulk reads took 10.603 s and 11.456 s.
+  Both are within 2x.
 - **Unit check:** 4,751,506 mapped facts sit in 82 (concept, unit) groups. 61 facts on 16 instrument-concept pairs are
   in a unit their column does not take, all per-share:
   - `pure` EPS, basic and diluted: 15 facts each, on 4 instruments;

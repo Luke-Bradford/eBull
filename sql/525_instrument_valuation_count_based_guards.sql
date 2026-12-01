@@ -141,7 +141,7 @@ new_pipeline AS (
         ttm.operating_cf_ttm - ABS(COALESCE(ttm.capex_ttm, 0)) AS fcf_ttm,
         -- #3913 (sql/522): P/E's numerator; emitted by neither arm.
         ttm.ni_star_ttm,
-        -- #3920 (sql/523): the end of the period the flow columns come from; emitted by neither arm.
+        -- #3920 (sql/525): the end of the period the flow columns come from; emitted by neither arm.
         ttm.ttm_end AS flow_end
     FROM priced p
     JOIN financial_periods_ttm ttm USING (instrument_id)
@@ -188,7 +188,7 @@ legacy AS (
         NULL::numeric AS ebitda_ttm,
         fs.fcf AS fcf_ttm,
         NULL::numeric AS ni_star_ttm,
-        -- #3920 (sql/523): the snapshot's period end (fundamentals_snapshot.as_of_date is the quarter's
+        -- #3920 (sql/525): the snapshot's period end (fundamentals_snapshot.as_of_date is the quarter's
         -- period_end_date), the end of the period fcf_ttm comes from.
         fs.as_of_date AS flow_end
     FROM priced p
@@ -261,7 +261,7 @@ SELECT
     v.net_margin,
     v.gross_margin,
     v.operating_margin,
-    -- #3920 (sql/523): usable through the month-end 18 months after the end of the period they come from (JKP
+    -- #3920 (sql/525): usable through the month-end 18 months after the end of the period they come from (JKP
     -- max_data_lag), as pb_ratio; ROE's equity may come from a later FY row (sql/512), so both ends bound it. No cap
     -- enters, so no currency guard.
     CASE WHEN ses.session <= (date_trunc('month', v.flow_end + interval '18 months')
@@ -347,7 +347,7 @@ CROSS JOIN LATERAL (
 CROSS JOIN LATERAL (
     SELECT CASE WHEN fr.market_cap_reason IS NULL THEN pit.market_cap::numeric END AS market_cap_live
 ) mc
--- #3920 (sql/523): the cap a flow column is set against: the trading currency is USD, the flows' unit, and the session
+-- #3920 (sql/525): the cap a flow column is set against: the trading currency is USD, the flows' unit, and the session
 -- is on or before the month-end 18 months after the flows' period end (JKP max_data_lag, accounting_chars.sas:1075,
 -- main.sas:92-93), the guards pb_ratio has carried since sql/509. pit.price_date is the session wherever
 -- market_cap_live is not NULL; it is read instead of ses.session for sql/513's plan-cost reason above.
