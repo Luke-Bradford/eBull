@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import psycopg
+from psycopg import sql
 
 from app.config import settings
 from app.security.master_key import resolve_data_dir
@@ -44,6 +45,7 @@ from app.services.pit_fundamentals import form_family
 from app.services.pit_market_cap import IN_SCOPE_FAMILIES, GateOutcome, ShareFact
 from app.services.pit_market_cap_build import (
     FIRST_SESSION,
+    STEP_COLUMNS,
     InstrumentBuild,
     instrument_submissions_reader,
     iter_instrument_builds,
@@ -66,21 +68,24 @@ REFERENCE: Final[dict[str, dict[date, float]]] = {
 REFERENCE_TOLERANCE: Final = 0.05
 #: The spec's dated check day; printed beside the bracketing references.
 CHECK_DAY: Final = date(2026, 9, 30)
-#: Position of ``evidence`` in a step row without ``instrument_id`` and ``build_id``.
-EVIDENCE_COLUMN: Final = 9
+#: Every column ``step_row`` writes except ``instrument_id`` and ``build_id``, in its order: drift is any difference
+#: in what a rebuild would publish.
+COMPARED_COLUMNS: Final = tuple(c for c in STEP_COLUMNS if c not in ("instrument_id", "build_id"))
+_COMPARED_INDEXES: Final = tuple(STEP_COLUMNS.index(c) for c in COMPARED_COLUMNS)
+#: Positions in a compared row.
+EVIDENCE_COLUMN: Final = COMPARED_COLUMNS.index("evidence")
+VALID_FROM_COLUMN: Final = COMPARED_COLUMNS.index("valid_from")
 
 _LATEST_BUILD_SQL = """
     SELECT build_id, build_date, code_sha, rule_version, summary FROM market_cap_pit_builds
     ORDER BY build_id DESC LIMIT 1
 """
-#: Every column ``step_row`` writes except ``build_id``, in its order: drift is any difference in what a rebuild
-#: would publish.
-_STORED_STEPS_SQL = """
-    SELECT instrument_id, valid_from, valid_to, shares_concept, accession, context_date, accepted_at, shares_reported,
-           split_factor, refusal, evidence, revision_count, backdated_insert_count, bars_through
+#: ``instrument_id``, then ``COMPARED_COLUMNS``.
+_STORED_STEPS_SQL: Final = sql.SQL("""
+    SELECT instrument_id, {}
     FROM instrument_share_count_pit
     WHERE instrument_id = ANY(%(ids)s::bigint[]) ORDER BY instrument_id, valid_from
-"""
+""").format(sql.SQL(", ").join(sql.Identifier(column) for column in COMPARED_COLUMNS))
 #: Reference tickers resolve as the API does (``app/api/instruments.py``): primary listing first, then lowest id.
 _REFERENCE_IDS_SQL = """
     SELECT DISTINCT ON (symbol) symbol, instrument_id FROM instruments
@@ -98,6 +103,11 @@ def _comparable(row: Sequence[Any]) -> tuple[Any, ...]:
     if isinstance(evidence, str):
         evidence = json.loads(evidence)
     return (*row[:EVIDENCE_COLUMN], json.dumps(evidence, sort_keys=True), *row[EVIDENCE_COLUMN + 1 :])
+
+
+def rebuilt_key(row: Sequence[Any]) -> tuple[Any, ...]:
+    """A ``step_row`` reduced to ``COMPARED_COLUMNS``, comparable with a stored row."""
+    return _comparable([row[i] for i in _COMPARED_INDEXES])
 
 
 def absence(result: InstrumentBuild, session: date) -> str:
@@ -188,11 +198,10 @@ def _report(conn: psycopg.Connection[Any], index_of: Any, per_instrument: Path |
         for result in batch.instruments:
             iid = result.instrument_id
             symbol = symbols.get(iid, str(iid))
-            rebuilt = [_comparable(step_row(iid, step, result.stamp, 0)[1:-1]) for step in result.steps]
-            # Both row shapes start at valid_from (``step_row`` minus instrument_id; ``_STORED_STEPS_SQL``'s order).
+            rebuilt = [rebuilt_key(step_row(iid, step, result.stamp, 0)) for step in result.steps]
             differ = set(rebuilt) ^ set(stored.get(iid, []))
             if differ:
-                drift[iid] = min(step[0] for step in differ)
+                drift[iid] = min(step[VALID_FROM_COLUMN] for step in differ)
 
             quarters = Counter(str(q.outcome) for q in result.gate1.values())
             untested_trades = result.tallies.get("gate1", Counter())["untested_trades"]
