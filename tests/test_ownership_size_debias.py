@@ -110,7 +110,66 @@ def test_constant_market_cap_is_unavailable_everywhere() -> None:
     out = size_debias_institutional_ownership(rows)
 
     assert all(not v.size_debiased_available for v in out.values())
-    assert {v.unavailable_reason for v in out.values()} == {"cross_section_too_small"}
+    assert {v.unavailable_reason for v in out.values()} == {"constant_market_cap"}
+
+
+def test_near_constant_market_cap_is_unavailable_everywhere() -> None:
+    # Caps differing in the 15th significant digit: ln-cap variance is float noise, not size.
+    rows = [
+        SizeDebiasInput(
+            instrument_id=i,
+            institutional_pct=Decimal(i) / 100,
+            market_cap=Decimal(10) ** 9 + Decimal(i) / 10**6,
+            mixed_period=False,
+        )
+        for i in range(MIN_CROSS_SECTION + 5)
+    ]
+
+    out = size_debias_institutional_ownership(rows)
+
+    assert {v.unavailable_reason for v in out.values()} == {"constant_market_cap"}
+
+
+def test_duplicate_instrument_id_is_refused() -> None:
+    rows = _size_correlated_rows(60)
+
+    with pytest.raises(ValueError, match="duplicate instrument_id 0"):
+        size_debias_institutional_ownership([*rows, rows[0]])
+
+
+@pytest.mark.parametrize(
+    ("pct", "cap"),
+    [
+        (Decimal("NaN"), Decimal(10) ** 9),
+        (Decimal("Infinity"), Decimal(10) ** 9),
+        (Decimal("0.5"), Decimal("Infinity")),
+        (Decimal("0.5"), Decimal("NaN")),
+    ],
+)
+def test_non_finite_input_fails_closed_for_that_row_only(pct: Decimal, cap: Decimal) -> None:
+    rows = _size_correlated_rows(60)
+    bad = SizeDebiasInput(instrument_id=999, institutional_pct=pct, market_cap=cap, mixed_period=False)
+
+    without = size_debias_institutional_ownership(rows)
+    out = size_debias_institutional_ownership([*rows, bad])
+
+    assert out[999].residual is None
+    assert out[999].unavailable_reason == "non_finite_input"
+    for r in rows:
+        assert out[r.instrument_id].residual == without[r.instrument_id].residual
+
+
+def test_cap_beyond_float_range_does_not_raise() -> None:
+    # float(Decimal("1e400")) is inf; ln is taken in Decimal so the row still fits.
+    rows = _size_correlated_rows(60)
+    huge = SizeDebiasInput(
+        instrument_id=999, institutional_pct=Decimal("0.5"), market_cap=Decimal("1e400"), mixed_period=False
+    )
+
+    out = size_debias_institutional_ownership([*rows, huge])
+
+    assert out[999].size_debiased_available is True
+    assert out[999].residual is not None and math.isfinite(out[999].residual)
 
 
 def _slice(

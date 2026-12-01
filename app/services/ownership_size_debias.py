@@ -38,7 +38,19 @@ SIZE_DEBIAS_VERSION: Final = "ols-ln-mcap-v1"
 # unavailable (fail-closed). Fixed by construction, like the method.
 MIN_CROSS_SECTION: Final = 30
 
-UnavailableReason = Literal["mixed_period", "no_ownership", "no_market_cap", "cross_section_too_small"]
+# ln-cap variance at or below this is float noise, not a size spread: the slope
+# would be unstable, so every row is unavailable. Fixed by construction: two caps
+# only 1% apart already give an ln-cap variance of (ln 1.01 / 2)^2 ≈ 2.5e-5.
+_MIN_LN_CAP_VARIANCE: Final = 1e-12
+
+UnavailableReason = Literal[
+    "mixed_period",
+    "no_ownership",
+    "no_market_cap",
+    "non_finite_input",
+    "cross_section_too_small",
+    "constant_market_cap",
+]
 
 
 @dataclass(frozen=True)
@@ -78,26 +90,45 @@ def _unavailable(reason: UnavailableReason) -> SizeDebiasedOwnership:
 
 
 def size_debias_institutional_ownership(rows: Iterable[SizeDebiasInput]) -> dict[int, SizeDebiasedOwnership]:
-    """Residual of institutional pct after an OLS fit on ln(market cap), per instrument."""
+    """Residual of institutional pct after an OLS fit on ln(market cap), per instrument.
+
+    Raises ``ValueError`` on a repeated ``instrument_id``: the input is one
+    cross-section, and a repeated row would be counted twice in the fit. A
+    non-finite pct or cap (NaN, infinity, a pct beyond float range) fails closed
+    for that row alone, so one bad value cannot poison the fit. ln(cap) is taken
+    in Decimal, so a cap beyond float range still fits."""
     out: dict[int, SizeDebiasedOwnership] = {}
     eligible: list[tuple[int, float, float]] = []  # (instrument_id, ln cap, pct)
+    seen: set[int] = set()
     for r in rows:
+        if r.instrument_id in seen:
+            raise ValueError(f"duplicate instrument_id {r.instrument_id} in one cross-section")
+        seen.add(r.instrument_id)
+        pct, cap = r.institutional_pct, r.market_cap
         if r.mixed_period:
             out[r.instrument_id] = _unavailable("mixed_period")
-        elif r.institutional_pct is None:
+        elif pct is None:
             out[r.instrument_id] = _unavailable("no_ownership")
-        elif r.market_cap is None or r.market_cap <= 0:
+        elif cap is None:
+            out[r.instrument_id] = _unavailable("no_market_cap")
+        elif not pct.is_finite() or not cap.is_finite() or not math.isfinite(float(pct)):
+            out[r.instrument_id] = _unavailable("non_finite_input")
+        elif cap <= 0:
             out[r.instrument_id] = _unavailable("no_market_cap")
         else:
-            eligible.append((r.instrument_id, math.log(float(r.market_cap)), float(r.institutional_pct)))
+            eligible.append((r.instrument_id, float(cap.ln()), float(pct)))
 
     n = len(eligible)
-    mean_x = sum(x for _, x, _ in eligible) / n if n else 0.0
-    mean_y = sum(y for _, _, y in eligible) / n if n else 0.0
-    sxx = sum((x - mean_x) ** 2 for _, x, _ in eligible)
-    if n < MIN_CROSS_SECTION or sxx == 0:
+    if n < MIN_CROSS_SECTION:
         for iid, _, _ in eligible:
             out[iid] = _unavailable("cross_section_too_small")
+        return out
+    mean_x = sum(x for _, x, _ in eligible) / n
+    mean_y = sum(y for _, _, y in eligible) / n
+    sxx = sum((x - mean_x) ** 2 for _, x, _ in eligible)
+    if sxx / n <= _MIN_LN_CAP_VARIANCE:
+        for iid, _, _ in eligible:
+            out[iid] = _unavailable("constant_market_cap")
         return out
 
     slope = sum((x - mean_x) * (y - mean_y) for _, x, y in eligible) / sxx
