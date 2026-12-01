@@ -215,7 +215,7 @@ class TestCountAdditiveInstitutionalHolders:
         counted (I21); an N-PORT fund is a subset of its manager's 13F book.
 
         ⚠ The last slice is the one that makes this test able to fail. Today's
-        memo overlays all carry a category OUTSIDE ``_INSTITUTIONAL_CATEGORIES``,
+        memo overlays all carry a category OUTSIDE ``INSTITUTIONAL_CATEGORIES``,
         so the category filter alone happens to exclude them and a revert-probe
         that drops the ``denominator_basis`` check comes back NOT CAUGHT. That is
         a coincidence of the current taxonomy, not a guarantee: this is a pure
