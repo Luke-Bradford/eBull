@@ -64,6 +64,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 import psycopg
+from psycopg import sql
 
 from app.services.factor_panel import MAX_SHARES_AGE_MONTHS, add_months
 from app.services.market_calendar import us_market_status
@@ -110,6 +111,24 @@ DOLLAR_VOLUME_SESSIONS: Final = 21
 BUILD_LOCK_KEY: Final = 3841_0002
 #: Instruments read per batch: bounds memory (one batch's bars, 13F rows and trades) inside the one snapshot.
 BATCH_SIZE: Final = 400
+#: The ``instrument_share_count_pit`` columns ``step_row`` returns, in its order; ``_copy_steps`` writes these.
+STEP_COLUMNS: Final[tuple[str, ...]] = (
+    "instrument_id",
+    "valid_from",
+    "valid_to",
+    "shares_concept",
+    "accession",
+    "context_date",
+    "accepted_at",
+    "shares_reported",
+    "split_factor",
+    "refusal",
+    "evidence",
+    "revision_count",
+    "backdated_insert_count",
+    "bars_through",
+    "build_id",
+)
 
 COVER: Final = ("dei", "EntityCommonStockSharesOutstanding")
 BALANCE_SHEET: Final = ("us-gaap", "CommonStockSharesOutstanding")
@@ -647,6 +666,7 @@ class BasisStamp:
 
 
 def step_row(instrument_id: int, step: Step, stamp: BasisStamp, build_id: int) -> tuple[Any, ...]:
+    """One ``instrument_share_count_pit`` row, one value per ``STEP_COLUMNS`` name in that order."""
     selection = step.selection
     return (
         instrument_id,
@@ -945,11 +965,9 @@ def _copy_steps(conn: psycopg.Connection[Any], rows: Sequence[tuple[Any, ...]]) 
     if not rows:
         return
     with conn.cursor().copy(
-        """
-        COPY instrument_share_count_pit (instrument_id, valid_from, valid_to, shares_concept, accession, context_date,
-                                         accepted_at, shares_reported, split_factor, refusal, evidence,
-                                         revision_count, backdated_insert_count, bars_through, build_id) FROM STDIN
-        """
+        sql.SQL("COPY instrument_share_count_pit ({}) FROM STDIN").format(
+            sql.SQL(", ").join(sql.Identifier(column) for column in STEP_COLUMNS)
+        )
     ) as copy:
         for row in rows:
             copy.write_row(row)
