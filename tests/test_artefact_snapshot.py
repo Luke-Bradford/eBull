@@ -232,3 +232,18 @@ def test_second_build_does_not_grow_the_disk_by_the_input_size(tmp_path: Path) -
     assert report["replaced"] == 1
     assert _sha(versions / "two" / "inputs" / "companyfacts.zip") == _sha(facts)
     assert grown < PADDING // 2, f"the second build kept {grown >> 20} MiB for a {PADDING >> 20} MiB input"
+
+
+def test_a_target_written_during_the_clone_is_left_as_it_is(tmp_path: Path) -> None:
+    from scripts.dedupe_artefact_inputs import _fingerprint, _replace_with_clone
+
+    data = os.urandom(8192)
+    source = _inputs_file(tmp_path, "v1", data)
+    target = _inputs_file(tmp_path, "v2", data)
+    if not _can_clone(tmp_path):
+        pytest.skip("this filesystem cannot clone files (e.g. ext4 on CI)")
+    stale = _fingerprint(target)
+    target.write_bytes(data + b"late write")
+    assert _replace_with_clone(source, target, _sha(source), stale) == "changed"
+    assert target.read_bytes() == data + b"late write"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["companyfacts.zip"]

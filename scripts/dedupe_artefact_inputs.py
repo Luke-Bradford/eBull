@@ -75,7 +75,9 @@ def _candidates(roots: Iterable[Path], min_bytes: int) -> dict[tuple[int, int], 
     return by_size
 
 
-def _replace_with_clone(source: Path, target: Path, digest: str) -> None:
+def _replace_with_clone(source: Path, target: Path, digest: str, expected: tuple[int, int, int]) -> str:
+    """Clone ``source`` over ``target``; returns ``replaced``, ``changed`` (target moved since hashed, left as
+    it was) or ``replaced_owner_kept_clone`` (replaced, but this user cannot hand ownership back)."""
     temporary = target.with_name(f".{target.name}.dedupe-{uuid4().hex}")
     try:
         if not clone_file(source, temporary):
@@ -83,12 +85,16 @@ def _replace_with_clone(source: Path, target: Path, digest: str) -> None:
         if _sha256(temporary) != digest:
             raise RuntimeError(f"clone of {source} does not match its digest; {target} left as it was")
         info = target.lstat()
+        if (info.st_ino, info.st_size, info.st_mtime_ns) != expected:
+            return "changed"
         shutil.copystat(target, temporary)
+        outcome = "replaced"
         try:
             os.chown(temporary, info.st_uid, info.st_gid)
-        except PermissionError:  # not the owner: keep the clone's own ownership
-            pass
+        except PermissionError:  # not the owner: keep the clone's own ownership, and say so
+            outcome = "replaced_owner_kept_clone"
         os.replace(temporary, target)
+        return outcome
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -119,7 +125,7 @@ def dedupe(roots: Sequence[Path], *, min_bytes: int = DEFAULT_MIN_BYTES, apply: 
             if targets:
                 groups.append({"sha256": digest, "size": size, "source": source, "targets": targets})
 
-    replaced = changed = 0
+    replaced = changed = owner_kept = 0
     if apply:
         for group in groups:
             for target in group["targets"]:
@@ -132,13 +138,18 @@ def dedupe(roots: Sequence[Path], *, min_bytes: int = DEFAULT_MIN_BYTES, apply: 
                 if not unchanged:
                     changed += 1
                     continue
-                _replace_with_clone(group["source"], target, group["sha256"])
+                outcome = _replace_with_clone(group["source"], target, group["sha256"], prints[target])
+                if outcome == "changed":
+                    changed += 1
+                    continue
                 replaced += 1
+                owner_kept += outcome == "replaced_owner_kept_clone"
     return {
         "duplicates": sum(len(g["targets"]) for g in groups),
         "duplicate_bytes": sum(g["size"] * len(g["targets"]) for g in groups),
         "replaced": replaced,
         "skipped_changed": changed,
+        "replaced_owner_changed": owner_kept,
         "groups": [{**g, "source": str(g["source"]), "targets": [str(path) for path in g["targets"]]} for g in groups],
     }
 
