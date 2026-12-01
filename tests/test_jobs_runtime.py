@@ -1886,7 +1886,7 @@ class TestStartCatchUpEnvGate:
         )
         monkeypatch.setenv("EBULL_SKIP_CATCH_UP", "1")
 
-        rt = rt_mod.JobRuntime()
+        rt = rt_mod.JobRuntime(database_url="postgresql://stub/stub")
         try:
             rt.start()
             assert calls == [], "start() must skip _catch_up() when EBULL_SKIP_CATCH_UP=1"
@@ -1908,7 +1908,7 @@ class TestStartCatchUpEnvGate:
         )
         monkeypatch.delenv("EBULL_SKIP_CATCH_UP", raising=False)
 
-        rt = rt_mod.JobRuntime()
+        rt = rt_mod.JobRuntime(database_url="postgresql://stub/stub")
         try:
             rt.start()
             assert calls == ["called"], "start() must invoke _catch_up() when env var unset"
@@ -1935,7 +1935,7 @@ class TestStartCatchUpEnvGate:
         )
         monkeypatch.setenv("EBULL_SKIP_CATCH_UP", "0")
 
-        rt = rt_mod.JobRuntime()
+        rt = rt_mod.JobRuntime(database_url="postgresql://stub/stub")
         try:
             rt.start()
             assert calls == ["called"], "EBULL_SKIP_CATCH_UP=0 must still fire catch-up"
