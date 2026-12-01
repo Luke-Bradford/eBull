@@ -52,7 +52,7 @@ INSIDER_FORMS: Final = frozenset({"4", "4/A"})
 
 _CHANGED: Final[LiteralString] = """
     SELECT l.accession_number, l.source, m.form, m.filed_at, m.instrument_id,
-           l.legacy_accepted_at, m.accepted_at, c.outcome, c.acceptance_utc, c.policy_version,
+           m.filing_date, l.legacy_accepted_at, m.accepted_at, c.outcome, c.acceptance_utc, c.policy_version,
            EXISTS (
                SELECT 1 FROM eight_k_items i JOIN sec_8k_item_codes k ON k.code = i.item_code
                WHERE i.accession_number = l.accession_number AND k.severity IN ('material', 'critical')
@@ -88,6 +88,7 @@ class ChangedInput:
     before: datetime | None
     after: datetime | None
     has_material_item: bool
+    filing_date: date | None = None  # #3869: the shock reader's fallback date when the acceptance is NULL
 
 
 def utc_date(value: datetime) -> date:
@@ -114,8 +115,8 @@ def shock_decision(row: ChangedInput) -> dict[str, object] | None:
         return None
     # ``sec_knowledge_at`` is declared ``-> datetime`` (strategy_shock_mechanism.py:338): a NULL acceptance falls back
     # to the next session open, never to None. The annotations make pyright hold that here.
-    before: datetime = sec_knowledge_at(filed_at=row.filed_at, accepted_at=row.before)
-    after: datetime = sec_knowledge_at(filed_at=row.filed_at, accepted_at=row.after)
+    before: datetime = sec_knowledge_at(filed_at=row.filed_at, accepted_at=row.before, filing_date=row.filing_date)
+    after: datetime = sec_knowledge_at(filed_at=row.filed_at, accepted_at=row.after, filing_date=row.filing_date)
     return {"before": before, "after": after, "changed": before != after, "delta_s": (after - before).total_seconds()}
 
 
@@ -175,12 +176,12 @@ def main() -> None:
     header_mismatch = 0
     transitions: Counter[str] = Counter()
     counts: dict[str, Counter[str]] = {"shock": Counter(), "pead": Counter(), "insider": Counter()}
-    for acc, _source, form, filed_at, instrument_id, before, after, outcome, acceptance_utc, policy, material in raw:
+    for acc, _src, form, filed_at, iid, filing_date, before, after, outcome, acceptance_utc, policy, material in raw:
         transitions[f"{'NULL' if before is None else 'value'}->{'NULL' if after is None else 'value'}"] += 1
         if after is not None and not (outcome == "found" and policy == POLICY_VERSION and acceptance_utc == after):
             header_mismatch += 1
             lines.append({"kind": "after_not_header_value", "accession_number": acc, "after": after})
-        row = ChangedInput(str(acc), str(form), filed_at, instrument_id, before, after, bool(material))
+        row = ChangedInput(str(acc), str(form), filed_at, iid, before, after, bool(material), filing_date)
         decisions = {
             "shock": shock_decision(row),
             "pead": pead_decision(

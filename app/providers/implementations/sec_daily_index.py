@@ -115,6 +115,13 @@ def parse_daily_index(body: bytes, *, default_filed_at: date) -> Iterator[Filing
 
         cik_padded = _zero_pad_cik(cik_raw)
         form = form_raw.strip()
+        # #3869: ``filing_date`` is the row's own Date Filed only; the URL / quarter-start fallback stays on
+        # ``filed_at`` alone, because a quarter's first day is not the filing's date.
+        filing_date: date | None
+        try:
+            filing_date = date.fromisoformat(date_raw.strip())
+        except ValueError:
+            filing_date = None
         try:
             filed_at = datetime.fromisoformat(date_raw.strip()).replace(tzinfo=UTC)
         except ValueError:
@@ -132,6 +139,7 @@ def parse_daily_index(body: bytes, *, default_filed_at: date) -> Iterator[Filing
             filed_at=filed_at,
             primary_document_url=primary_url,
             is_amendment=is_amendment_form(form),
+            filing_date=filing_date,
         )
 
 

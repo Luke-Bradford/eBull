@@ -48,7 +48,7 @@ import logging
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final, Literal
 
 import psycopg
@@ -225,6 +225,9 @@ class ManifestRow:
     last_attempted_at: datetime | None
     next_retry_at: datetime | None
     error: str | None
+    # #3869: EDGAR's Date Filed; NULL until a dated surface (submissions JSON, an index, Atom) or the
+    # ``scripts.backfill_3869_filing_date`` backfill supplies it.
+    filing_date: date | None = None
 
 
 # #3973 — Form 3/4/5 are issuer-keyed: the document's subject is its
@@ -260,6 +263,7 @@ def record_manifest_entry(
     is_amendment: bool = False,
     amends_accession: str | None = None,
     initial_ingest_status: IngestStatus = "pending",
+    filing_date: date | None = None,
 ) -> bool:
     """UPSERT one manifest row keyed by ``accession_number``.
 
@@ -284,6 +288,10 @@ def record_manifest_entry(
     issuer-scoped rows MUST have ``instrument_id`` set; non-issuer rows
     MUST have ``instrument_id=None``. The DB CHECK constraint catches
     violations too; raising here gives a clearer error trail.
+
+    ``filing_date`` (#3869) is EDGAR's Date Filed. A re-discovery that carries none (an Atom entry with no
+    summary date, a writer with an instant only) keeps the stored date: ``filed_at`` stays last-writer-wins,
+    ``filing_date`` never goes back to NULL.
 
     ``accepted_at`` is not written here (#3714): its only writer is ``sec_acceptance_refill``, from the EDGAR header,
     and the table trigger holds the column against any other write."""
@@ -326,12 +334,12 @@ def record_manifest_entry(
             INSERT INTO sec_filing_manifest (
                 accession_number, cik, form, source,
                 subject_type, subject_id, instrument_id,
-                filed_at, primary_document_url,
+                filed_at, filing_date, primary_document_url,
                 is_amendment, amends_accession, ingest_status
             ) VALUES (
                 %(accession)s, %(cik)s, %(form)s, %(source)s,
                 %(stype)s, %(sid)s, %(iid)s,
-                %(filed_at)s, %(url)s,
+                %(filed_at)s, %(filing_date)s, %(url)s,
                 %(is_amend)s, %(amends)s, %(ingest_status)s
             )
             -- ``ingest_status`` is applied ONLY on INSERT; the ON CONFLICT
@@ -347,6 +355,7 @@ def record_manifest_entry(
                 subject_id = EXCLUDED.subject_id,
                 instrument_id = EXCLUDED.instrument_id,
                 filed_at = EXCLUDED.filed_at,
+                filing_date = COALESCE(EXCLUDED.filing_date, sec_filing_manifest.filing_date),
                 primary_document_url = COALESCE(
                     EXCLUDED.primary_document_url, sec_filing_manifest.primary_document_url
                 ),
@@ -364,6 +373,7 @@ def record_manifest_entry(
                 "sid": subject_id.strip(),
                 "iid": instrument_id,
                 "filed_at": filed_at,
+                "filing_date": filing_date,
                 "url": primary_document_url,
                 "is_amend": is_amendment,
                 "amends": amends_accession,
@@ -606,7 +616,7 @@ def get_manifest_row(
             """
             SELECT accession_number, cik, form, source,
                    subject_type, subject_id, instrument_id,
-                   filed_at, accepted_at, primary_document_url,
+                   filed_at, accepted_at, filing_date, primary_document_url,
                    is_amendment, amends_accession,
                    ingest_status, parser_version, raw_status,
                    last_attempted_at, next_retry_at, error
@@ -640,7 +650,7 @@ def iter_pending(
                 """
                 SELECT accession_number, cik, form, source,
                        subject_type, subject_id, instrument_id,
-                       filed_at, accepted_at, primary_document_url,
+                       filed_at, accepted_at, filing_date, primary_document_url,
                        is_amendment, amends_accession,
                        ingest_status, parser_version, raw_status,
                        last_attempted_at, next_retry_at, error
@@ -656,7 +666,7 @@ def iter_pending(
                 """
                 SELECT accession_number, cik, form, source,
                        subject_type, subject_id, instrument_id,
-                       filed_at, accepted_at, primary_document_url,
+                       filed_at, accepted_at, filing_date, primary_document_url,
                        is_amendment, amends_accession,
                        ingest_status, parser_version, raw_status,
                        last_attempted_at, next_retry_at, error
@@ -693,7 +703,7 @@ def iter_pending_recent(
             """
             SELECT accession_number, cik, form, source,
                    subject_type, subject_id, instrument_id,
-                   filed_at, accepted_at, primary_document_url,
+                   filed_at, accepted_at, filing_date, primary_document_url,
                    is_amendment, amends_accession,
                    ingest_status, parser_version, raw_status,
                    last_attempted_at, next_retry_at, error
@@ -726,7 +736,7 @@ def iter_retryable(
                 """
                 SELECT accession_number, cik, form, source,
                        subject_type, subject_id, instrument_id,
-                       filed_at, accepted_at, primary_document_url,
+                       filed_at, accepted_at, filing_date, primary_document_url,
                        is_amendment, amends_accession,
                        ingest_status, parser_version, raw_status,
                        last_attempted_at, next_retry_at, error
@@ -744,7 +754,7 @@ def iter_retryable(
                 """
                 SELECT accession_number, cik, form, source,
                        subject_type, subject_id, instrument_id,
-                       filed_at, accepted_at, primary_document_url,
+                       filed_at, accepted_at, filing_date, primary_document_url,
                        is_amendment, amends_accession,
                        ingest_status, parser_version, raw_status,
                        last_attempted_at, next_retry_at, error
@@ -784,7 +794,7 @@ def iter_pending_topup(
             """
             SELECT accession_number, cik, form, source,
                    subject_type, subject_id, instrument_id,
-                   filed_at, accepted_at, primary_document_url,
+                   filed_at, accepted_at, filing_date, primary_document_url,
                    is_amendment, amends_accession,
                    ingest_status, parser_version, raw_status,
                    last_attempted_at, next_retry_at, error
@@ -822,7 +832,7 @@ def iter_retryable_topup(
             """
             SELECT accession_number, cik, form, source,
                    subject_type, subject_id, instrument_id,
-                   filed_at, accepted_at, primary_document_url,
+                   filed_at, accepted_at, filing_date, primary_document_url,
                    is_amendment, amends_accession,
                    ingest_status, parser_version, raw_status,
                    last_attempted_at, next_retry_at, error

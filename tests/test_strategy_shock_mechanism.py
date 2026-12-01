@@ -64,7 +64,7 @@ def _liquidity(**overrides: object) -> LiquidityContext:
 
 
 def test_definition_is_versioned_and_contains_no_outcome_or_direction() -> None:
-    assert CLASSIFIER_VERSION.startswith("shock-mechanism-v1+")
+    assert CLASSIFIER_VERSION.startswith("shock-mechanism-v2+")
     payload = definition_json()
     assert '"direction_semantics":"none-provenance-only"' in payload
     assert '"max_halt_feed_age_seconds":300' in payload
@@ -228,12 +228,13 @@ def test_date_only_sec_filing_becomes_known_at_following_regular_session() -> No
     assert sec_knowledge_at(
         filed_at=datetime(2026, 7, 3, 0, 0, tzinfo=UTC),
         accepted_at=None,
+        filing_date=None,
     ) == datetime(2026, 7, 6, 13, 30, tzinfo=UTC)
 
 
 def test_exact_sec_acceptance_is_preserved() -> None:
     accepted = datetime(2026, 8, 10, 14, 2, 3, tzinfo=UTC)
-    assert sec_knowledge_at(filed_at=_DECISION, accepted_at=accepted) == accepted
+    assert sec_knowledge_at(filed_at=_DECISION, accepted_at=accepted, filing_date=None) == accepted
 
 
 @pytest.mark.integration

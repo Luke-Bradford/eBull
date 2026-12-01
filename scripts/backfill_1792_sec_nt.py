@@ -132,6 +132,7 @@ def seed(conn: psycopg.Connection[Any]) -> int:
                 subject_id=str(int(instrument_id)),
                 instrument_id=int(instrument_id),
                 filed_at=filed_at,
+                filing_date=filing_date,
                 primary_document_url=primary_doc_url,
                 is_amendment=is_amendment_form(filing_type or ""),
                 initial_ingest_status="pending",

@@ -269,6 +269,7 @@ def seed_manifest_from_filing_events(
                 subject_id=str(int(instrument_id)),
                 instrument_id=int(instrument_id),
                 filed_at=filed_at,
+                filing_date=filing_date,
                 primary_document_url=primary_doc_url,
                 is_amendment=is_amendment,
                 # #1343 — defer 10-K Item 1 + 8-K item bodies to first user
@@ -632,6 +633,7 @@ def _run_first_install_drain_inner(
                     subject_id=subject.subject_id,
                     instrument_id=subject.instrument_id,
                     filed_at=row.filed_at,
+                    filing_date=row.filing_date,
                     primary_document_url=row.primary_document_url,
                     is_amendment=row.is_amendment,
                 ):
@@ -757,6 +759,7 @@ def _drain_secondary_pages(
                     subject_id=subject.subject_id,
                     instrument_id=subject.instrument_id,
                     filed_at=row.filed_at,
+                    filing_date=row.filing_date,
                     primary_document_url=row.primary_document_url,
                     is_amendment=row.is_amendment,
                 ):
@@ -946,6 +949,7 @@ def _enqueue_n_csr_for_trust(
                 subject_id=trust_cik,
                 instrument_id=None,
                 filed_at=row.filed_at,
+                filing_date=row.filing_date,
                 primary_document_url=row.primary_document_url,
                 is_amendment=row.is_amendment,
             )
@@ -1014,6 +1018,7 @@ def _enqueue_n_csr_for_trust(
                         subject_id=trust_cik,
                         instrument_id=None,
                         filed_at=row.filed_at,
+                        filing_date=row.filing_date,
                         primary_document_url=row.primary_document_url,
                         is_amendment=row.is_amendment,
                     )

@@ -139,6 +139,7 @@ CREATE TABLE sec_filing_manifest (
     instrument_id           INTEGER,                         -- non-null when source is issuer-scoped
     filed_at                TIMESTAMPTZ NOT NULL,
     accepted_at             TIMESTAMPTZ,                     -- SEC accepted timestamp (when known)
+    filing_date             DATE,                            -- EDGAR Date Filed (#3869); filed_at's meaning is mixed
     primary_document_url    TEXT,
     is_amendment            BOOLEAN NOT NULL DEFAULT FALSE,
     amends_accession        TEXT,                            -- self-reference when is_amendment

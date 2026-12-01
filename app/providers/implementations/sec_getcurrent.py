@@ -36,7 +36,7 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from app.providers.implementations.sec_submissions import FilingIndexRow
 from app.services.sec_manifest import complete_submission_url, is_amendment_form, map_form_to_source
@@ -55,8 +55,23 @@ _NS = {"atom": "http://www.w3.org/2005/Atom"}
 
 # CIK appears in the title in parens: ``Apple Inc. (0000320193) (Filer)``.
 _CIK_PATTERN = re.compile(r"\((\d{4,10})\)")
+# #3869: the entry summary carries EDGAR's Date Filed as ``<b>Filed:</b> YYYY-MM-DD`` (HTML in the text node).
+_FILED_PATTERN = re.compile(r"Filed:\s*(?:</b>)?\s*(\d{4}-\d{2}-\d{2})")
 # Accession from the URN id field.
 _ACCESSION_PATTERN = re.compile(r"accession-number=(\d{10}-\d{2}-\d{6})")
+
+
+def _summary_filing_date(summary: str | None) -> date | None:
+    """#3869: the ``Filed:`` date in an entry summary, or None when absent or not a calendar date."""
+    if not summary:
+        return None
+    match = _FILED_PATTERN.search(summary)
+    if match is None:
+        return None
+    try:
+        return date.fromisoformat(match.group(1))
+    except ValueError:
+        return None
 
 
 def parse_getcurrent_atom(body: bytes) -> Iterator[FilingIndexRow]:
@@ -79,6 +94,7 @@ def parse_getcurrent_atom(body: bytes) -> Iterator[FilingIndexRow]:
         updated_el = entry.find("atom:updated", _NS)
         category_el = entry.find("atom:category", _NS)
         link_el = entry.find("atom:link", _NS)
+        summary_el = entry.find("atom:summary", _NS)
 
         if title_el is None or title_el.text is None:
             continue
@@ -115,6 +131,7 @@ def parse_getcurrent_atom(body: bytes) -> Iterator[FilingIndexRow]:
             except ValueError:
                 updated = None
         filed_at = updated if updated is not None else datetime.now(tz=UTC)
+        filing_date = _summary_filing_date(summary_el.text if summary_el is not None else None)
 
         # #3590 — the ``alternate`` link is the filing INDEX page, not a
         # document; recording it as the primary document made every Form
@@ -133,6 +150,7 @@ def parse_getcurrent_atom(body: bytes) -> Iterator[FilingIndexRow]:
             filed_at=filed_at,
             primary_document_url=primary_url,
             is_amendment=is_amendment_form(form),
+            filing_date=filing_date,
         )
 
 
