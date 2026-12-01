@@ -249,6 +249,8 @@ def section5(
         print(f"   {arm}: generic-concept candidates {len(candidates[arm])}: {', '.join(sorted(candidates[arm]))}")
     refetch_moves = []
     for iid, w in sorted(windows.items()):
+        if iid not in gaaps:
+            continue  # no companyfacts file: the re-fetch arm was not built for this instrument
         pairs = [
             (r, arms["treatment"].get(iid, {}).get(k), arms["treatment after re-fetch"].get(iid, {}).get(k))
             for r in w

@@ -140,3 +140,37 @@ def test_a_quarter_filing_both_concepts_stores_the_common_figure() -> None:
     (row,) = _derive_periods_from_facts(facts)
     assert row.dividends_paid == Decimal("15000000")
     assert row.dividends_paid_concept == COMMON
+
+
+def test_a_year_to_date_common_figure_beats_a_discrete_generic_figure() -> None:
+    """BHM/ARR shape: each 10-Q tags a three-month generic total (preferred and NCI inside) but the common figure only
+    year to date. The quarter is the common de-cumulation, not the generic discrete fact."""
+    facts = [
+        _fact("Revenues", "100", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
+        _fact("Revenues", "100", "2025-04-01", "2025-06-30", fp="Q2", accn="q2"),
+        _fact(COMMON, "507000", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
+        _fact(COMMON, "1014000", "2025-01-01", "2025-06-30", fp="Q2", accn="q2"),
+        _fact(GENERIC, "4353000", "2025-04-01", "2025-06-30", fp="Q2", accn="q2"),
+    ]
+    rows = _by_type(_derive_periods_from_facts(facts))
+    assert rows["Q2"].dividends_paid == Decimal("507000")
+    assert rows["Q2"].dividends_paid_concept == COMMON
+
+
+def test_q4_falls_back_to_the_fy_basis_of_another_concept_in_the_same_10k() -> None:
+    """MAN shape: the 10-K files both concepts for the year; only the generic concept has a nine-month figure, and Q2
+    has no member, so FY − ΣQ cannot run. Q4 is the generic FY less its nine months, recorded as generic."""
+    facts = [
+        _fact("Revenues", "100", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
+        _fact("Revenues", "100", "2025-04-01", "2025-06-30", fp="Q2", accn="q2"),
+        _fact("Revenues", "100", "2025-07-01", "2025-09-30", fp="Q3", accn="q3"),
+        _fact(GENERIC, "33400000", "2025-01-01", "2025-03-31", fp="Q1", accn="q1"),
+        _fact(GENERIC, "66800000", "2025-01-01", "2025-09-30", fp="Q3", accn="q3"),
+        _fact("Revenues", "400", "2025-01-01", "2025-12-31", fp="FY", accn="k", form="10-K"),
+        _fact(GENERIC, "100200000", "2025-01-01", "2025-12-31", fp="FY", accn="k", form="10-K"),
+        _fact(COMMON, "100000000", "2025-01-01", "2025-12-31", fp="FY", accn="k", form="10-K"),
+    ]
+    rows = _by_type(_derive_periods_from_facts(facts))
+    assert rows["FY"].dividends_paid_concept == COMMON
+    assert rows["Q4"].dividends_paid == Decimal("33400000")
+    assert rows["Q4"].dividends_paid_concept == GENERIC

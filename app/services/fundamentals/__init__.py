@@ -1769,6 +1769,46 @@ def _weakest_dividends_paid_concept(rows: Sequence[PeriodRow]) -> str | None:
     return max(concepts, key=lambda c: order.index(c) if c in order else len(order))
 
 
+def _stronger_dividends_paid_pool(pool: list[FactRow] | None, concept: str | None) -> list[FactRow] | None:
+    """#3916 — the YTD pool's facts on a concept read before ``concept``; None when there are none.
+
+    A 10-Q may tag a three-month ``PaymentsOfDividends`` total (preferred and NCI inside) and give the common figure
+    only year to date (BHM, ARR). The discrete pick fills the cell first, so the common de-cumulation must replace it.
+    """
+    order = TRACKED_CONCEPTS["dividends_paid"]
+    if not pool or concept not in order:
+        return None
+    rank = order.index(concept)
+    stronger = [f for f in pool if f.concept in order and order.index(f.concept) < rank]
+    return stronger or None
+
+
+def _dividends_paid_q4_on_another_fy_basis(
+    fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: date
+) -> tuple[Decimal, str] | None:
+    """#3916 — Q4 on the FY basis of another ``dividends_paid`` concept the same 10-K files for the same year.
+
+    The FY cell takes the common figure, but the 10-Qs may give nine months only on the generic concept (MAN). That
+    concept's own FY less its own nine months is still one basis (#3914); its concept is recorded. Concepts are tried
+    in priority order; one with two FY values that disagree is skipped.
+    """
+    for concept in TRACKED_CONCEPTS["dividends_paid"]:
+        if concept == fy_fact.concept:
+            continue
+        values = {
+            v
+            for f in facts
+            if f.concept == concept
+            and f.unit == fy_fact.unit
+            and f.accession_number == fy_fact.accession_number
+            and f.period_end == fy_fact.period_end
+            and (v := _q4_on_fy_basis(f, facts, quarters_filed)) is not None
+        }
+        if len(values) == 1:
+            return values.pop(), concept
+    return None
+
+
 def _derive_periods_from_facts(
     facts: Sequence[FactRow],
     reported_currency: str = "USD",
@@ -2047,10 +2087,15 @@ def _derive_periods_from_facts(
         for row in periods:
             if row.period_type in ("Q1", "Q2", "Q3", "Q4"):
                 for col in _FLOW_COLUMNS:
+                    pool = ytd_pools.get(col)
                     if getattr(row, col) is not None:
-                        continue
+                        if col != "dividends_paid":
+                            continue
+                        pool = _stronger_dividends_paid_pool(pool, row.dividends_paid_concept)
+                        if pool is None:
+                            continue
                     filled = _resolve_flow_leaves(
-                        ytd_pools.get(col),
+                        pool,
                         period_type=row.period_type,
                         period_end=row.period_end_date,
                     )
@@ -2061,6 +2106,7 @@ def _derive_periods_from_facts(
                         elif col == "dividends_paid":
                             # The resolver subtracts within one concept only, so its first leaf names it.
                             row.dividends_paid_concept = filled[1][0].concept
+                            row.leaves.pop(col, None)  # a replaced discrete pick's leaf no longer fills it
             # Deliberately ALL period types incl. FY: the Q4 = FY − ΣQ
             # derivation below needs the FY row's depreciation_amort, so a
             # component-sum name whose FY D&A stayed None would never get a
@@ -2157,6 +2203,11 @@ def _derive_periods_from_facts(
                 if col == "dividends_paid":
                     q4.dividends_paid_concept = fy_row.dividends_paid_concept
                 continue
+            if col == "dividends_paid" and fy_leaf is not None:
+                other = _dividends_paid_q4_on_another_fy_basis(fy_leaf, facts, quarters_filed)
+                if other is not None:
+                    q4.dividends_paid, q4.dividends_paid_concept = other
+                    continue
             q1_val = getattr(q1, col)
             q2_val = getattr(q2, col)
             q3_val = getattr(q3, col)
