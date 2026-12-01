@@ -43,11 +43,14 @@ which now imports them from the ingest (`app/providers/implementations/sec_funda
 Measurements over `companyfacts.zip` (section 0 of the A/B, one accession at one USD instant):
 
 - **PSTKL.** us-gaap defines `PreferredStockLiquidationPreferenceValue` as the excess of the liquidation preference
-  over par, which would make it a different quantity from Compustat's PSTKL (the total). Filers do not use it that
-  way: where one filing reports both it and `PreferredStockValue`, the ratio sits in [0.95, 1.05] for most pairs
-  (A/B section 0). It stays in the chain.
+  over par, which would make it a different quantity from Compustat's PSTKL (the total). Of 3,651 pairs where one
+  filing reports both it and `PreferredStockValue`, 1,391 have a ratio in [0.95, 1.05]. Those filers carry the stock
+  at its preference, so an excess over par would be near zero; they report the total. A further 1,653 are above
+  1.05 (1,361 above 2), which fits either reading, and 607 are below 0.95, which may be the excess or another
+  class. The total reading is the only one the data confirm, so the concept stays in the chain, behind
+  `PreferredStockRedemptionAmount` as in JKP.
 - **NCI.** Where one filing reports the NCI-inclusive total, `StockholdersEquity` and `MinorityInterest`, the total
-  equals parent + NCI for almost every instant (A/B section 0). So the total less `MinorityInterest` is the parent's
+  equals parent + NCI at 109,237 of 110,642 instants (98.7%). So the total less `MinorityInterest` is the parent's
   equity. A `MinorityInterest` from another filing may be on another basis, so it is not subtracted; with no NCI the
   total stands, which is JKP's own NCI-inclusive last branch.
 
@@ -88,7 +91,35 @@ unfiled the term is zero, as in JKP.
 normalises a fetched payload: the control without the new tags (main's tracked set), the treatment with them. Section
 3 applies the treatment's change at the view's selected period end to today's published equity.
 
-Results: see "A/B run" below, recorded from the run at the code commit.
+### A/B run
+
+Run 2026-12-01T14:39:51Z at code commit d2fd985c, over 5,454 CIK-mapped instruments with an archive entry.
+
+- **Wiring.** Merged row sets differ: 0. Rows with another column differing: 0. Rows dropped by a fiscal-label
+  collision in one arm only: 0. The run at ebb1beed found 11 instruments whose rows moved, because off-period
+  preferred, NCI and deferred-tax instants set a period's end; d2fd985c keeps those four columns out of the period
+  boundary.
+- **New cells.** `minority_interest` 71,306; `deferred_tax_liabilities` 94,477; `investment_tax_credit` 1,981;
+  `preferred_stock` 82,020.
+- **SEQ branch.** `StockholdersEquity` 224,347 rows; NCI-inclusive less `MinorityInterest` 2,606; NCI-inclusive
+  alone 10,316; none 14,974. 2,548 rows' `shareholders_equity` moved because the NCI was subtracted.
+- **View.** 4,564 rows have a selected equity; 4,555 have a row at that end in both arms (9 have no archive row).
+  be_x / stored E, both positive: [0.95, 1.05] 3,224; above 1.05 671 (8 above 2); [0.5, 0.95) 106; below 0.5 19.
+- **pb_ratio.** Moved by more than 5%: 567; 10%: 355; 25%: 77. Lost 1 (LUCD: preferred stock above equity, be_x
+  < 0). Gained 10 (CABO, CCOI, DVA, FMC, GRND, LFTO, MCD, MO, RHLD, XBP: negative SEQ that deferred taxes lift
+  above zero).
+- **roe.** Moved by more than 5%: 652; 10%: 407; 25%: 97. Lost 6 (MSN, POLA, PW, SLQT, SSP.US, SXTP: preferred stock larger than equity plus deferred taxes).
+  Gained 10.
+- **Panel.**
+
+| Ticker | Stored E ($M) | be_x ($M) | P/B before → after | ROE before → after |
+|---|---|---|---|---|
+| AAPL | 112,093 | 112,093 | 46.43 → 46.43 | 1.179 → 1.179 |
+| MSFT | 470,509 | 473,683 | 7.77 → 7.72 | 0.303 → 0.301 |
+| HD | 18,134 | 20,984 | 19.93 → 17.22 | 0.791 → 0.683 |
+| JPM | 372,368 | 351,168 | 2.30 → 2.44 | 0.177 → 0.188 |
+| GME | 6,141 | 6,141 | 2.16 → 2.16 | 0.145 → 0.145 |
+| MTD | 77.7 | 221.5 | 430.8 → 151.1 | none in either arm |
 
 ## Deploy
 
