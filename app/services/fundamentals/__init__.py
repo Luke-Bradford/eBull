@@ -966,6 +966,8 @@ class PeriodRow:
     dps_leaves: tuple[FactRow, ...] = field(default=(), compare=False, repr=False)
     # #3914 — the fact that filled each non-DPS column, for the FY-basis Q4 derivation. Not persisted.
     leaves: dict[str, FactRow] = field(default_factory=dict, compare=False, repr=False)
+    # #3916 — the us-gaap concept ``dividends_paid`` was read from (a derived Q4's weakest operand); None when NULL.
+    dividends_paid_concept: str | None = None
 
 
 def _months_between(start: date | None, end: date) -> int | None:
@@ -1697,6 +1699,8 @@ def _build_period_row(
         else:
             setattr(row, col_name, fact.val)
             row.leaves[col_name] = fact
+            if col_name == "dividends_paid":
+                row.dividends_paid_concept = fact.concept
         col_priority[col_name] = priority
     return row
 
@@ -1749,6 +1753,60 @@ def _q4_on_fy_basis(fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: 
         if (f.accession_number == fy_fact.accession_number, f.filed_date, f.accession_number) == rank
     }
     return fy_fact.val - best.pop() if len(best) == 1 else None
+
+
+def _weakest_dividends_paid_concept(rows: Sequence[PeriodRow]) -> str | None:
+    """#3916 — the provenance of a Q4 derived as FY − Q1 − Q2 − Q3: the lowest-priority concept among its operands.
+
+    Filers commonly tag one cash-flow line ``PaymentsOfDividends`` in their 10-Qs and
+    ``PaymentsOfDividendsCommonStock`` in their 10-K (PPG, COST, BDX), so a mix is kept, not refused. The difference
+    is no more common-only than its weakest operand, so that concept is recorded and a reader can refuse it.
+    """
+    concepts = [r.dividends_paid_concept for r in rows if r.dividends_paid_concept is not None]
+    if not concepts:
+        return None
+    order = TRACKED_CONCEPTS["dividends_paid"]
+    return max(concepts, key=lambda c: order.index(c) if c in order else len(order))
+
+
+def _stronger_dividends_paid_pool(pool: list[FactRow] | None, concept: str | None) -> list[FactRow] | None:
+    """#3916 — the YTD pool's facts on a concept read before ``concept``; None when there are none.
+
+    A 10-Q may tag a three-month ``PaymentsOfDividends`` total (preferred and NCI inside) and give the common figure
+    only year to date (BHM, ARR). The discrete pick fills the cell first, so the common de-cumulation must replace it.
+    """
+    order = TRACKED_CONCEPTS["dividends_paid"]
+    if not pool or concept not in order:
+        return None
+    rank = order.index(concept)
+    stronger = [f for f in pool if f.concept in order and order.index(f.concept) < rank]
+    return stronger or None
+
+
+def _dividends_paid_q4_on_another_fy_basis(
+    fy_fact: FactRow, facts: Sequence[FactRow], quarters_filed: date
+) -> tuple[Decimal, str] | None:
+    """#3916 — Q4 on the FY basis of another ``dividends_paid`` concept the same 10-K files for the same year.
+
+    The FY cell takes the common figure, but the 10-Qs may give nine months only on the generic concept (MAN). That
+    concept's own FY less its own nine months is still one basis (#3914); its concept is recorded. Concepts are tried
+    in priority order; one with two FY values that disagree is skipped.
+    """
+    for concept in TRACKED_CONCEPTS["dividends_paid"]:
+        if concept == fy_fact.concept:
+            continue
+        values = {
+            v
+            for f in facts
+            if f.concept == concept
+            and f.unit == fy_fact.unit
+            and f.accession_number == fy_fact.accession_number
+            and f.period_end == fy_fact.period_end
+            and (v := _q4_on_fy_basis(f, facts, quarters_filed)) is not None
+        }
+        if len(values) == 1:
+            return values.pop(), concept
+    return None
 
 
 def _derive_periods_from_facts(
@@ -2029,10 +2087,15 @@ def _derive_periods_from_facts(
         for row in periods:
             if row.period_type in ("Q1", "Q2", "Q3", "Q4"):
                 for col in _FLOW_COLUMNS:
+                    pool = ytd_pools.get(col)
                     if getattr(row, col) is not None:
-                        continue
+                        if col != "dividends_paid":
+                            continue
+                        pool = _stronger_dividends_paid_pool(pool, row.dividends_paid_concept)
+                        if pool is None:
+                            continue
                     filled = _resolve_flow_leaves(
-                        ytd_pools.get(col),
+                        pool,
                         period_type=row.period_type,
                         period_end=row.period_end_date,
                     )
@@ -2040,6 +2103,10 @@ def _derive_periods_from_facts(
                         setattr(row, col, filled[0])
                         if col == "dps_declared":
                             row.dps_leaves = filled[1]
+                        elif col == "dividends_paid":
+                            # The resolver subtracts within one concept only, so its first leaf names it.
+                            row.dividends_paid_concept = filled[1][0].concept
+                            row.leaves.pop(col, None)  # a replaced discrete pick's leaf no longer fills it
             # Deliberately ALL period types incl. FY: the Q4 = FY − ΣQ
             # derivation below needs the FY row's depreciation_amort, so a
             # component-sum name whose FY D&A stayed None would never get a
@@ -2133,7 +2200,14 @@ def _derive_periods_from_facts(
             )
             if on_basis is not None:
                 setattr(q4, col, on_basis)
+                if col == "dividends_paid":
+                    q4.dividends_paid_concept = fy_row.dividends_paid_concept
                 continue
+            if col == "dividends_paid" and fy_leaf is not None:
+                other = _dividends_paid_q4_on_another_fy_basis(fy_leaf, facts, quarters_filed)
+                if other is not None:
+                    q4.dividends_paid, q4.dividends_paid_concept = other
+                    continue
             q1_val = getattr(q1, col)
             q2_val = getattr(q2, col)
             q3_val = getattr(q3, col)
@@ -2141,6 +2215,8 @@ def _derive_periods_from_facts(
                 continue  # cannot derive — would overstate Q4
             derived = fy_val - q1_val - q2_val - q3_val
             setattr(q4, col, derived)
+            if col == "dividends_paid":
+                q4.dividends_paid_concept = _weakest_dividends_paid_concept((fy_row, q1, q2, q3))
             if col == "dps_declared":
                 q4.dps_leaves = fy_row.dps_leaves + q1.dps_leaves + q2.dps_leaves + q3.dps_leaves
 
@@ -2195,7 +2271,7 @@ def _upsert_period_raw(
             antidilutive_securities,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
-            balance_sheet_presented, ingestion_run_id
+            balance_sheet_presented, ingestion_run_id, dividends_paid_concept
         ) VALUES (
             %(instrument_id)s, %(period_end_date)s, %(period_type)s,
             %(fiscal_year)s, %(fiscal_quarter)s, %(period_start_date)s, %(months_covered)s,
@@ -2217,7 +2293,7 @@ def _upsert_period_raw(
             %(antidilutive_securities)s,
             %(source)s, %(source_ref)s, %(reported_currency)s,
             %(form_type)s, %(filed_date)s, %(is_restated)s, %(is_derived)s,
-            %(balance_sheet_presented)s, %(ingestion_run_id)s
+            %(balance_sheet_presented)s, %(ingestion_run_id)s, %(dividends_paid_concept)s
         )
         ON CONFLICT (instrument_id, period_end_date, period_type, source, source_ref)
         DO UPDATE SET
@@ -2276,6 +2352,7 @@ def _upsert_period_raw(
             is_derived = EXCLUDED.is_derived,
             balance_sheet_presented = EXCLUDED.balance_sheet_presented,
             ingestion_run_id = EXCLUDED.ingestion_run_id,
+            dividends_paid_concept = EXCLUDED.dividends_paid_concept,
             fetched_at = NOW()
         """,
         {
@@ -2344,6 +2421,7 @@ def _upsert_period_raw(
             "is_derived": period.is_derived,
             "balance_sheet_presented": period.balance_sheet_presented,
             "ingestion_run_id": ingestion_run_id,
+            "dividends_paid_concept": period.dividends_paid_concept,
         },
     )
     return cur.rowcount > 0
@@ -2532,7 +2610,7 @@ def _canonical_merge_instrument(
             antidilutive_securities,
             source, source_ref, reported_currency,
             form_type, filed_date, is_restated, is_derived,
-            normalization_status
+            dividends_paid_concept, normalization_status
         )
         -- #2182 part B: a row whose balance sheet no retained filing presents
         -- (balance_sheet_presented = FALSE; the Rule 3-02 P−2 year) keeps the
@@ -2596,7 +2674,7 @@ def _canonical_merge_instrument(
             b.antidilutive_securities,
             b.source, b.source_ref, b.reported_currency,
             b.form_type, b.filed_date, b.is_restated, b.is_derived,
-            'normalized'
+            b.dividends_paid_concept, 'normalized'
         FROM best_source b
         LEFT JOIN financial_periods c
           ON c.instrument_id = %(iid)s
@@ -2665,6 +2743,7 @@ def _canonical_merge_instrument(
             filed_date = EXCLUDED.filed_date,
             is_restated = EXCLUDED.is_restated,
             is_derived = EXCLUDED.is_derived,
+            dividends_paid_concept = EXCLUDED.dividends_paid_concept,
             normalization_status = 'normalized'
         """,
         {"iid": instrument_id},
