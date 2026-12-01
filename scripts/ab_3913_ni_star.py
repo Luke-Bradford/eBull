@@ -89,6 +89,26 @@ def _derive(payload: dict[str, Any], *, control: bool) -> dict[tuple[str, date],
     return {_key(p): p for p in fundamentals._derive_periods_from_facts(rows, reported_currency="USD")} if rows else {}
 
 
+def _merged(rows: dict[tuple[str, date], fundamentals.PeriodRow]) -> set[tuple[str, date]]:
+    """The keys the canonical merge keeps: one row per fiscal label, latest filed, then latest period end
+    (``_canonical_merge_instrument``'s ``best_source`` order for one source)."""
+    best: dict[tuple[int, int | None, str], fundamentals.PeriodRow] = {}
+    for p in rows.values():
+        label = (p.fiscal_year, p.fiscal_quarter, p.period_type)
+        held = best.get(label)
+        if held is None or (p.filed_date or date.min, p.period_end_date) > (
+            held.filed_date or date.min,
+            held.period_end_date,
+        ):
+            best[label] = p
+    return {_key(p) for p in best.values()}
+
+
+def _m(x: Decimal | None) -> str:
+    """Millions, one decimal; ``-`` for NULL."""
+    return "-" if x is None else f"{x / Decimal(1_000_000):.1f}"
+
+
 def _pe(cap: Decimal, earnings: Decimal | None) -> Decimal | None:
     return cap / earnings if earnings is not None and earnings > 0 else None
 
@@ -126,7 +146,7 @@ def main() -> int:
     if args.limit is not None:
         ids = ids[: args.limit]
 
-    set_differ = other_differ = stale = stale_checked = 0
+    set_differ = other_differ = stale = stale_checked = merge_dropped = 0
     other_lines: list[str] = []
     cells: Counter[str] = Counter()
     derived_q4: Counter[str] = Counter()
@@ -135,8 +155,12 @@ def main() -> int:
         payload = json.loads(zf.read(f"CIK{ciks[iid]}.json"))
         control, treat = _derive(payload, control=True), _derive(payload, control=False)
         if control.keys() != treat.keys():
-            set_differ += 1
-            other_lines.append(f"  row set differs: instrument {iid}")
+            # A treatment-only row whose fiscal label the merge gives to another row never reaches financial_periods.
+            if _merged(control) != _merged(treat):
+                set_differ += 1
+                other_lines.append(f"  merged row set differs: instrument {iid}")
+            else:
+                merge_dropped += len(treat.keys() ^ control.keys())
         for k, c in control.items():
             t = treat.get(k)
             if t is None:
@@ -165,7 +189,8 @@ def main() -> int:
 
     print(f"\ninstruments: {len(ids)} CIK-mapped with an archive entry")
     print("\n1. wiring")
-    print(f"  row sets differ: {set_differ}; rows with another column differing: {other_differ}")
+    print(f"  merged row sets differ: {set_differ}; rows with another column differing: {other_differ}")
+    print(f"  rows in one arm only that the merge drops (fiscal-label collision): {merge_dropped}")
     print(f"  control net_income vs the stored window quarter: {stale} of {stale_checked} differ (staleness)")
     for line in other_lines[:20]:
         print(line)
@@ -180,6 +205,7 @@ def main() -> int:
     ratio: Counter[str] = Counter()
     branches: Counter[str] = Counter()
     moved: Counter[str] = Counter()
+    big: list[str] = []
     gained: list[str] = []
     lost: list[str] = []
     unchanged = no_treat_row = 0
@@ -189,8 +215,13 @@ def main() -> int:
         total = Decimal(0)
         used: set[str] = set()
         resolved = True
+        cells_line: list[str] = []
         for r in windows[iid]:
             t = treat_by_end[iid].get(r["period_end_date"])
+            cells_line.append(
+                f"{r['period_end_date']} NI {_m(r['net_income'])} IB {_m(t and t.income_continuing_ops)} "
+                f"DO {_m(t and t.discontinued_ops)} XI {_m(t and t.extraordinary_items)}"
+            )
             if t is None:
                 no_treat_row += 1
             if t is not None and t.income_continuing_ops is not None:
@@ -217,13 +248,15 @@ def main() -> int:
         if ni is not None and ni > 0 and ni_star is not None and ni_star > 0:
             ratio[bucket(ni_star / ni)] += 1
         if before is not None and after is None:
-            lost.append(f"{v['symbol']} (NI {ni}, NI* {ni_star})")
+            lost.append(f"{v['symbol']} (NI {_m(ni)}, NI* {_m(ni_star)}): " + "; ".join(cells_line))
         elif before is None and after is not None:
-            gained.append(f"{v['symbol']} (NI {ni}, NI* {ni_star})")
+            gained.append(f"{v['symbol']} (NI {_m(ni)}, NI* {_m(ni_star)}): " + "; ".join(cells_line))
         elif before is not None and after is not None:
             change = abs(after / before - 1)
             if change == 0:
                 unchanged += 1
+            if change > Decimal("0.25"):
+                big.append(f"{v['symbol']} P/E {before:.1f} -> {after:.1f}: " + "; ".join(cells_line))
             for cut in ("0.05", "0.10", "0.25"):
                 if change > Decimal(cut):
                     moved[cut] += 1
@@ -239,6 +272,9 @@ def main() -> int:
         f"  P/E published in both arms: unchanged {unchanged}; |change| > 5% {moved['0.05']}, > 10% {moved['0.10']}, "
         f"> 25% {moved['0.25']}"
     )
+    print(f"  P/E published in both arms, |change| > 25%: {len(big)} (window quarters in $M)")
+    for line in sorted(big):
+        print("    ", line)
     print(f"  P/E lost (NI > 0, NI* <= 0 or unresolved): {len(lost)}")
     for line in sorted(lost):
         print("    ", line)
