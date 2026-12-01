@@ -48,8 +48,11 @@ Exact `sec_filing_manifest.accepted_at` is used when present. When only a filed
 date exists, the event becomes known no earlier than 09:30 New York time on the
 following regular session. Weekends, NYSE holidays and early-close calendars
 are respected. The filed date is `sec_filing_manifest.filing_date`, EDGAR's
-Date Filed (definition v2, #3869). EDGAR dates an acceptance no later than its
-filing date, so the next open after that date never precedes the acceptance.
+Date Filed (definition v2, #3869). An acceptance after EDGAR's cut-off is dated
+the next business day, so the next open after the date follows it. A filing-date
+adjustment can date a filing before its acceptance; the query in
+`sec_knowledge_at`'s docstring counts the rows where that would make an event
+known before its header acceptance.
 A row not yet backfilled falls back to `filed_at`'s UTC date (the v1 rule: a
 UTC-midnight `filed_at` retains its SEC civil date). The SQL pre-filter reads
 the same fields, so an event whose acceptance precedes the decision while its

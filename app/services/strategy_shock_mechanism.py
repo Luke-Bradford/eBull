@@ -339,10 +339,14 @@ def _next_regular_session_open(after_date: date) -> datetime:
 def sec_knowledge_at(*, filed_at: datetime, accepted_at: datetime | None, filing_date: date | None) -> datetime:
     """Exact acceptance when known; otherwise the session open after the filing date.
 
-    ``filing_date`` is EDGAR's Date Filed (#3869). EDGAR dates an acceptance no later than its own
-    filing date, so the next regular open after that date is never before the acceptance. A row with
-    no ``filing_date`` yet (not backfilled) falls back to ``filed_at``'s UTC date, the v1 rule: a
-    date-only ``filed_at`` is stored as UTC midnight, so its UTC date is the provider's filed date.
+    ``filing_date`` is EDGAR's Date Filed (#3869). An acceptance after the cut-off is dated the next
+    business day, so the open after the date follows it. EDGAR also grants filing-date adjustments,
+    which date a filing before its acceptance; for this reader's forms, count the rows the rule would
+    make known before their header acceptance with
+    ``SELECT count(*) FROM sec_filing_manifest WHERE form IN ('10-K','10-K/A','10-Q','10-Q/A','8-K','8-K/A')
+    AND (accepted_at AT TIME ZONE 'America/New_York') > (filing_date + 1) + time '09:30'``
+    (an upper bound: it ignores closed sessions). A row with no ``filing_date`` yet falls back to
+    ``filed_at``'s UTC date, the v1 rule: a date-only ``filed_at`` is stored as UTC midnight.
     """
     _require_aware("filed_at", filed_at)
     if accepted_at is not None:
