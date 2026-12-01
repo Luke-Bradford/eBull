@@ -116,6 +116,9 @@ def size_debias_institutional_ownership(rows: Iterable[SizeDebiasInput]) -> dict
         elif cap <= 0:
             out[r.instrument_id] = _unavailable("no_market_cap")
         else:
+            # Decimal.ln of any finite positive cap is finite and does not raise, even at
+            # exponents past the context's Emax (1e±999999999 give ln ≈ ±2.3e9);
+            # pinned by test_cap_beyond_float_range_does_not_raise.
             eligible.append((r.instrument_id, float(cap.ln()), float(pct)))
 
     n = len(eligible)

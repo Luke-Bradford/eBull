@@ -144,6 +144,8 @@ def test_duplicate_instrument_id_is_refused() -> None:
         (Decimal("Infinity"), Decimal(10) ** 9),
         (Decimal("0.5"), Decimal("Infinity")),
         (Decimal("0.5"), Decimal("NaN")),
+        (Decimal("0.5"), Decimal("-Infinity")),  # non-finite wins over the <= 0 check
+        (Decimal("1e400"), Decimal(10) ** 9),  # finite Decimal, but float() gives inf
     ],
 )
 def test_non_finite_input_fails_closed_for_that_row_only(pct: Decimal, cap: Decimal) -> None:
@@ -159,12 +161,12 @@ def test_non_finite_input_fails_closed_for_that_row_only(pct: Decimal, cap: Deci
         assert out[r.instrument_id].residual == without[r.instrument_id].residual
 
 
-def test_cap_beyond_float_range_does_not_raise() -> None:
-    # float(Decimal("1e400")) is inf; ln is taken in Decimal so the row still fits.
+@pytest.mark.parametrize("cap", [Decimal("1e400"), Decimal("1e999999999"), Decimal("1e-999999999")])
+def test_cap_beyond_float_range_does_not_raise(cap: Decimal) -> None:
+    # float(Decimal("1e400")) is inf; ln is taken in Decimal, which stays finite even at
+    # exponents beyond the default context's Emax, so the row still fits.
     rows = _size_correlated_rows(60)
-    huge = SizeDebiasInput(
-        instrument_id=999, institutional_pct=Decimal("0.5"), market_cap=Decimal("1e400"), mixed_period=False
-    )
+    huge = SizeDebiasInput(instrument_id=999, institutional_pct=Decimal("0.5"), market_cap=cap, mixed_period=False)
 
     out = size_debias_institutional_ownership([*rows, huge])
 

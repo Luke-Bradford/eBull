@@ -154,7 +154,8 @@ OLS across one cross-section and returns each instrument's residual plus
 - **Fail-closed:** fewer than `MIN_CROSS_SECTION` eligible rows
   (`cross_section_too_small`), or ln-cap variance at float-noise level
   (`constant_market_cap`), leaves every row unavailable. A NaN or infinite pct or
-  cap fails closed for that row alone (`non_finite_input`). A repeated
+  cap fails closed for that row alone (`non_finite_input`; a `-Infinity` cap is
+  `non_finite_input`, not `no_market_cap`, and so is a pct too large for a float). A repeated
   `instrument_id` raises, as it would be counted twice in the fit.
 - **Source rule:** none exists for this residualisation; the method is fixed by
   construction and frozen in `SIZE_DEBIAS_VERSION`.

@@ -13896,5 +13896,7 @@ neighbouring container and match it.**
   value is finite (`Decimal.is_finite()` before any comparison, since comparing a NaN Decimal raises) and marks
   that row unavailable rather than letting it reach the fit. Take logs of a Decimal in Decimal (`Decimal.ln()`),
   not through `float`. A degenerate spread gets its own reason and a tolerance, not an exact `== 0`.
+  Test the extremes it must survive: a finite Decimal beyond float range (`Decimal("1e400")`, where `float()` gives
+  inf) and exponents beyond the context's Emax (`Decimal("1e999999999")`).
 - Enforced in: `app/services/ownership_size_debias.py::size_debias_institutional_ownership`;
   `tests/test_ownership_size_debias.py`.
