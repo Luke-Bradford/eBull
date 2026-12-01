@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import sys
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -39,11 +40,18 @@ from app.services.artefact_snapshot import clone_file
 
 INPUTS_DIRNAME = "inputs"
 DEFAULT_MIN_BYTES = 1 << 20
+#: Temporary clones are named ``.<name>.dedupe-<hex>``; one left by a crashed run is never a source or target.
+TEMP_MARKER = ".dedupe-"
 
 
 def _sha256(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _fingerprint(path: Path) -> tuple[int, int, int]:
+    info = path.lstat()
+    return info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def _candidates(roots: Iterable[Path], min_bytes: int) -> dict[tuple[int, int], list[Path]]:
@@ -52,9 +60,14 @@ def _candidates(roots: Iterable[Path], min_bytes: int) -> dict[tuple[int, int], 
     for root in roots:
         for directory, _, names in os.walk(root):
             for name in names:
+                if name.startswith(".") and TEMP_MARKER in name:
+                    continue
                 path = Path(directory) / name
-                info = path.lstat()
-                if not path.is_file() or path.is_symlink() or info.st_nlink > 1 or info.st_size < min_bytes:
+                try:
+                    info = path.lstat()
+                except OSError:  # vanished mid-walk
+                    continue
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1 or info.st_size < min_bytes:
                     continue
                 if (resolved := path.resolve()) not in seen:
                     seen.add(resolved)
@@ -69,37 +82,63 @@ def _replace_with_clone(source: Path, target: Path, digest: str) -> None:
             raise RuntimeError(f"this filesystem cannot clone {source} to {target.parent}; nothing replaced")
         if _sha256(temporary) != digest:
             raise RuntimeError(f"clone of {source} does not match its digest; {target} left as it was")
+        info = target.lstat()
         shutil.copystat(target, temporary)
+        try:
+            os.chown(temporary, info.st_uid, info.st_gid)
+        except PermissionError:  # not the owner: keep the clone's own ownership
+            pass
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def dedupe(roots: Sequence[Path], *, min_bytes: int = DEFAULT_MIN_BYTES, apply: bool = False) -> dict[str, Any]:
-    """Find (and with ``apply``, clone over) duplicate ``inputs/`` files under ``roots``; returns the report."""
+    """Find (and with ``apply``, clone over) duplicate ``inputs/`` files under ``roots``; returns the report.
+
+    A file whose inode, size or mtime moved since it was hashed is skipped and counted, not replaced."""
     groups: list[dict[str, Any]] = []
+    prints: dict[Path, tuple[int, int, int]] = {}
     for (_, size), paths in sorted(_candidates(roots, min_bytes).items()):
         if len(paths) < 2:
             continue
         by_digest: dict[str, list[Path]] = defaultdict(list)
         for path in paths:
-            by_digest[_sha256(path)].append(path)
+            try:
+                before = _fingerprint(path)
+                digest = _sha256(path)
+                if _fingerprint(path) != before:
+                    continue
+            except OSError:  # vanished or unreadable
+                continue
+            prints[path] = before
+            by_digest[digest].append(path)
         for digest, same in sorted(by_digest.items()):
             source, *rest = sorted(same)
             targets = [path for path in rest if INPUTS_DIRNAME in path.parent.parts]
             if targets:
                 groups.append({"sha256": digest, "size": size, "source": source, "targets": targets})
 
-    replaced = 0
+    replaced = changed = 0
     if apply:
         for group in groups:
             for target in group["targets"]:
+                try:
+                    unchanged = _fingerprint(group["source"]) == prints[group["source"]] and (
+                        _fingerprint(target) == prints[target]
+                    )
+                except OSError:
+                    unchanged = False
+                if not unchanged:
+                    changed += 1
+                    continue
                 _replace_with_clone(group["source"], target, group["sha256"])
                 replaced += 1
     return {
         "duplicates": sum(len(g["targets"]) for g in groups),
         "duplicate_bytes": sum(g["size"] * len(g["targets"]) for g in groups),
         "replaced": replaced,
+        "skipped_changed": changed,
         "groups": [{**g, "source": str(g["source"]), "targets": [str(path) for path in g["targets"]]} for g in groups],
     }
 

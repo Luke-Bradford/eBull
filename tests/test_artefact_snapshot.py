@@ -108,6 +108,55 @@ def test_apply_replaces_a_duplicate_with_an_identical_independent_file(tmp_path:
     assert sorted(p.name for p in two.parent.iterdir()) == ["companyfacts.zip"]  # no temp left behind
 
 
+def test_replacement_path_runs_without_a_cloning_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CI's filesystem cannot clone, so a copy stands in for the clone to exercise the replace logic."""
+    import scripts.dedupe_artefact_inputs as module
+
+    def fake_clone(source: Path, destination: Path) -> bool:
+        shutil.copyfile(source, destination)
+        return True
+
+    monkeypatch.setattr(module, "clone_file", fake_clone)
+    data = os.urandom(4096)
+    one = _inputs_file(tmp_path, "v1", data)
+    two = _inputs_file(tmp_path, "v2", data)
+    inode = two.stat().st_ino
+    report = dedupe([tmp_path], min_bytes=1, apply=True)
+    assert report["replaced"] == 1
+    assert two.stat().st_ino != inode
+    assert one.read_bytes() == two.read_bytes() == data
+    assert sorted(p.name for p in two.parent.iterdir()) == ["companyfacts.zip"]
+
+
+def test_a_leftover_temporary_clone_is_never_a_candidate(tmp_path: Path) -> None:
+    data = os.urandom(4096)
+    one = _inputs_file(tmp_path, "v1", data)
+    (one.parent / ".companyfacts.zip.dedupe-abc123").write_bytes(data)
+    assert dedupe([tmp_path], min_bytes=1, apply=False)["duplicates"] == 0
+
+
+def test_a_file_rewritten_after_hashing_is_skipped_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import scripts.dedupe_artefact_inputs as module
+
+    data = os.urandom(4096)
+    _inputs_file(tmp_path, "v1", data)
+    two = _inputs_file(tmp_path, "v2", data)
+    real = module._sha256
+
+    def rewrite_after_hash(path: Path) -> str:
+        digest = real(path)
+        if path == two:  # a writer lands between the hash and the replace
+            two.write_bytes(os.urandom(4096))
+        return digest
+
+    monkeypatch.setattr(module, "_sha256", rewrite_after_hash)
+    report = dedupe([tmp_path], min_bytes=1, apply=True)
+    assert report["replaced"] == 0
+    assert report["duplicates"] == 0  # the fingerprint moved during hashing, so it never became a duplicate
+
+
 def test_only_files_under_an_inputs_directory_are_replaced(tmp_path: Path) -> None:
     data = os.urandom(4096)
     (tmp_path / "bulk").mkdir()
