@@ -47,9 +47,13 @@ test,” never “buy,” “sell” or “pending.”
 Exact `sec_filing_manifest.accepted_at` is used when present. When only a filed
 date exists, the event becomes known no earlier than 09:30 New York time on the
 following regular session. Weekends, NYSE holidays and early-close calendars
-are respected. A UTC-midnight `filed_at` retains its SEC civil date; converting
-that placeholder instant to New York would incorrectly move it to the prior
-date.
+are respected. The filed date is `sec_filing_manifest.filing_date`, EDGAR's
+Date Filed (definition v2, #3869). EDGAR dates an acceptance no later than its
+filing date, so the next open after that date never precedes the acceptance.
+A row not yet backfilled falls back to `filed_at`'s UTC date (the v1 rule: a
+UTC-midnight `filed_at` retains its SEC civil date). The SQL pre-filter reads
+the same fields, so an event whose acceptance precedes the decision while its
+`filed_at` (a shifted acceptance value) follows it is still considered.
 
 10-K/10-Q filings are material event identities. An 8-K is included only when
 its parsed item code joins to a `material` or `critical` code. An unparsed or

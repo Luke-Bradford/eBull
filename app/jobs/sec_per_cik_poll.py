@@ -488,6 +488,7 @@ def _apply_delta_to_subject(
                 subject_id=subject.subject_id,
                 instrument_id=subject.instrument_id,
                 filed_at=row.filed_at,
+                filing_date=row.filing_date,
                 primary_document_url=row.primary_document_url,
                 is_amendment=row.is_amendment,
             ):

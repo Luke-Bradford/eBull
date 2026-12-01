@@ -460,6 +460,7 @@ def run_expected_filings_poller(
             subject_id=str(row.instrument_id),
             instrument_id=row.instrument_id,
             filed_at=match.filed_at,
+            filing_date=match.filing_date,
             primary_document_url=match.primary_document_url,
             is_amendment=match.is_amendment,
         )

@@ -56,7 +56,7 @@ import json
 import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from app.services.sec_manifest import (
@@ -105,6 +105,10 @@ class FilingIndexRow:
     # so ``sec_filing_manifest.accepted_at`` is written from the EDGAR header only (``sec_acceptance_refill``).
     primary_document_url: str | None
     is_amendment: bool
+    # #3869: EDGAR's published Date Filed (submissions ``filingDate``, the index "Date Filed" column, the Atom
+    # summary's ``Filed:``). ``filed_at`` keeps its mixed meaning; this is the date-only value, NULL when the
+    # surface gave none or it did not parse. Never derived from an acceptance instant.
+    filing_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,14 @@ def _parse_filed_at(filing_date: str, accepted: str | None) -> datetime:
         s = accepted.rstrip("Z")
         return datetime.fromisoformat(s).replace(tzinfo=UTC)
     return datetime.fromisoformat(filing_date).replace(tzinfo=UTC)
+
+
+def _parse_filing_date(filing_date: str) -> date | None:
+    """#3869: ``filingDate`` as a date, or None when it is not an ISO date."""
+    try:
+        return date.fromisoformat(filing_date)
+    except ValueError:
+        return None
 
 
 def parse_submissions_page(
@@ -226,6 +238,7 @@ def parse_submissions_page(
                 filed_at=_parse_filed_at(filing_date, accepted_str),
                 primary_document_url=primary_url,
                 is_amendment=is_amendment_form(form),
+                filing_date=_parse_filing_date(filing_date),
             )
         )
 

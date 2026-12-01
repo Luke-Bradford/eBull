@@ -43,7 +43,7 @@ _MARKET_OPEN = time(9, 30)
 
 @dataclass(frozen=True)
 class MechanismDefinition:
-    version: int = 1
+    version: int = 2
     outputs: tuple[str, ...] = (
         "known_fundamental_catalyst",
         "known_market_or_sector_move",
@@ -59,7 +59,8 @@ class MechanismDefinition:
     residual_shock_z: float = RESIDUAL_SHOCK_Z
     max_halt_feed_age_seconds: int = MAX_HALT_FEED_AGE_SECONDS
     required_event_sources: tuple[str, ...] = REQUIRED_EVENT_SOURCES
-    missing_sec_acceptance_policy: str = "next-regular-session-open-after-filed-date"
+    # v2 (#3869): the date is the manifest's ``filing_date`` (EDGAR's Date Filed), not ``filed_at``'s UTC date.
+    missing_sec_acceptance_policy: str = "next-regular-session-open-after-filing-date"
     no_catalyst_semantics: str = "all-required-sources-complete-over-decision-window"
     direction_semantics: str = "none-provenance-only"
 
@@ -75,7 +76,7 @@ def definition_hash() -> str:
     return hashlib.sha256(definition_json().encode()).hexdigest()
 
 
-CLASSIFIER_VERSION: Final = f"shock-mechanism-v1+{definition_hash()[:12]}"
+CLASSIFIER_VERSION: Final = f"shock-mechanism-v{DEFINITION.version}+{definition_hash()[:12]}"
 
 
 @dataclass(frozen=True)
@@ -335,20 +336,25 @@ def _next_regular_session_open(after_date: date) -> datetime:
     return datetime.combine(candidate, _MARKET_OPEN, tzinfo=_NY).astimezone(UTC)
 
 
-def sec_knowledge_at(*, filed_at: datetime, accepted_at: datetime | None) -> datetime:
-    """Exact acceptance when known; otherwise the following session open."""
+def sec_knowledge_at(*, filed_at: datetime, accepted_at: datetime | None, filing_date: date | None) -> datetime:
+    """Exact acceptance when known; otherwise the session open after the filing date.
+
+    ``filing_date`` is EDGAR's Date Filed (#3869). EDGAR dates an acceptance no later than its own
+    filing date, so the next regular open after that date is never before the acceptance. A row with
+    no ``filing_date`` yet (not backfilled) falls back to ``filed_at``'s UTC date, the v1 rule: a
+    date-only ``filed_at`` is stored as UTC midnight, so its UTC date is the provider's filed date.
+    """
     _require_aware("filed_at", filed_at)
     if accepted_at is not None:
         _require_aware("accepted_at", accepted_at)
         return accepted_at.astimezone(UTC)
-    # Date-only SEC discovery is stored as a UTC-midnight timestamptz. Mapping
-    # that instant to New York would incorrectly move it onto the prior civil
-    # day; its UTC date is the provider's filed-date identity.
+    if filing_date is not None:
+        return _next_regular_session_open(filing_date)
     return _next_regular_session_open(filed_at.astimezone(UTC).date())
 
 
 _MATERIAL_SEC_SQL = """
-    SELECT m.accession_number, m.form, m.filed_at, m.accepted_at,
+    SELECT m.accession_number, m.form, m.filed_at, m.accepted_at, m.filing_date,
            COALESCE(
              array_agg(DISTINCT i.item_code ORDER BY i.item_code)
                FILTER (WHERE c.severity IN ('material', 'critical')),
@@ -359,9 +365,17 @@ _MATERIAL_SEC_SQL = """
     LEFT JOIN sec_8k_item_codes c ON c.code = i.item_code
     WHERE m.instrument_id = %(instrument_id)s
       AND m.form IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '8-K', '8-K/A')
-      AND m.filed_at >= %(coarse_start)s
-      AND m.filed_at <= %(decision_at)s
-    GROUP BY m.accession_number, m.form, m.filed_at, m.accepted_at
+      -- #3869: filter on what ``sec_knowledge_at`` reads, not on ``filed_at``: a row whose header
+      -- acceptance is before ``decision_at`` but whose ``filed_at`` is later (a shifted JSON value)
+      -- must still reach Python. Without an acceptance, the knowledge time is after the row's date.
+      AND (
+        (m.accepted_at IS NOT NULL
+         AND m.accepted_at >= %(coarse_start)s AND m.accepted_at <= %(decision_at)s)
+        OR (m.accepted_at IS NULL
+            AND COALESCE(m.filing_date, (m.filed_at AT TIME ZONE 'UTC')::date)
+                BETWEEN %(coarse_start_date)s AND %(decision_date)s)
+      )
+    GROUP BY m.accession_number, m.form, m.filed_at, m.accepted_at, m.filing_date
     ORDER BY m.filed_at, m.accession_number
 """
 
@@ -377,24 +391,28 @@ def load_material_sec_catalysts(
 
     The coarse SQL floor reaches back seven calendar days because a date-only
     filing can become known on a later market session. Exact inclusion is made
-    from ``accepted_at`` or the conservative next-session rule in Python.
+    from ``accepted_at`` or the conservative next-session rule in Python
+    (``sec_knowledge_at``); the SQL pre-filter reads the same two fields.
     """
     _require_aware("event_window_start", event_window_start)
     _require_aware("decision_at", decision_at)
+    coarse_start = event_window_start - timedelta(days=7)
     rows = conn.execute(
         _MATERIAL_SEC_SQL,
         {
             "instrument_id": instrument_id,
-            "coarse_start": event_window_start - timedelta(days=7),
+            "coarse_start": coarse_start,
             "decision_at": decision_at,
+            "coarse_start_date": coarse_start.astimezone(UTC).date(),
+            "decision_date": decision_at.astimezone(UTC).date(),
         },
     ).fetchall()
     catalysts: list[SecCatalyst] = []
-    for accession, form, filed_at, accepted_at, item_codes in rows:
+    for accession, form, filed_at, accepted_at, filing_date, item_codes in rows:
         codes = tuple(str(item) for item in item_codes)
         if str(form).startswith("8-K") and not codes:
             continue
-        knowledge_at = sec_knowledge_at(filed_at=filed_at, accepted_at=accepted_at)
+        knowledge_at = sec_knowledge_at(filed_at=filed_at, accepted_at=accepted_at, filing_date=filing_date)
         if event_window_start <= knowledge_at <= decision_at:
             catalysts.append(SecCatalyst(str(accession), str(form), knowledge_at, codes))
     catalysts.sort(key=lambda item: (item.knowledge_at, item.accession_number))
