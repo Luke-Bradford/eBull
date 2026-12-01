@@ -2335,9 +2335,10 @@ def _derive_periods_from_facts(
             fy_val = getattr(fy_row, col)
             if fy_val is not None:
                 setattr(q4, col, fy_val)
-        # The be_x parts (minority_interest, deferred taxes, ITC, preferred stock) are balance columns, so the loop
-        # above copies them; the concept travels with the FY equity it describes.
-        q4.shareholders_equity_concept = fy_row.shareholders_equity_concept
+                # The be_x parts (minority_interest, deferred taxes, ITC, preferred stock) are balance columns, so
+                # this loop copies them; the concept is copied only with the FY equity it describes.
+                if col == "shareholders_equity":
+                    q4.shareholders_equity_concept = fy_row.shareholders_equity_concept
 
         # Weighted average shares: use FY values for Q4 (approximate)
         for col in ("shares_basic", "shares_diluted"):
