@@ -144,12 +144,13 @@ def test_pe_ratio_null_when_a_quarter_has_neither_ib_nor_ni(_seed: psycopg.Conne
 def test_rollback_restores_views(_seed: psycopg.Connection[Any]) -> None:
     valuation_522 = _columns(_seed, "instrument_valuation")
     ttm_522 = _columns(_seed, "financial_periods_ttm")
-    assert ttm_522[-1] == "ni_star_ttm"
+    # sql/524 (#3921) appends book_equity after ni_star_ttm; the rollback drops both views and recreates sql/512's.
+    assert ttm_522[-2:] == ["ni_star_ttm", "book_equity"]
     body = re.sub(r"^(BEGIN|COMMIT);$", "", ROLLBACK.read_text(), flags=re.M)
     _seed.execute(body)  # type: ignore[arg-type]  # a reviewed file, not user input
     try:
         assert _columns(_seed, "instrument_valuation") == valuation_522
-        assert _columns(_seed, "financial_periods_ttm") == ttm_522[:-1]
+        assert _columns(_seed, "financial_periods_ttm") == ttm_522[:-2]
         for table in ("financial_periods", "financial_periods_raw"):
             assert not {"income_continuing_ops", "discontinued_ops", "extraordinary_items"} & set(
                 _columns(_seed, table)
