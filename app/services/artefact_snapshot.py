@@ -1,20 +1,16 @@
-"""Freeze a pinned input into a research artefact's ``inputs/`` without storing its bytes twice.
+"""Copy-on-write file clones, so a research artefact's pinned inputs are not stored twice.
 
-The artefact builders snapshot each pinned SEC archive into the new version's ``inputs/`` and
-read only that copy. A byte copy stored ``submissions.zip`` (1.57 GB) once per build version.
-``snapshot_file`` makes a copy-on-write clone instead: ``clonefile(2)`` on APFS (what ``cp -c``
-does), the ``FICLONE`` ioctl on Linux reflink filesystems. A clone shares its source's blocks
-until either side is written, so the frozen input stays byte-identical even if the source is
-later rewritten in place. A filesystem that cannot clone (ext4, a second volume) gets a byte copy.
+``clone_file`` uses ``clonefile(2)`` on APFS (what ``cp -c`` does) and the ``FICLONE`` ioctl on
+Linux reflink filesystems. A clone shares its source's blocks until either side is written, so
+each file still holds its own bytes. A filesystem that cannot clone (ext4, a second volume)
+reports False and creates nothing.
 """
 
 from __future__ import annotations
 
 import ctypes
 import errno
-import hashlib
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -63,16 +59,3 @@ def clone_file(source: Path, destination: Path) -> bool:
     if sys.platform.startswith("linux"):
         return _linux_clone(source, destination)
     return False
-
-
-def snapshot_file(source: Path, destination: Path) -> str:
-    """Freeze ``source`` at the new path ``destination`` (clone, else copy), fsync it, return its sha256.
-
-    The digest is read from ``destination``, the only copy the build reads afterwards."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if not clone_file(source, destination):
-        with source.open("rb") as src, destination.open("xb") as dst:
-            shutil.copyfileobj(src, dst, 1 << 20)
-    with destination.open("rb") as handle:
-        os.fsync(handle.fileno())
-        return hashlib.file_digest(handle, "sha256").hexdigest()

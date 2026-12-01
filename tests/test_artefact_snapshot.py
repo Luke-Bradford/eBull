@@ -2,9 +2,8 @@
 
 The PIT fundamentals, security linkage and factor panel builders freeze each SEC input into the
 new version's ``inputs/`` with a byte copy, so every rebuild stored the 1.5 GB archives again.
-Those builders are pinned code (their bytes are in the bundles' policy hash and the step-2
-construction hash), so they stay as they are. ``scripts/dedupe_artefact_inputs.py`` replaces
-each byte-identical ``inputs/`` file with a copy-on-write clone after a build.
+Those builders are pinned code, so they stay as they are; ``scripts/dedupe_artefact_inputs.py``
+replaces each byte-identical ``inputs/`` file with a copy-on-write clone after a build.
 """
 
 from __future__ import annotations
@@ -18,8 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services import artefact_snapshot
-from app.services.artefact_snapshot import clone_file, snapshot_file
+from app.services.artefact_snapshot import clone_file
 from scripts import build_3360_pit_fundamentals
 from scripts.dedupe_artefact_inputs import dedupe
 from tests.test_3360_pit_fundamentals import FILLER, A, _facts, _row, _subs
@@ -53,40 +51,28 @@ def _inputs_file(root: Path, version: str, data: bytes, name: str = "companyfact
 # ------------------------------------------------------------------ clone helper
 
 
-def test_snapshot_digest_matches_the_source(tmp_path: Path) -> None:
-    source = tmp_path / "source.bin"
-    source.write_bytes(os.urandom(4096))
-    digest = snapshot_file(source, tmp_path / "out" / "copy.bin")
-    assert digest == _sha(source)
-    assert (tmp_path / "out" / "copy.bin").read_bytes() == source.read_bytes()
-
-
-def test_snapshot_refuses_an_existing_destination(tmp_path: Path) -> None:
-    source = tmp_path / "source.bin"
-    source.write_bytes(b"new")
-    destination = tmp_path / "copy.bin"
-    destination.write_bytes(b"old")
-    with pytest.raises(FileExistsError):
-        snapshot_file(source, destination)
-    assert destination.read_bytes() == b"old"
-
-
-def test_snapshot_keeps_its_own_bytes_when_the_source_is_rewritten_in_place(tmp_path: Path) -> None:
+def test_clone_matches_and_keeps_its_own_bytes_when_the_source_is_rewritten(tmp_path: Path) -> None:
+    if not _can_clone(tmp_path):
+        pytest.skip("this filesystem cannot clone files (e.g. ext4 on CI)")
     source = tmp_path / "source.bin"
     original = os.urandom(8192)
     source.write_bytes(original)
     destination = tmp_path / "copy.bin"
-    snapshot_file(source, destination)
+    assert clone_file(source, destination)
+    assert destination.read_bytes() == original
     with source.open("r+b") as handle:
         handle.write(b"\0" * 8192)
     assert destination.read_bytes() == original
 
 
-def test_filesystem_without_clones_falls_back_to_a_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(artefact_snapshot, "clone_file", lambda source, destination: False)
+def test_clone_refuses_an_existing_destination(tmp_path: Path) -> None:
     source = tmp_path / "source.bin"
-    source.write_bytes(os.urandom(4096))
-    assert snapshot_file(source, tmp_path / "copy.bin") == _sha(source)
+    source.write_bytes(b"new")
+    destination = tmp_path / "copy.bin"
+    destination.write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        clone_file(source, destination)
+    assert destination.read_bytes() == b"old"
 
 
 # ------------------------------------------------------------------ dedupe
