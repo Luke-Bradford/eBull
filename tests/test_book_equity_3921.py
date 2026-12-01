@@ -89,6 +89,16 @@ def test_nci_inclusive_total_less_minority_interest_from_the_same_filing() -> No
     assert p.shareholders_equity_concept == EQUITY_PARENT_FROM_NCI_INCLUSIVE
 
 
+def test_a_deficit_minority_interest_is_subtracted_as_filed() -> None:
+    # A deficit NCI is legitimate (ASC 810-10-45-21): losses go on being attributed to it. us-gaap's calculation
+    # total = parent + NCI holds with the signs as filed (98.7% of same-filing instants, spec "Concept
+    # equivalence"), so a negative NCI raises the parent's share rather than being refused.
+    facts = [_fact(EQUITY_NCI_INCLUSIVE, "1000", Q1), _fact("MinorityInterest", "-50", Q1)]
+    (p,) = _derive_periods_from_facts(facts)
+    assert p.shareholders_equity == Decimal("1050")
+    assert p.shareholders_equity_concept == EQUITY_PARENT_FROM_NCI_INCLUSIVE
+
+
 def test_nci_inclusive_total_alone_when_no_minority_interest() -> None:
     (p,) = _derive_periods_from_facts([_fact(EQUITY_NCI_INCLUSIVE, "1000", Q1)])
     assert p.shareholders_equity == Decimal("1000")

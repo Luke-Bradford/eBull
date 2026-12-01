@@ -1755,6 +1755,11 @@ def _separate_noncontrolling_interest(row: PeriodRow) -> None:
     is filed, us-gaap's calculation (total = parent + ``MinorityInterest``) gives the parent's share when the same
     filing reports the NCI. Another filing may sit on another basis, so its NCI is not subtracted. With no NCI the
     total stands, as JKP's own NCI-inclusive last branch (``at − lt``) does.
+
+    The NCI is subtracted with its sign as filed, and the result is not range-checked. A deficit NCI is legitimate
+    (ASC 810-10-45-21), and so is a negative parent equity. Within one filing the identity holds with the filed
+    signs at 109,237 of 110,642 instants in companyfacts (spec "Concept equivalence"), so a sign guard would refuse
+    real values.
     """
     leaf = row.leaves.get("shareholders_equity")
     if leaf is None:
@@ -2330,6 +2335,8 @@ def _derive_periods_from_facts(
             fy_val = getattr(fy_row, col)
             if fy_val is not None:
                 setattr(q4, col, fy_val)
+        # The be_x parts (minority_interest, deferred taxes, ITC, preferred stock) are balance columns, so the loop
+        # above copies them; the concept travels with the FY equity it describes.
         q4.shareholders_equity_concept = fy_row.shareholders_equity_concept
 
         # Weighted average shares: use FY values for Q4 (approximate)

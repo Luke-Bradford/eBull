@@ -137,6 +137,10 @@ and TTM net income / book equity.
 `sql/rollback/524_financial_periods_book_equity.sql` recreates `financial_periods_ttm` and `instrument_valuation`
 with sql/522's bodies, behind the same dependents check as `sql/rollback/522`, then drops the five columns from both
 tables. A revert PR applies it as the next migration together with the reverted ingest, normaliser and thesis code.
+The two must ship in one PR: the migration runner reads `sql/*.sql` only, so this file does nothing until that PR
+copies it in, and the same PR's `git revert` of this change removes the code that writes the five columns. Code
+that still wrote a dropped column would fail on `UndefinedColumn` at the first upsert, not write silently. This is
+the same contract as `sql/rollback/522` (#3913).
 `tests/test_book_equity_3921_db.py::test_rollback_restores_views` applies it in a transaction and checks the column
 lists and the equity-based P/B and ROE.
 
