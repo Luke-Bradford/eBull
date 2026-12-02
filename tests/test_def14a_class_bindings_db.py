@@ -192,3 +192,19 @@ def test_attributed_views_keep_the_table_column_lists(
             for name in (view, table)
         }
         assert cols[view] == cols[table]
+
+
+def test_a_slice_3_suppression_without_a_binding_still_hides_the_row(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    """The rebind override must not un-hide a row that has no binding (NULL-safe join)."""
+    conn = ebull_test_conn
+    conn.autocommit = True
+    _seed(conn)
+    run_recipient_suppressions(conn, _fetch)
+    assert conn.execute("SELECT count(*) FROM def14a_recipient_suppressions").fetchone() == (1,)
+    assert conn.execute("SELECT count(*) FROM def14a_class_bindings").fetchone() == (0,)
+    assert (1, HOLDER) not in _shown(conn)
+    assert conn.execute(
+        "SELECT count(*) FROM ownership_def14a_observations_attributed WHERE instrument_id = 1"
+    ).fetchone() == (0,)

@@ -46,7 +46,7 @@ BEGIN
                SELECT 1 FROM def14a_recipient_suppressions s
                 WHERE s.instrument_id = h.instrument_id
                   AND s.accession_number = h.accession_number
-                  AND NOT (s.reason = 'other_common_class_column' AND b.outcome = 'rebind'))
+                  AND NOT (s.reason = 'other_common_class_column' AND b.outcome IS NOT DISTINCT FROM 'rebind'))
            AND NOT EXISTS (
                SELECT 1 FROM def14a_recipient_row_suppressions r
                 WHERE r.instrument_id = h.instrument_id
@@ -79,7 +79,7 @@ BEGIN
                SELECT 1 FROM def14a_recipient_suppressions s
                 WHERE s.instrument_id = h.instrument_id
                   AND s.accession_number = h.source_accession
-                  AND NOT (s.reason = 'other_common_class_column' AND b.outcome = 'rebind'))
+                  AND NOT (s.reason = 'other_common_class_column' AND b.outcome IS NOT DISTINCT FROM 'rebind'))
            AND NOT EXISTS (
                SELECT 1 FROM def14a_recipient_row_suppressions r
                 WHERE r.instrument_id = h.instrument_id
