@@ -5,7 +5,10 @@
 # is a command rather than a claim (review bot WARNING on #3276):
 #
 #   1. BACK-OFF: did an iteration report a blocked queue and then open a
-#      board-fallback PR anyway? (P0)
+#      board-fallback PR anyway? (P0) The blocked claim is read from the run's
+#      verdict; the PR is looked up by API as one CREATED inside the run's own
+#      window, so a prose mention of an older PR is not a violation (#3277).
+#      Still a prompt to read the two artefacts, not proof: do not gate CI on it.
 #   2. RUNG: does every merged PR declare the review rung it worked at? (P2)
 #   3. WAKE: was one blocked note posted verbatim on several issues? (P1, #3296)
 #
@@ -41,6 +44,19 @@ if [ -z "${STATE_DIR:-}" ] || [ ! -d "$STATE_DIR" ] || ! compgen -G "$STATE_DIR/
 fi
 SINCE=$(date -u -v-"${DAYS}"d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "${DAYS} days ago" +%Y-%m-%dT%H:%M:%SZ)
 violations=0
+skipped=0
+
+# YYYYMMDDTHHMMSSZ <-> epoch, BSD (macOS) and GNU date.
+_ts_to_epoch() {
+  date -u -j -f '%Y%m%dT%H%M%SZ' "$1" +%s 2>/dev/null \
+    || date -u -d "$(printf '%s' "$1" | sed 's/^\(....\)\(..\)\(..\)T\(..\)\(..\)\(..\)Z$/\1-\2-\3T\4:\5:\6Z/')" +%s 2>/dev/null
+}
+_epoch_to_ts() {
+  date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ
+}
+_mtime_epoch() {
+  stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null
+}
 
 echo "== loop discipline audit, since $SINCE"
 
@@ -98,8 +114,30 @@ for t in "$STATE_DIR"/iteration-*.log; do
   [ -z "$verdict" ] && continue
   if printf '%s' "$verdict" | grep -qiE 'queue (is )?(fully )?blocked|no eligible (queue )?ticket|backed off'; then
     blocked_runs=$((blocked_runs + 1))
-    if printf '%s' "$verdict" | grep -qiE 'opened PR|merged .#[0-9]+|board fallback'; then
-      printf '  CONTRADICTION: %s reports a blocked queue AND PR activity\n' "$(basename "$t")"
+    # PR activity comes from the API, never the prose (#3277): a PR CREATED inside
+    # the run's own window. Window = filename start .. start + duration_ms, else
+    # the log's mtime.
+    start_epoch=$(_ts_to_epoch "$ts")
+    dur_ms=$(printf '%s' "$verdict" | jq -r '.duration_ms // empty' 2>/dev/null)
+    if [ -n "$start_epoch" ] && [ -n "$dur_ms" ]; then
+      end_epoch=$((start_epoch + dur_ms / 1000))
+    else
+      end_epoch=$(_mtime_epoch "$t")
+    fi
+    if [ -z "$start_epoch" ] || [ -z "$end_epoch" ]; then
+      printf '  UNCHECKED (cannot compute run window): %s\n' "$(basename "$t")"
+      skipped=$((skipped + 1))
+      continue
+    fi
+    # ⚠ A gh failure is UNCHECKED, never "no PR": it must not read as a pass.
+    if ! prs=$(gh pr list --state all --author "@me" \
+        --search "created:$(_epoch_to_ts "$start_epoch")..$(_epoch_to_ts "$end_epoch")" \
+        --json number --jq '.[].number' 2>/dev/null); then
+      printf '  UNCHECKED (gh lookup failed): %s\n' "$(basename "$t")"
+      skipped=$((skipped + 1))
+    elif [ -n "$prs" ]; then
+      printf '  CONTRADICTION: %s reports a blocked queue AND created PR #%s inside its own window\n' \
+        "$(basename "$t")" "$(printf '%s' "$prs" | tr '\n' ' ' | sed 's/ *$//; s/ / #/g')"
       violations=$((violations + 1))
     fi
   fi
