@@ -1107,7 +1107,6 @@ def run_with_sec_provider(conn: psycopg.Connection[Any]) -> RunReport:
     """Job entry: the shared SEC client (and its rate gate) supplies cover instances."""
     from app.config import settings
     from app.providers.implementations.sec_edgar import SecFilingsProvider
-
     from app.services.def14a_class_bindings import run_with_desired
 
     with SecFilingsProvider(user_agent=settings.sec_user_agent) as provider:

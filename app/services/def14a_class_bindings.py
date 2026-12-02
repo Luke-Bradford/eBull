@@ -209,7 +209,8 @@ def load_body_lines(conn: psycopg.Connection[Any], accession: str, fetch_text: F
                 )
         conn.execute(
             """
-            INSERT INTO def14a_class_line_bodies (accession_number, body_sha256, extractor_version, line_count, has_errors)
+            INSERT INTO def14a_class_line_bodies
+                (accession_number, body_sha256, extractor_version, line_count, has_errors)
             VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT (accession_number) DO UPDATE SET
                 body_sha256 = EXCLUDED.body_sha256, extractor_version = EXCLUDED.extractor_version,

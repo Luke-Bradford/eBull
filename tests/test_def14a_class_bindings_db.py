@@ -108,7 +108,6 @@ def test_each_sibling_shows_its_own_class_and_none_shows_anothers(
     conn.autocommit = True
     _seed(conn)
 
-
     report = _run(conn)
     assert report.inserted == 1 and not report.instruments_failed, report
 
