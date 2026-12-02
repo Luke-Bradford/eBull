@@ -7,11 +7,12 @@ tombstone count, unknown-instrument returns None.
 from __future__ import annotations
 
 from datetime import date
+from typing import Any, cast
 
 import psycopg
 import pytest
 
-from app.services.ownership_drillthrough import get_instrument_drillthrough
+from app.services.ownership_drillthrough import get_instrument_drillthrough, iter_drillthrough_summaries
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -390,3 +391,188 @@ def test_def14a_state_counts_holders(
     def14a = next(p for p in result.pipelines if p.key == "def14a_beneficial_holdings")
     assert def14a.typed_row_count == 2
     assert def14a.latest_event_at == date(2025, 3, 1)
+
+
+class _CountingCursor:
+    def __init__(self, cur: Any, owner: _CountingConn) -> None:
+        self._cur = cur
+        self._owner = owner
+
+    def __enter__(self) -> _CountingCursor:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._cur.close()
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self._owner.executes += 1
+        return self._cur.execute(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._cur, name)
+
+
+class _CountingConn:
+    """Counts ``cursor.execute`` calls made through ``conn.cursor()``."""
+
+    def __init__(self, conn: psycopg.Connection[Any]) -> None:
+        self._conn = conn
+        self.executes = 0
+
+    def cursor(self, *args: Any, **kwargs: Any) -> _CountingCursor:
+        return _CountingCursor(self._conn.cursor(*args, **kwargs), self)
+
+
+def _seed_batch_fixture(conn: psycopg.Connection[tuple]) -> list[int]:
+    """Five instruments: Form 4 (live + tombstone), Form 3, 13F, 13D/G
+    (typed row + NULL-instrument CUSIP partial), DEF 14A, and one empty."""
+    f4, f3, f13, bh, d14, empty = (971_001, 971_002, 971_003, 971_004, 971_005, 971_006)
+    for iid, sym in ((f4, "BF4"), (f3, "BF3"), (f13, "B13"), (bh, "BBH"), (d14, "BD14"), (empty, "BNIL")):
+        _seed_instrument(conn, iid, sym)
+
+    conn.execute(
+        """
+        INSERT INTO insider_filings (
+            accession_number, instrument_id, document_type,
+            primary_document_url, parser_version, is_tombstone, period_of_report
+        ) VALUES
+            ('bt-f4-1', %s, '4', 'u', 1, FALSE, '2025-01-15'),
+            ('bt-f4-2', %s, '4', 'u', 1, TRUE, '2025-02-15'),
+            ('bt-f3-1', %s, '3', 'u', 1, FALSE, '2025-01-10')
+        """,
+        (f4, f4, f3),
+    )
+    for row_num in (1, 2):
+        conn.execute(
+            """
+            INSERT INTO insider_transactions (
+                accession_number, instrument_id, txn_row_num, filer_name, filer_role,
+                txn_date, txn_code, shares, price
+            ) VALUES ('bt-f4-1', %s, %s, 'F', 'director', '2025-01-15', 'P', 100, 10.00)
+            """,
+            (f4, row_num),
+        )
+    conn.execute(
+        """
+        INSERT INTO insider_initial_holdings (
+            accession_number, instrument_id, row_num, filer_cik, filer_name,
+            as_of_date, security_title, shares
+        ) VALUES ('bt-f3-1', %s, 1, '0000111000', 'F', '2025-01-10', 'Common Stock', 100)
+        """,
+        (f3,),
+    )
+    conn.execute(
+        """
+        INSERT INTO filing_raw_documents (accession_number, document_kind, payload, parser_version)
+        VALUES ('bt-f4-1', 'form4_xml', '<x/>', 'form4-v1')
+        """
+    )
+    _seed_filing_event(conn, iid=f4, accession="bt-f4-1")
+    _seed_filing_event(conn, iid=f4, accession="bt-f4-2")
+    _seed_filing_event(conn, iid=f3, accession="bt-f3-1")
+
+    conn.execute("INSERT INTO institutional_filers (cik, name) VALUES ('0000444444', 'F') ON CONFLICT (cik) DO NOTHING")
+    filer13 = conn.execute("SELECT filer_id FROM institutional_filers WHERE cik = '0000444444'").fetchone()
+    assert filer13 is not None
+    for accn in ("bt-13-1", "bt-13-2"):
+        conn.execute(
+            """
+            INSERT INTO institutional_holdings (
+                filer_id, instrument_id, accession_number, period_of_report,
+                shares, market_value_usd, voting_authority, filed_at
+            ) VALUES (%s, %s, %s, '2025-09-30', 100, 1000, 'SOLE', '2025-11-01')
+            """,
+            (filer13[0], f13, accn),
+        )
+        conn.execute(
+            """
+            INSERT INTO filing_raw_documents (accession_number, document_kind, payload, parser_version)
+            VALUES (%s, 'infotable_13f', '<x/>', '13f-infotable-v1')
+            """,
+            (accn,),
+        )
+    conn.execute(
+        """
+        INSERT INTO institutional_holdings_ingest_log (
+            accession_number, filer_cik, status, holdings_inserted, holdings_skipped
+        ) VALUES ('bt-13-partial', '0000444444', 'partial', 0, 1)
+        """
+    )
+
+    conn.execute(
+        """
+        INSERT INTO external_identifiers (
+            instrument_id, provider, identifier_type, identifier_value, is_primary
+        ) VALUES (%s, 'sec', 'cusip', 'BTCUSIP1', FALSE)
+        ON CONFLICT (provider, identifier_type, identifier_value)
+            WHERE NOT (provider = 'sec' AND identifier_type = 'cik')
+        DO NOTHING
+        """,
+        (bh,),
+    )
+    conn.execute("INSERT INTO blockholder_filers (cik, name) VALUES ('0000555555', 'F') ON CONFLICT (cik) DO NOTHING")
+    filer_bh = conn.execute("SELECT filer_id FROM blockholder_filers WHERE cik = '0000555555'").fetchone()
+    assert filer_bh is not None
+    conn.execute(
+        """
+        INSERT INTO blockholder_filings (
+            filer_id, accession_number, submission_type, status, instrument_id,
+            issuer_cik, issuer_cusip, reporter_no_cik, reporter_name,
+            aggregate_amount_owned, percent_of_class
+        ) VALUES
+            (%s, 'bt-bh-1', 'SCHEDULE 13G', 'passive', %s, '0000999000', 'BTCUSIP1', FALSE, 'R', 1000, 5.0),
+            (%s, 'bt-bh-partial', 'SCHEDULE 13G', 'passive', NULL, '0000999000', 'BTCUSIP1', FALSE, 'R', 1000, 5.0)
+        """,
+        (filer_bh[0], bh, filer_bh[0]),
+    )
+    conn.execute(
+        """
+        INSERT INTO blockholder_filings_ingest_log (
+            accession_number, filer_cik, status, rows_inserted, rows_skipped
+        ) VALUES ('bt-bh-partial', '0000555555', 'partial', 0, 1)
+        """
+    )
+
+    conn.execute(
+        """
+        INSERT INTO def14a_beneficial_holdings (
+            instrument_id, accession_number, issuer_cik,
+            holder_name, holder_role, shares, percent_of_class, as_of_date
+        ) VALUES (%s, 'bt-d-1', '0000999000', 'H', 'officer', 100, 5.0, '2025-03-01')
+        """,
+        (d14,),
+    )
+    conn.commit()
+    return [f4, f3, f13, bh, d14, empty]
+
+
+def test_batch_matches_per_instrument_including_empty_and_unknown(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    conn = ebull_test_conn
+    ids = _seed_batch_fixture(conn)
+    requested = [ids[3], 999_999, ids[0], ids[5], ids[1], ids[4], ids[2]]
+
+    batch = iter_drillthrough_summaries(conn, instrument_ids=requested)
+
+    expected = [get_instrument_drillthrough(conn, instrument_id=i) for i in requested]
+    assert batch == [e for e in expected if e is not None]
+    # Unknown id skipped, input order kept, the empty instrument present.
+    assert [b.instrument_id for b in batch] == [ids[3], ids[0], ids[5], ids[1], ids[4], ids[2]]
+    empty = next(b for b in batch if b.instrument_id == ids[5])
+    assert all(p.typed_row_count == 0 and p.raw_body_count == 0 for p in empty.pipelines)
+
+
+def test_batch_statement_count_is_independent_of_instrument_count(
+    ebull_test_conn: psycopg.Connection[tuple],  # noqa: F811
+) -> None:
+    conn = ebull_test_conn
+    ids = _seed_batch_fixture(conn)
+
+    small = _CountingConn(conn)
+    iter_drillthrough_summaries(cast(Any, small), instrument_ids=ids[:2])
+    large = _CountingConn(conn)
+    iter_drillthrough_summaries(cast(Any, large), instrument_ids=ids)
+
+    assert small.executes == large.executes
+    assert large.executes <= 6  # symbol lookup + one grouped query per pipeline
