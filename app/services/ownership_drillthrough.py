@@ -105,7 +105,6 @@ def get_instrument_drillthrough(
 def _institutional_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineState:
     """13F-HR holdings: row count + latest period + tombstones in
     institutional_holdings_ingest_log + raw body count."""
-    notes: list[str] = []
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         cur.execute(
             """
@@ -184,35 +183,45 @@ def _institutional_state(conn: psycopg.Connection[Any], instrument_id: int) -> P
         )
         unresolved_row = cur.fetchone() or {"unresolved_count": 0}
 
-    if holdings["row_count"] == 0:
+    return _institutional_from_row(
+        {
+            "row_count": holdings["row_count"],
+            "latest_period": holdings.get("latest_period"),
+            "tombstone_count": tomb_row["tombstone_count"],
+            "body_count": body_row["body_count"],
+            "unresolved_count": unresolved_row["unresolved_count"],
+        }
+    )
+
+
+def _institutional_from_row(r: dict[str, Any]) -> PipelineState:
+    notes: list[str] = []
+    if r["row_count"] == 0:
         notes.append("no holdings rows")
-    if tomb_row["tombstone_count"]:
-        notes.append(f"{tomb_row['tombstone_count']} tombstoned accession(s)")
-    if unresolved_row["unresolved_count"]:
+    if r["tombstone_count"]:
+        notes.append(f"{r['tombstone_count']} tombstoned accession(s)")
+    if r["unresolved_count"]:
         # #1349 — per-(cusip, source) grain: the count is queue entries
         # (0-2 per instrument), not per-observation rows, and includes
         # resolved_via_* tombstones awaiting the retention purge. The
         # tombstones ARE the signal: the CUSIP sat unresolved during
         # past ingests, so observations may be unmaterialised until
         # re-ingest.
-        notes.append(
-            f"{unresolved_row['unresolved_count']} CUSIP queue entr(y/ies) awaiting re-ingest (#740 backfill gap)"
-        )
-    if body_row["body_count"] and not holdings["row_count"]:
+        notes.append(f"{r['unresolved_count']} CUSIP queue entr(y/ies) awaiting re-ingest (#740 backfill gap)")
+    if r["body_count"] and not r["row_count"]:
         notes.append("raw bodies on file but zero typed rows — rewash candidate")
 
     return PipelineState(
         key="institutional_holdings",
-        typed_row_count=int(holdings["row_count"]),
-        latest_event_at=holdings.get("latest_period"),
-        raw_body_count=int(body_row["body_count"]),
-        tombstone_count=int(tomb_row["tombstone_count"]),
+        typed_row_count=int(r["row_count"]),
+        latest_event_at=r["latest_period"],
+        raw_body_count=int(r["body_count"]),
+        tombstone_count=int(r["tombstone_count"]),
         notes=tuple(notes),
     )
 
 
 def _blockholder_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineState:
-    notes: list[str] = []
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         cur.execute(
             """
@@ -308,19 +317,31 @@ def _blockholder_state(conn: psycopg.Connection[Any], instrument_id: int) -> Pip
         )
         body = cur.fetchone() or {"body_count": 0}
 
-    if rows["row_count"] == 0:
+    return _blockholder_from_row(
+        {
+            "row_count": rows["row_count"],
+            "latest_filed": rows.get("latest_filed"),
+            "tombstone_count": tomb["tombstone_count"],
+            "body_count": body["body_count"],
+        }
+    )
+
+
+def _blockholder_from_row(r: dict[str, Any]) -> PipelineState:
+    notes: list[str] = []
+    if r["row_count"] == 0:
         notes.append("no blockholder filings")
-    if tomb["tombstone_count"]:
-        notes.append(f"{tomb['tombstone_count']} tombstoned accession(s)")
-    if body["body_count"] and not rows["row_count"]:
+    if r["tombstone_count"]:
+        notes.append(f"{r['tombstone_count']} tombstoned accession(s)")
+    if r["body_count"] and not r["row_count"]:
         notes.append("raw bodies on file but zero typed rows — rewash candidate")
 
     return PipelineState(
         key="blockholder_filings",
-        typed_row_count=int(rows["row_count"]),
-        latest_event_at=rows.get("latest_filed"),
-        raw_body_count=int(body["body_count"]),
-        tombstone_count=int(tomb["tombstone_count"]),
+        typed_row_count=int(r["row_count"]),
+        latest_event_at=r["latest_filed"],
+        raw_body_count=int(r["body_count"]),
+        tombstone_count=int(r["tombstone_count"]),
         notes=tuple(notes),
     )
 
@@ -338,7 +359,6 @@ def _form4_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineS
     counts so the operator-visible "insider transactions" pipeline
     matches what's actually on file. Form 3 (initial holdings) lives
     in ``insider_initial_holdings`` and gets its own pipeline state."""
-    notes: list[str] = []
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         # Per-#1117 PR-B: insider_transactions + insider_filings are
         # entity-level (PK accession or accession+txn_row_num); the
@@ -383,11 +403,6 @@ def _form4_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineS
             (instrument_id,),
         )
         held = cur.fetchone() or {"row_count": 0, "latest_period": None}
-        latest = [p for p in (rows.get("latest_period"), held.get("latest_period")) if p is not None]
-        rows = {
-            "row_count": int(rows["row_count"]) + int(held["row_count"]),
-            "latest_period": max(latest, default=None),
-        }
 
         cur.execute(
             """
@@ -424,19 +439,36 @@ def _form4_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineS
         )
         body = cur.fetchone() or {"body_count": 0}
 
-    if rows["row_count"] == 0:
+    return _form4_from_row(
+        {
+            "txn_count": rows["row_count"],
+            "txn_latest": rows.get("latest_period"),
+            "held_count": held["row_count"],
+            "held_latest": held.get("latest_period"),
+            "tombstone_count": tomb["tombstone_count"],
+            "body_count": body["body_count"],
+        }
+    )
+
+
+def _form4_from_row(r: dict[str, Any]) -> PipelineState:
+    notes: list[str] = []
+    # #3227 — holdings-only Form 4/5 rows count alongside the transactions.
+    row_count = int(r["txn_count"]) + int(r["held_count"])
+    latest = [p for p in (r["txn_latest"], r["held_latest"]) if p is not None]
+    if row_count == 0:
         notes.append("no Form 4/5 transactions")
-    if tomb["tombstone_count"]:
-        notes.append(f"{tomb['tombstone_count']} tombstoned filing(s)")
-    if body["body_count"] and not rows["row_count"]:
+    if r["tombstone_count"]:
+        notes.append(f"{r['tombstone_count']} tombstoned filing(s)")
+    if r["body_count"] and not row_count:
         notes.append("raw bodies on file but zero typed rows — rewash candidate")
 
     return PipelineState(
         key="insider_transactions",
-        typed_row_count=int(rows["row_count"]),
-        latest_event_at=rows.get("latest_period"),
-        raw_body_count=int(body["body_count"]),
-        tombstone_count=int(tomb["tombstone_count"]),
+        typed_row_count=row_count,
+        latest_event_at=max(latest, default=None),
+        raw_body_count=int(r["body_count"]),
+        tombstone_count=int(r["tombstone_count"]),
         notes=tuple(notes),
     )
 
@@ -445,7 +477,6 @@ def _form3_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineS
     """typed_row_count comes from ``insider_initial_holdings`` —
     canonical Form 3 child table. Codex pre-push review caught
     the prior header-count bug here too."""
-    notes: list[str] = []
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         # Per-#1117 PR-B: same bridge pattern as Form 4 — entity-level
         # tables route via filing_events for sibling visibility.
@@ -502,25 +533,36 @@ def _form3_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineS
         )
         body = cur.fetchone() or {"body_count": 0}
 
-    if rows["row_count"] == 0:
+    return _form3_from_row(
+        {
+            "row_count": rows["row_count"],
+            "latest_period": rows.get("latest_period"),
+            "tombstone_count": tomb["tombstone_count"],
+            "body_count": body["body_count"],
+        }
+    )
+
+
+def _form3_from_row(r: dict[str, Any]) -> PipelineState:
+    notes: list[str] = []
+    if r["row_count"] == 0:
         notes.append("no Form 3 baseline filings")
-    if tomb["tombstone_count"]:
-        notes.append(f"{tomb['tombstone_count']} tombstoned filing(s)")
-    if body["body_count"] and not rows["row_count"]:
+    if r["tombstone_count"]:
+        notes.append(f"{r['tombstone_count']} tombstoned filing(s)")
+    if r["body_count"] and not r["row_count"]:
         notes.append("raw bodies on file but zero typed rows — rewash candidate")
 
     return PipelineState(
         key="insider_initial_holdings",
-        typed_row_count=int(rows["row_count"]),
-        latest_event_at=rows.get("latest_period"),
-        raw_body_count=int(body["body_count"]),
-        tombstone_count=int(tomb["tombstone_count"]),
+        typed_row_count=int(r["row_count"]),
+        latest_event_at=r["latest_period"],
+        raw_body_count=int(r["body_count"]),
+        tombstone_count=int(r["tombstone_count"]),
         notes=tuple(notes),
     )
 
 
 def _def14a_state(conn: psycopg.Connection[Any], instrument_id: int) -> PipelineState:
-    notes: list[str] = []
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         cur.execute(
             """
@@ -572,21 +614,291 @@ def _def14a_state(conn: psycopg.Connection[Any], instrument_id: int) -> Pipeline
         )
         body = cur.fetchone() or {"body_count": 0}
 
-    if rows["row_count"] == 0:
+    return _def14a_from_row(
+        {
+            "row_count": rows["row_count"],
+            "latest_as_of": rows.get("latest_as_of"),
+            "tombstone_count": tomb["tombstone_count"],
+            "body_count": body["body_count"],
+        }
+    )
+
+
+def _def14a_from_row(r: dict[str, Any]) -> PipelineState:
+    notes: list[str] = []
+    if r["row_count"] == 0:
         notes.append("no DEF 14A holders")
-    if tomb["tombstone_count"]:
-        notes.append(f"{tomb['tombstone_count']} tombstoned proxy filing(s)")
-    if body["body_count"] and not rows["row_count"]:
+    if r["tombstone_count"]:
+        notes.append(f"{r['tombstone_count']} tombstoned proxy filing(s)")
+    if r["body_count"] and not r["row_count"]:
         notes.append("raw bodies on file but zero typed rows — rewash candidate")
 
     return PipelineState(
         key="def14a_beneficial_holdings",
-        typed_row_count=int(rows["row_count"]),
-        latest_event_at=rows.get("latest_as_of"),
-        raw_body_count=int(body["body_count"]),
-        tombstone_count=int(tomb["tombstone_count"]),
+        typed_row_count=int(r["row_count"]),
+        latest_event_at=r["latest_as_of"],
+        raw_body_count=int(r["body_count"]),
+        tombstone_count=int(r["tombstone_count"]),
         notes=tuple(notes),
     )
+
+
+# ---------------------------------------------------------------------------
+# Batch path (#832)
+#
+# One statement per pipeline for ALL requested ids, instead of 3-4 per
+# pipeline per instrument. Each statement drives off
+# ``unnest(%(ids)s::bigint[])`` and ``CROSS JOIN LATERAL`` aggregates, so every
+# requested id yields exactly one row (zero counts included) and the predicates
+# are the same ones the per-instrument ``_*_state`` functions use. Keep the two
+# in step: ``test_batch_matches_per_instrument_*`` pins the equivalence.
+# ---------------------------------------------------------------------------
+
+_BATCH_INSTITUTIONAL_SQL = """
+    SELECT i.instrument_id,
+           h.row_count, h.latest_period,
+           t.tombstone_count, b.body_count, u.unresolved_count
+    FROM unnest(%(ids)s::bigint[]) AS i(instrument_id)
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS row_count, MAX(period_of_report) AS latest_period
+        FROM institutional_holdings
+        WHERE instrument_id = i.instrument_id
+    ) h
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS tombstone_count
+        FROM institutional_holdings_ingest_log log
+        WHERE log.status IN ('partial', 'failed')
+          AND log.accession_number IN (
+              SELECT accession_number FROM institutional_holdings
+              WHERE instrument_id = i.instrument_id
+              UNION
+              SELECT log2.accession_number
+              FROM institutional_holdings_ingest_log log2
+              WHERE log2.filer_cik IN (
+                  SELECT f.cik FROM institutional_filers f
+                  JOIN institutional_holdings h2 ON h2.filer_id = f.filer_id
+                  WHERE h2.instrument_id = i.instrument_id
+              )
+          )
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT r.accession_number) AS body_count
+        FROM filing_raw_documents r
+        JOIN institutional_holdings h3 ON h3.accession_number = r.accession_number
+        WHERE r.document_kind = 'infotable_13f' AND h3.instrument_id = i.instrument_id
+    ) b
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS unresolved_count
+        FROM unresolved_13f_cusips uc
+        WHERE uc.cusip IN (
+            SELECT identifier_value FROM external_identifiers
+            WHERE provider IN ('sec', 'openfigi') AND identifier_type = 'cusip'
+              AND instrument_id = i.instrument_id
+        )
+    ) u
+"""
+
+_BATCH_BLOCKHOLDER_SQL = """
+    SELECT i.instrument_id,
+           h.row_count, h.latest_filed,
+           t.tombstone_count, b.body_count
+    FROM unnest(%(ids)s::bigint[]) AS i(instrument_id)
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS row_count, MAX(filed_at) AS latest_filed
+        FROM blockholder_filings
+        WHERE instrument_id = i.instrument_id
+    ) h
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS tombstone_count
+        FROM blockholder_filings_ingest_log log
+        WHERE log.status IN ('partial', 'failed')
+          AND log.accession_number IN (
+              SELECT DISTINCT accession_number FROM blockholder_filings
+              WHERE instrument_id = i.instrument_id
+              UNION
+              SELECT DISTINCT b2.accession_number
+              FROM blockholder_filings b2
+              JOIN LATERAL (
+                  SELECT e.instrument_id
+                  FROM external_identifiers e
+                  WHERE e.identifier_value = b2.issuer_cusip
+                    AND e.provider IN ('sec', 'openfigi')
+                    AND e.identifier_type = 'cusip'
+                  ORDER BY CASE e.provider WHEN 'sec' THEN 0 ELSE 1 END,
+                           e.is_primary DESC,
+                           e.external_identifier_id ASC
+                  LIMIT 1
+              ) ei ON TRUE
+              WHERE b2.instrument_id IS NULL
+                AND ei.instrument_id = i.instrument_id
+          )
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT r.accession_number) AS body_count
+        FROM filing_raw_documents r
+        JOIN blockholder_filings b3 ON b3.accession_number = r.accession_number
+        LEFT JOIN LATERAL (
+            SELECT e.instrument_id
+            FROM external_identifiers e
+            WHERE e.identifier_value = b3.issuer_cusip
+              AND e.provider IN ('sec', 'openfigi')
+              AND e.identifier_type = 'cusip'
+            ORDER BY CASE e.provider WHEN 'sec' THEN 0 ELSE 1 END,
+                     e.is_primary DESC,
+                     e.external_identifier_id ASC
+            LIMIT 1
+        ) ei ON TRUE
+        WHERE r.document_kind = 'primary_doc_13dg'
+          AND (b3.instrument_id = i.instrument_id
+               OR (b3.instrument_id IS NULL AND ei.instrument_id = i.instrument_id))
+    ) b
+"""
+
+_BATCH_FORM4_SQL = """
+    SELECT i.instrument_id,
+           x.row_count AS txn_count, x.latest_period AS txn_latest,
+           hd.row_count AS held_count, hd.latest_period AS held_latest,
+           t.tombstone_count, b.body_count
+    FROM unnest(%(ids)s::bigint[]) AS i(instrument_id)
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS row_count, MAX(f.period_of_report) AS latest_period
+        FROM insider_transactions t
+        JOIN insider_filings f ON f.accession_number = t.accession_number
+        WHERE f.document_type IN ('4', '5', '5/A')
+          AND f.is_tombstone = FALSE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = t.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) x
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS row_count, MAX(f.period_of_report) AS latest_period
+        FROM insider_form4_holdings h
+        JOIN insider_filings f ON f.accession_number = h.accession_number
+        WHERE f.document_type IN ('4', '5', '5/A')
+          AND f.is_tombstone = FALSE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = h.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) hd
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS tombstone_count
+        FROM insider_filings f
+        WHERE f.document_type IN ('4', '5', '5/A')
+          AND f.is_tombstone = TRUE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = f.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT r.accession_number) AS body_count
+        FROM filing_raw_documents r
+        JOIN insider_filings f ON f.accession_number = r.accession_number
+        WHERE r.document_kind IN ('form4_xml', 'form5_xml')
+          AND f.is_tombstone = FALSE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = f.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) b
+"""
+
+_BATCH_FORM3_SQL = """
+    SELECT i.instrument_id,
+           x.row_count, x.latest_period,
+           t.tombstone_count, b.body_count
+    FROM unnest(%(ids)s::bigint[]) AS i(instrument_id)
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS row_count, MAX(f.period_of_report) AS latest_period
+        FROM insider_initial_holdings h
+        JOIN insider_filings f ON f.accession_number = h.accession_number
+        WHERE f.document_type LIKE '3%%'
+          AND f.is_tombstone = FALSE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = h.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) x
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS tombstone_count
+        FROM insider_filings f
+        WHERE f.document_type LIKE '3%%'
+          AND f.is_tombstone = TRUE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = f.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT r.accession_number) AS body_count
+        FROM filing_raw_documents r
+        JOIN insider_filings f ON f.accession_number = r.accession_number
+        WHERE r.document_kind = 'form3_xml'
+          AND f.is_tombstone = FALSE
+          AND EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.provider_filing_id = f.accession_number
+                AND fe.provider = 'sec'
+                AND fe.instrument_id = i.instrument_id
+          )
+    ) b
+"""
+
+_BATCH_DEF14A_SQL = """
+    -- DEF14A-CAP-EXEMPT: read-side drilldown diagnostic (batch of
+    -- row / tombstone / raw-body counts). Not an ingest chokepoint.
+    SELECT i.instrument_id,
+           x.row_count, x.latest_as_of,
+           t.tombstone_count, b.body_count
+    FROM unnest(%(ids)s::bigint[]) AS i(instrument_id)
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS row_count, MAX(as_of_date) AS latest_as_of
+        FROM def14a_beneficial_holdings
+        WHERE instrument_id = i.instrument_id
+    ) x
+    CROSS JOIN LATERAL (
+        SELECT COUNT(*) AS tombstone_count
+        FROM def14a_ingest_log log
+        WHERE log.status IN ('partial', 'failed')
+          AND log.accession_number IN (
+              SELECT accession_number FROM def14a_beneficial_holdings
+              WHERE instrument_id = i.instrument_id
+              UNION
+              SELECT fe.provider_filing_id FROM filing_events fe
+              WHERE fe.provider = 'sec' AND fe.instrument_id = i.instrument_id
+                AND fe.filing_type = 'DEF 14A'
+          )
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT COUNT(DISTINCT r.accession_number) AS body_count
+        FROM filing_raw_documents r
+        JOIN filing_events fe ON fe.provider_filing_id = r.accession_number
+        WHERE r.document_kind = 'def14a_body'
+          AND fe.provider = 'sec'
+          AND fe.filing_type = 'DEF 14A'
+          AND fe.instrument_id = i.instrument_id
+    ) b
+"""
+
+
+def _fetch_by_instrument(conn: psycopg.Connection[Any], sql: str, ids: list[int]) -> dict[int, dict[str, Any]]:
+    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+        cur.execute(sql, {"ids": ids})  # type: ignore[arg-type]
+        return {int(r["instrument_id"]): r for r in cur.fetchall()}
 
 
 def iter_drillthrough_summaries(
@@ -595,11 +907,48 @@ def iter_drillthrough_summaries(
     instrument_ids: Iterable[int],
 ) -> list[InstrumentDrillthrough]:
     """Batch entry point for the admin "ownership coverage" page.
-    Iterates instrument_ids and returns one drillthrough per
-    instrument that exists. Skips unknown ids."""
+
+    Returns one drillthrough per requested instrument that exists, in
+    request order; unknown ids are skipped. Issues one symbol lookup plus
+    one grouped query per pipeline (six statements) regardless of how
+    many ids are requested; results equal ``get_instrument_drillthrough``
+    per id."""
+    requested = list(instrument_ids)
+    if not requested:
+        return []
+    ids = sorted(set(requested))
+
+    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+        cur.execute(
+            "SELECT instrument_id, symbol FROM instruments WHERE instrument_id = ANY(%s)",
+            (ids,),
+        )
+        symbols = {int(r["instrument_id"]): str(r["symbol"]) for r in cur.fetchall()}  # type: ignore[arg-type]
+    ids = [i for i in ids if i in symbols]
+    if not ids:
+        return []
+
+    inst = _fetch_by_instrument(conn, _BATCH_INSTITUTIONAL_SQL, ids)
+    bh = _fetch_by_instrument(conn, _BATCH_BLOCKHOLDER_SQL, ids)
+    f4 = _fetch_by_instrument(conn, _BATCH_FORM4_SQL, ids)
+    f3 = _fetch_by_instrument(conn, _BATCH_FORM3_SQL, ids)
+    d14 = _fetch_by_instrument(conn, _BATCH_DEF14A_SQL, ids)
+
     out: list[InstrumentDrillthrough] = []
-    for iid in instrument_ids:
-        result = get_instrument_drillthrough(conn, instrument_id=iid)
-        if result is not None:
-            out.append(result)
+    for iid in requested:
+        if iid not in symbols:
+            continue
+        out.append(
+            InstrumentDrillthrough(
+                instrument_id=iid,
+                symbol=symbols[iid],
+                pipelines=(
+                    _institutional_from_row(inst[iid]),
+                    _blockholder_from_row(bh[iid]),
+                    _form4_from_row(f4[iid]),
+                    _form3_from_row(f3[iid]),
+                    _def14a_from_row(d14[iid]),
+                ),
+            )
+        )
     return out
