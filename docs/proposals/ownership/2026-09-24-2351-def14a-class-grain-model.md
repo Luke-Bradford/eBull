@@ -261,3 +261,20 @@ ledger retirement after a frozen baseline. Carried: #5, #6, #13â€“15, #49, #52â€
 ## Security
 
 No auth surface. M1 makes no DB write and no outbound fetch.
+
+## M3 as built (sql/526, sql/527, `app/services/def14a_class_bindings.py`)
+
+- `def14a_item403_class_lines`: every M1 line, entity-level (PK accession, holder, table, row,
+  line ordinal); `def14a_class_line_bodies` is its cache key (body SHA-256 + `EXTRACTOR_VERSION`,
+  bump it when M1's output changes). A swept body is looked up on its recorded hash and only
+  re-fetched on a miss; an unreadable body keeps the accession's stored bindings.
+- `def14a_class_bindings`: only the M2 decisions that change exposure (`withhold`, `rebind`);
+  keep / confirmed are the absence of a row. Slice 2 (warrant / preferred) rows are not
+  re-decided: their ledger stays authoritative.
+- Readers: the `*_attributed` views (sql/527) hide a `withhold`, show a `rebind`'s own-class
+  figure with a NULL percent, and let a `rebind` override the slice 3 / 3b ledgers for that row
+  (a slice 2 suppression always applies). The ESOP view is unchanged.
+- Job: runs inside `def14a_recipient_suppressions`, after the suppression apply, from the same
+  `compute_desired` result (its blocked sets protect stored bindings).
+- Not done here: the full-population value-level A/B against the legacy readers (DoD 8-12) and
+  retiring the slice 3 / 3b ledgers; both need the dev DB and a frozen baseline.
