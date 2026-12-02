@@ -10547,12 +10547,17 @@ def def14a_recipient_suppressions() -> None:
     with _tracked_job(JOB_DEF14A_RECIPIENT_SUPPRESSIONS) as tracker:
         with connect_job(autocommit=True) as conn:
             report = run_with_sec_provider(conn)
+        bound = report.bindings
         tracker.row_count = report.inserted + report.updated + report.deleted
-        logger.info("def14a_recipient_suppressions: %s", report)
+        if bound is not None:
+            tracker.row_count += bound.inserted + bound.updated + bound.deleted
+        logger.info("def14a_recipient_suppressions: %s bindings=%s", report, bound)
         if report.instruments_failed:
             raise RuntimeError(
                 f"def14a_recipient_suppressions: apply failed for instruments {report.instruments_failed}"
             )
+        if bound is not None and bound.instruments_failed:
+            raise RuntimeError(f"def14a_class_bindings: apply failed for instruments {bound.instruments_failed}")
 
 
 def drs_disclosure_refresh() -> None:

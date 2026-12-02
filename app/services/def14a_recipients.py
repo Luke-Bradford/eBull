@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import httpx
 import lxml.etree as ET
@@ -47,6 +47,9 @@ from app.services.raw_filings import store_raw
 from app.services.raw_payload_retention import verified_body
 from app.services.sec_cover_identity import cover_pairs, entity_ciks, parse_cover_contexts_root
 from app.services.xbrl_instance import SAFE_XML_PARSER
+
+if TYPE_CHECKING:
+    from app.services.def14a_class_bindings import BindingReport
 
 logger = logging.getLogger(__name__)
 
@@ -628,6 +631,9 @@ class RunReport:
     rows_deleted: int = 0
     instruments_refreshed: int = 0
     instruments_failed: list[int] = field(default_factory=list)
+    # The run's ``compute_desired`` result, for the class-binding run that follows (#2351 M3).
+    desired: Desired | None = field(default=None, repr=False)
+    bindings: BindingReport | None = None
 
 
 def load_population(conn: psycopg.Connection[Any]) -> dict[str, list[Sibling]]:
@@ -1034,6 +1040,7 @@ def run_recipient_suppressions(conn: psycopg.Connection[Any], fetch_text: FetchT
     """
     report = RunReport()
     want = compute_desired(conn, fetch_text, report)
+    report.desired = want
     desired, keep, keep_instruments = want.accessions, want.keep, want.keep_instruments
     stored = {
         (int(r[0]), str(r[1])): tuple(r)
@@ -1103,6 +1110,10 @@ def run_with_sec_provider(conn: psycopg.Connection[Any]) -> RunReport:
     """Job entry: the shared SEC client (and its rate gate) supplies cover instances."""
     from app.config import settings
     from app.providers.implementations.sec_edgar import SecFilingsProvider
+    from app.services.def14a_class_bindings import run_with_desired
 
     with SecFilingsProvider(user_agent=settings.sec_user_agent) as provider:
-        return run_recipient_suppressions(conn, provider.fetch_document_text)
+        report = run_recipient_suppressions(conn, provider.fetch_document_text)
+        # #2351 M3: class-grain bindings build on this run's blocked sets and slice 2/2b rows.
+        report.bindings = run_with_desired(conn, provider.fetch_document_text, report)
+        return report
