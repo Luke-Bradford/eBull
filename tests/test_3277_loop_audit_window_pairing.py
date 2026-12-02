@@ -56,9 +56,7 @@ def _run(tmp_path: Path, verdict: str, *, window_out: str = "", window_rc: int =
         "STUB_WINDOW_OUT": window_out,
         "STUB_WINDOW_RC": str(window_rc),
     }
-    proc = subprocess.run(
-        ["bash", str(SCRIPT), "7"], env=env, capture_output=True, text=True, check=False
-    )
+    proc = subprocess.run(["bash", str(SCRIPT), "7"], env=env, capture_output=True, text=True, check=False)
     return proc, log.read_text()
 
 
