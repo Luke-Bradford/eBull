@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from app.services.etoro_websocket import QuoteUpdate
 from app.services.quote_stream import (
@@ -44,6 +44,15 @@ class TestQuoteDistribution:
         async with bus.subscribe(frozenset({123})) as queue:
             assert distribution.deliver(distribution.encode(_update())) is True
             assert queue.get_nowait() == _update()
+
+    async def test_remote_subscription_is_forwarded_to_the_ws_holder(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        distribution.set_subscription_handler(add_instruments, AsyncMock())
+
+        await distribution.deliver_subscription(distribution.encode_subscription("subscribe", [123, 456]))
+
+        add_instruments.assert_awaited_once_with([123, 456])
 
     def test_publish_notifies_postgres_with_the_serialized_tick(self) -> None:
         conn = MagicMock()

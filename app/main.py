@@ -447,7 +447,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     if not is_ws_holder:
         logger.info("eToro WS subscriber not started: another API worker holds the advisory lock")
-    app.state.etoro_ws = ws_subscriber
+    if ws_subscriber is not None:
+        quote_distribution.set_subscription_handler(
+            ws_subscriber.add_instruments,
+            ws_subscriber.remove_instruments,
+        )
+    # A non-holder still needs to relay the SSE stream's visibility-driven
+    # subscribe/unsubscribe calls to the holder; otherwise its local clients
+    # would receive heartbeats forever because no worker requested their topics.
+    app.state.etoro_ws = ws_subscriber or quote_distribution
 
     yield
 

@@ -30,7 +30,7 @@ import json
 import logging
 import threading
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -140,6 +140,8 @@ class QuoteDistribution:
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._origin_id = str(uuid.uuid4())
+        self._add_instruments: Callable[[list[int]], Awaitable[None]] | None = None
+        self._remove_instruments: Callable[[list[int]], Awaitable[None]] | None = None
 
     @property
     def channel(self) -> str:
@@ -148,12 +150,25 @@ class QuoteDistribution:
     def encode(self, update: QuoteUpdate) -> str:
         return json.dumps(
             {
+                "kind": "quote",
                 "origin": self._origin_id,
                 "instrument_id": update.instrument_id,
                 "bid": str(update.bid),
                 "ask": str(update.ask),
                 "last": str(update.last) if update.last is not None else None,
                 "quoted_at": update.quoted_at.isoformat(),
+            },
+            separators=(",", ":"),
+        )
+
+    def encode_subscription(self, operation: str, instrument_ids: list[int]) -> str:
+        """Serialize a visibility subscription change for the WS holder."""
+        return json.dumps(
+            {
+                "kind": "subscription",
+                "origin": self._origin_id,
+                "operation": operation,
+                "instrument_ids": instrument_ids,
             },
             separators=(",", ":"),
         )
@@ -181,11 +196,31 @@ class QuoteDistribution:
 
     def publish(self, update: QuoteUpdate) -> None:
         """Send one tick to other workers. This method may block on I/O."""
+        self._publish_payload(self.encode(update))
+
+    def _publish_payload(self, payload: str) -> None:
         conn = self._notifier_connection_factory()
         try:
-            conn.execute("SELECT pg_notify(%s, %s)", self.channel, self.encode(update))
+            conn.execute("SELECT pg_notify(%s, %s)", self.channel, payload)
         finally:
             conn.close()
+
+    async def add_instruments(self, instrument_ids: list[int]) -> None:
+        """Forward an SSE stream's subscription to the remote WS holder."""
+        await asyncio.to_thread(self._publish_payload, self.encode_subscription("subscribe", instrument_ids))
+
+    async def remove_instruments(self, instrument_ids: list[int]) -> None:
+        """Forward an SSE stream's unsubscription to the remote WS holder."""
+        await asyncio.to_thread(self._publish_payload, self.encode_subscription("unsubscribe", instrument_ids))
+
+    def set_subscription_handler(
+        self,
+        add_instruments: Callable[[list[int]], Awaitable[None]],
+        remove_instruments: Callable[[list[int]], Awaitable[None]],
+    ) -> None:
+        """Install the local WS holder's visibility subscription callbacks."""
+        self._add_instruments = add_instruments
+        self._remove_instruments = remove_instruments
 
     def deliver(self, payload: str) -> bool:
         """Decode one remote notification and publish it on this worker's bus."""
@@ -194,6 +229,20 @@ class QuoteDistribution:
             return False
         self._bus.publish(update)
         return True
+
+    async def deliver_subscription(self, payload: str) -> None:
+        """Apply a remote SSE visibility change on the worker holding the WS."""
+        try:
+            body = json.loads(payload)
+            operation = body["operation"]
+            instrument_ids = [int(value) for value in body["instrument_ids"]]
+        except TypeError, ValueError, KeyError, json.JSONDecodeError:
+            logger.warning("quote distribution ignored malformed subscription notification")
+            return
+        if operation == "subscribe" and self._add_instruments is not None:
+            await self._add_instruments(instrument_ids)
+        elif operation == "unsubscribe" and self._remove_instruments is not None:
+            await self._remove_instruments(instrument_ids)
 
     def start_listener(self) -> None:
         """Start this worker's dedicated LISTEN thread from its event loop."""
@@ -216,11 +265,20 @@ class QuoteDistribution:
                     conn.execute(sql.SQL("LISTEN {}").format(sql.Identifier(self.channel)))
                     for notify in conn.notifies(timeout=_LISTEN_TIMEOUT_S, stop_after=64):
                         try:
-                            origin = json.loads(notify.payload).get("origin")
+                            body = json.loads(notify.payload)
+                            origin = body.get("origin")
+                            kind = body.get("kind")
                         except TypeError, json.JSONDecodeError:
                             origin = None
-                        if origin != self._origin_id and self._loop is not None:
+                            kind = None
+                        if origin == self._origin_id or self._loop is None:
+                            continue
+                        if kind == "quote":
                             self._loop.call_soon_threadsafe(self.deliver, notify.payload)
+                        elif kind == "subscription":
+                            self._loop.call_soon_threadsafe(
+                                lambda payload=notify.payload: asyncio.create_task(self.deliver_subscription(payload))
+                            )
                 finally:
                     conn.close()
             except Exception:
