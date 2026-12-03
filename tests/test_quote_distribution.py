@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
@@ -54,6 +56,54 @@ class TestQuoteDistribution:
 
         add_instruments.assert_awaited_once_with([123, 456])
 
+    async def test_duplicate_remote_unsubscribe_does_not_release_another_workers_topic(self) -> None:
+        """One remote worker cannot remove a topic still owned by another."""
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        remove_instruments = AsyncMock()
+        distribution.set_subscription_handler(add_instruments, remove_instruments)
+
+        worker_a = {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [123]}
+        worker_b = {"kind": "subscription", "origin": "worker-b", "operation": "subscribe", "instrument_ids": [123]}
+        worker_a_unsubscribe = {
+            "kind": "subscription",
+            "origin": "worker-a",
+            "operation": "unsubscribe",
+            "instrument_ids": [123],
+        }
+
+        await distribution.deliver_subscription(json.dumps(worker_a))
+        await distribution.deliver_subscription(json.dumps(worker_b))
+        await distribution.deliver_subscription(json.dumps(worker_a_unsubscribe))
+        await distribution.deliver_subscription(json.dumps(worker_a_unsubscribe))
+
+        assert add_instruments.await_count == 2
+        remove_instruments.assert_awaited_once_with([123])
+
+    def test_non_object_notification_is_ignored(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+
+        assert distribution.deliver("[]") is False
+
+    async def test_subscription_delivery_task_is_retained_until_complete(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def add_instruments(_: list[int]) -> None:
+            started.set()
+            await release.wait()
+
+        distribution.set_subscription_handler(add_instruments, AsyncMock())
+        distribution._schedule_subscription_delivery(distribution.encode_subscription("subscribe", [123]))
+
+        await started.wait()
+        assert len(distribution._subscription_tasks) == 1
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not distribution._subscription_tasks
+
     def test_publish_notifies_postgres_with_the_serialized_tick(self) -> None:
         conn = MagicMock()
         distribution = QuoteDistribution(
@@ -66,9 +116,9 @@ class TestQuoteDistribution:
 
         conn.execute.assert_called_once_with(
             "SELECT pg_notify(%s, %s)",
-            distribution.channel,
-            distribution.encode(_update()),
+            (distribution.channel, distribution.encode(_update())),
         )
+        distribution.stop_listener()
         conn.close.assert_called_once()
 
 
@@ -98,3 +148,14 @@ class TestWsSubscriberLock:
             "SELECT pg_try_advisory_lock(%s)",
             (ETORO_WS_SUBSCRIBER_LOCK_KEY,),
         )
+
+    async def test_wait_for_acquire_retries_until_the_holder_dies(self) -> None:
+        first_conn = MagicMock()
+        second_conn = MagicMock()
+        first_conn.execute.return_value.fetchone.return_value = (False,)
+        second_conn.execute.return_value.fetchone.return_value = (True,)
+        lock = WsSubscriberLock(connection_factory=MagicMock(side_effect=[first_conn, second_conn]))
+        stop_event = asyncio.Event()
+
+        assert await lock.wait_for_acquire(stop_event, retry_delay_s=0) is True
+        first_conn.close.assert_called_once()

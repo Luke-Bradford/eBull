@@ -60,6 +60,7 @@ _QUEUE_MAXSIZE = 100
 QUOTE_NOTIFY_CHANNEL: Final[str] = "ebull_quote_tick"
 ETORO_WS_SUBSCRIBER_LOCK_KEY: Final[int] = 0x6562_756C_6C5F_5753  # 'ebull_WS'
 _LISTEN_TIMEOUT_S: Final[float] = 1.0
+_WS_LOCK_RETRY_S: Final[float] = 5.0
 
 
 def _open_quote_listener_connection() -> psycopg.Connection[Any]:
@@ -116,6 +117,17 @@ class WsSubscriberLock:
             self._conn.close()
             self._conn = None
 
+    async def wait_for_acquire(self, stop_event: asyncio.Event, *, retry_delay_s: float = _WS_LOCK_RETRY_S) -> bool:
+        """Retry until this worker owns the lock or shutdown begins."""
+        while not stop_event.is_set():
+            if await asyncio.to_thread(self.try_acquire):
+                return True
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=retry_delay_s)
+            except TimeoutError:
+                continue
+        return False
+
 
 class QuoteDistribution:
     """Bridge quote ticks between API workers through PostgreSQL NOTIFY.
@@ -142,6 +154,10 @@ class QuoteDistribution:
         self._origin_id = str(uuid.uuid4())
         self._add_instruments: Callable[[list[int]], Awaitable[None]] | None = None
         self._remove_instruments: Callable[[list[int]], Awaitable[None]] | None = None
+        self._remote_topic_refs: dict[str, dict[int, int]] = {}
+        self._subscription_tasks: set[asyncio.Task[None]] = set()
+        self._notifier_conn: Any | None = None
+        self._notifier_lock = threading.Lock()
 
     @property
     def channel(self) -> str:
@@ -179,6 +195,8 @@ class QuoteDistribution:
             from app.services.etoro_websocket import QuoteUpdate
 
             body = json.loads(payload)
+            if not isinstance(body, dict):
+                return None
             quoted_at = datetime.fromisoformat(str(body["quoted_at"]))
             if quoted_at.tzinfo is None:
                 return None
@@ -190,7 +208,7 @@ class QuoteDistribution:
                 last=Decimal(str(last_raw)) if last_raw is not None else None,
                 quoted_at=quoted_at.astimezone(UTC),
             )
-        except TypeError, ValueError, KeyError, InvalidOperation, json.JSONDecodeError:
+        except AttributeError, TypeError, ValueError, KeyError, InvalidOperation, json.JSONDecodeError:
             logger.warning("quote distribution ignored malformed notification")
             return None
 
@@ -199,11 +217,15 @@ class QuoteDistribution:
         self._publish_payload(self.encode(update))
 
     def _publish_payload(self, payload: str) -> None:
-        conn = self._notifier_connection_factory()
-        try:
-            conn.execute("SELECT pg_notify(%s, %s)", self.channel, payload)
-        finally:
-            conn.close()
+        with self._notifier_lock:
+            if self._notifier_conn is None:
+                self._notifier_conn = self._notifier_connection_factory()
+            try:
+                self._notifier_conn.execute("SELECT pg_notify(%s, %s)", (self.channel, payload))
+            except Exception:
+                self._notifier_conn.close()
+                self._notifier_conn = None
+                raise
 
     async def add_instruments(self, instrument_ids: list[int]) -> None:
         """Forward an SSE stream's subscription to the remote WS holder."""
@@ -234,15 +256,50 @@ class QuoteDistribution:
         """Apply a remote SSE visibility change on the worker holding the WS."""
         try:
             body = json.loads(payload)
+            if not isinstance(body, dict):
+                raise TypeError("subscription notification must be an object")
+            origin = body["origin"]
+            if not isinstance(origin, str) or not origin:
+                raise ValueError("subscription notification needs an origin")
             operation = body["operation"]
             instrument_ids = [int(value) for value in body["instrument_ids"]]
         except TypeError, ValueError, KeyError, json.JSONDecodeError:
             logger.warning("quote distribution ignored malformed subscription notification")
             return
+        origin_refs = self._remote_topic_refs.setdefault(origin, {})
         if operation == "subscribe" and self._add_instruments is not None:
+            for instrument_id in instrument_ids:
+                origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
             await self._add_instruments(instrument_ids)
         elif operation == "unsubscribe" and self._remove_instruments is not None:
-            await self._remove_instruments(instrument_ids)
+            removable_ids: list[int] = []
+            for instrument_id in instrument_ids:
+                ref_count = origin_refs.get(instrument_id, 0)
+                if ref_count <= 0:
+                    continue
+                removable_ids.append(instrument_id)
+                if ref_count == 1:
+                    del origin_refs[instrument_id]
+                else:
+                    origin_refs[instrument_id] = ref_count - 1
+            if not origin_refs:
+                self._remote_topic_refs.pop(origin, None)
+            if removable_ids:
+                await self._remove_instruments(removable_ids)
+
+    def _schedule_subscription_delivery(self, payload: str) -> None:
+        task = asyncio.create_task(self.deliver_subscription(payload))
+        self._subscription_tasks.add(task)
+        task.add_done_callback(self._log_subscription_task_result)
+
+    def _log_subscription_task_result(self, task: asyncio.Task[None]) -> None:
+        self._subscription_tasks.discard(task)
+        if task.cancelled():
+            return
+        try:
+            task.result()
+        except Exception as exc:
+            logger.error("quote distribution subscription delivery failed", exc_info=exc)
 
     def start_listener(self) -> None:
         """Start this worker's dedicated LISTEN thread from its event loop."""
@@ -256,6 +313,12 @@ class QuoteDistribution:
         self._stop_event.set()
         if self._thread is not None:
             self._thread.join(timeout=_LISTEN_TIMEOUT_S + 1.0)
+        for task in tuple(self._subscription_tasks):
+            task.cancel()
+        with self._notifier_lock:
+            if self._notifier_conn is not None:
+                self._notifier_conn.close()
+                self._notifier_conn = None
 
     def _listen(self) -> None:
         while not self._stop_event.is_set():
@@ -263,22 +326,22 @@ class QuoteDistribution:
                 conn = self._connection_factory()
                 try:
                     conn.execute(sql.SQL("LISTEN {}").format(sql.Identifier(self.channel)))
-                    for notify in conn.notifies(timeout=_LISTEN_TIMEOUT_S, stop_after=64):
-                        try:
-                            body = json.loads(notify.payload)
-                            origin = body.get("origin")
-                            kind = body.get("kind")
-                        except TypeError, json.JSONDecodeError:
-                            origin = None
-                            kind = None
-                        if origin == self._origin_id or self._loop is None:
-                            continue
-                        if kind == "quote":
-                            self._loop.call_soon_threadsafe(self.deliver, notify.payload)
-                        elif kind == "subscription":
-                            self._loop.call_soon_threadsafe(
-                                lambda payload=notify.payload: asyncio.create_task(self.deliver_subscription(payload))
-                            )
+                    while not self._stop_event.is_set():
+                        for notify in conn.notifies(timeout=_LISTEN_TIMEOUT_S, stop_after=64):
+                            try:
+                                body = json.loads(notify.payload)
+                                if not isinstance(body, dict):
+                                    continue
+                                origin = body.get("origin")
+                                kind = body.get("kind")
+                            except TypeError, json.JSONDecodeError:
+                                continue
+                            if origin == self._origin_id or self._loop is None:
+                                continue
+                            if kind == "quote":
+                                self._loop.call_soon_threadsafe(self.deliver, notify.payload)
+                            elif kind == "subscription":
+                                self._loop.call_soon_threadsafe(self._schedule_subscription_delivery, notify.payload)
                 finally:
                     conn.close()
             except Exception:

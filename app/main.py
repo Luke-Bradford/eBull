@@ -397,7 +397,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     quote_bus = QuoteBus()
     app.state.quote_bus = quote_bus
     quote_distribution = QuoteDistribution(quote_bus)
-    quote_distribution.start_listener()
     app.state.quote_distribution = quote_distribution
 
     # Credential health cache + listener (#976 / #974/B). The cache
@@ -434,6 +433,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # automatically if the holder process dies, allowing a restarted worker to
     # acquire on its next startup.
     ws_lock = WsSubscriberLock()
+    ws_lock_retry_stop = asyncio.Event()
+    app.state.etoro_ws_lock_retry_stop = ws_lock_retry_stop
     try:
         is_ws_holder = await asyncio.to_thread(ws_lock.try_acquire)
     except Exception:
@@ -452,12 +453,51 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ws_subscriber.add_instruments,
             ws_subscriber.remove_instruments,
         )
+    ws_lock_retry_task: asyncio.Task[None] | None = None
+    if not is_ws_holder:
+
+        async def _retry_ws_subscriber_start() -> None:
+            nonlocal ws_subscriber
+            try:
+                while await ws_lock.wait_for_acquire(ws_lock_retry_stop):
+                    candidate = await _maybe_start_etoro_ws(
+                        pool,
+                        audit_pool,
+                        quote_bus,
+                        quote_distribution,
+                        credential_health_cache,
+                    )
+                    if candidate is not None:
+                        ws_subscriber = candidate
+                        quote_distribution.set_subscription_handler(
+                            candidate.add_instruments,
+                            candidate.remove_instruments,
+                        )
+                        app.state.etoro_ws = candidate
+                        logger.info("eToro WS subscriber lock acquired after failover")
+                        return
+                    await asyncio.to_thread(ws_lock.close)
+                    logger.warning("eToro WS lock acquired but subscriber did not start; retrying")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("eToro WS subscriber failover retry stopped")
+
+        ws_lock_retry_task = asyncio.create_task(_retry_ws_subscriber_start())
+        app.state.etoro_ws_lock_retry_task = ws_lock_retry_task
     # A non-holder still needs to relay the SSE stream's visibility-driven
     # subscribe/unsubscribe calls to the holder; otherwise its local clients
     # would receive heartbeats forever because no worker requested their topics.
     app.state.etoro_ws = ws_subscriber or quote_distribution
 
-    yield
+    # Starting the dedicated listener immediately before yielding means all
+    # fallible startup is complete first. The finally guarantees that a
+    # lifespan cancellation cannot leave its thread/connection behind.
+    try:
+        quote_distribution.start_listener()
+        yield
+    finally:
+        quote_distribution.stop_listener()
 
     # #3119 — settle the background sidecar write. It is normally finished long
     # before shutdown, but a slow git leaves a pending task at exit, which
@@ -490,6 +530,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.warning("served_build: sidecar write failed", exc_info=True)
 
+    ws_lock_retry_stop.set()
+    if ws_lock_retry_task is not None:
+        ws_lock_retry_task.cancel()
+        try:
+            await ws_lock_retry_task
+        except asyncio.CancelledError:
+            pass
+
     if ws_subscriber is not None:
         try:
             # Bound the WS stop. ``EtoroWebSocketSubscriber.stop()``
@@ -504,7 +552,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.exception("EtoroWebSocketSubscriber.stop failed")
 
-    quote_distribution.stop_listener()
     await asyncio.to_thread(ws_lock.close)
 
     # Stop the credential-health listener before closing the pool so
