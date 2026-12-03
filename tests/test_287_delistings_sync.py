@@ -78,6 +78,22 @@ class TestProviderDelistedIds:
 
         assert len(ids) == 10_001
 
+    def test_refuses_total_drift_between_pages(self) -> None:
+        first = _resp(
+            {
+                "page": 1,
+                "pageSize": 10_000,
+                "totalItems": 10_001,
+                "items": [{"instrumentId": i, "isDelisted": True} for i in range(1, 10_001)],
+            }
+        )
+        second = _resp({"page": 2, "pageSize": 10_000, "totalItems": 10_002, "items": []})
+        with EtoroMarketDataProvider(api_key="k", user_key="u") as provider:
+            provider._http = MagicMock()
+            provider._http.get.side_effect = [first, second]
+            with pytest.raises(ValueError, match="totalItems changed"):
+                provider.get_delisted_instrument_ids()
+
     def test_refuses_incomplete_pagination(self) -> None:
         response = _resp({"page": 1, "pageSize": 10_000, "totalItems": 3, "items": []})
         with EtoroMarketDataProvider(api_key="k", user_key="u") as provider:

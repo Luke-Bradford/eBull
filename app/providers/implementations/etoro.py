@@ -234,7 +234,12 @@ class EtoroMarketDataProvider(MarketDataProvider):
                 raise ValueError(f"eToro search returned invalid totalItems {total_items!r}")
             if not isinstance(items, list):
                 raise ValueError("eToro search response items must be a list")
-            expected_total = total_items if expected_total is None else expected_total
+            if expected_total is None:
+                expected_total = total_items
+            elif total_items != expected_total:
+                raise ValueError(
+                    f"eToro search totalItems changed during pagination: {expected_total} -> {total_items}"
+                )
             raw_item_count += len(items)
             for item in items:
                 if not isinstance(item, Mapping) or item.get("isDelisted") is not True:
