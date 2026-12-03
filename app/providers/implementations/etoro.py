@@ -206,6 +206,8 @@ class EtoroMarketDataProvider(MarketDataProvider):
         only if it carries ``isDelisted`` literally true: a filter eToro
         ignores must never read as "every instrument is delisted".
         """
+        # No raw-payload write: eToro raw writes were retired (class docstring); like
+        # get_tradable_instruments, the instruments table is the audit trail.
         ids: list[int] = []
         seen: set[int] = set()
         raw_item_count = 0

@@ -48,7 +48,7 @@ def sync_delistings(
 
     row = conn.execute("SELECT count(*) FROM instruments WHERE is_tradable").fetchone()
     tradable = int(row[0]) if row else 0
-    if len(ids) > max(1.0, tradable * max_fraction):
+    if len(ids) > tradable * max_fraction:
         raise DelistingsSanityError(
             f"provider reported {len(ids)} delisted instruments against {tradable} tradable "
             f"(limit {max_fraction:.0%}); refusing to write"
@@ -57,7 +57,7 @@ def sync_delistings(
     result = conn.execute(
         """
         UPDATE instruments
-        SET is_tradable = FALSE, last_seen_at = NOW()
+        SET is_tradable = FALSE
         WHERE is_tradable = TRUE
           AND instrument_id = ANY(%(ids)s)
         """,
