@@ -15,6 +15,8 @@ import pytest
 
 from app.db.pg_settings import (
     API_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME,
+    API_ETORO_WS_LOCK_APPLICATION_NAME,
+    API_QUOTE_LISTENER_APPLICATION_NAME,
     JOB_REQUEST_LISTENER_APPLICATION_NAME,
     JOBS_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME,
     LISTENER_APPLICATION_NAMES,
@@ -26,8 +28,9 @@ def test_listener_application_names_are_distinct() -> None:
         JOB_REQUEST_LISTENER_APPLICATION_NAME,
         JOBS_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME,
         API_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME,
+        API_QUOTE_LISTENER_APPLICATION_NAME,
     }
-    assert len(names) == 3  # no two listeners share a label
+    assert len(names) == 4  # no two listeners share a label
     assert names == set(LISTENER_APPLICATION_NAMES)
 
 
@@ -67,3 +70,29 @@ def test_credential_health_factory_honours_jobs_label(monkeypatch: pytest.Monkey
 
     _args, kwargs = spy.call_args
     assert kwargs["application_name"] == JOBS_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME
+
+
+def test_quote_listener_factory_stamps_application_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import quote_stream
+
+    spy = MagicMock(return_value=MagicMock())
+    monkeypatch.setattr(quote_stream.psycopg, "connect", spy)
+
+    quote_stream._open_quote_listener_connection()
+
+    _args, kwargs = spy.call_args
+    assert kwargs["application_name"] == API_QUOTE_LISTENER_APPLICATION_NAME
+    assert kwargs["autocommit"] is True
+
+
+def test_etoro_ws_lock_factory_stamps_application_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import quote_stream
+
+    spy = MagicMock(return_value=MagicMock())
+    monkeypatch.setattr(quote_stream.psycopg, "connect", spy)
+
+    quote_stream._open_ws_lock_connection()
+
+    _args, kwargs = spy.call_args
+    assert kwargs["application_name"] == API_ETORO_WS_LOCK_APPLICATION_NAME
+    assert kwargs["autocommit"] is True

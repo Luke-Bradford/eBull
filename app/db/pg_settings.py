@@ -142,11 +142,12 @@ def enforce_max_locks_floor(conn: psycopg.Connection[Any]) -> None:
 # burst is removed by later #1472 PRs (PR2 audit+shrink, PR4 bounded
 # background pool), NOT absorbed by a large reserve here.
 
-API_FIXED_LONGLIVED_CONNS: Final[int] = 1
+API_FIXED_LONGLIVED_CONNS: Final[int] = 3
 """Long-lived non-pool connections the API process holds for its whole
 lifetime, by EXPECTED topology: 1 ``ebull_credential_health`` LISTEN
-(``app/main.py`` credential-health thread). The ``db_pool`` + ``audit_pool``
-slots are counted via their max-size constants, not here."""
+(``app/main.py`` credential-health thread), 1 quote-tick LISTEN and 1
+session-scoped eToro WS advisory-lock connection. The ``db_pool`` +
+``audit_pool`` slots are counted via their max-size constants, not here."""
 
 JOBS_FIXED_LONGLIVED_CONNS: Final[int] = 3
 """Long-lived non-pool connections the jobs process holds for its whole
@@ -271,11 +272,21 @@ API_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME: Final[str] = "ebull-api-credent
 connection (started from ``app/main.py`` lifespan). Exactly one, in the API
 process."""
 
+API_QUOTE_LISTENER_APPLICATION_NAME: Final[str] = "ebull-api-quote-listener"
+"""``application_name`` for the API-process ``LISTEN ebull_quote_tick``
+connection. Exactly one per API worker."""
+
+API_ETORO_WS_LOCK_APPLICATION_NAME: Final[str] = "ebull-api-etoro-ws-lock"
+"""``application_name`` for the API worker's dedicated eToro WS advisory-lock
+connection. It is not a LISTEN connection, so it is excluded from
+``LISTENER_APPLICATION_NAMES``."""
+
 LISTENER_APPLICATION_NAMES: Final[frozenset[str]] = frozenset(
     {
         JOB_REQUEST_LISTENER_APPLICATION_NAME,
         JOBS_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME,
         API_CREDENTIAL_HEALTH_LISTENER_APPLICATION_NAME,
+        API_QUOTE_LISTENER_APPLICATION_NAME,
     }
 )
 """Every labelled LISTEN connection. In a healthy single-instance topology

@@ -26,11 +26,22 @@ consumer recovers gracefully.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import threading
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING, Any, Final
+
+import psycopg
+from psycopg import sql
+
+from app.config import settings
+from app.db.pg_settings import API_ETORO_WS_LOCK_APPLICATION_NAME, API_QUOTE_LISTENER_APPLICATION_NAME
 
 if TYPE_CHECKING:
     from app.services.etoro_websocket import QuoteUpdate
@@ -43,6 +54,178 @@ logger = logging.getLogger(__name__)
 # meaningful memory. A subscriber consistently lagging by >100 ticks
 # is broken — drop policy is the right answer, not unbounded growth.
 _QUEUE_MAXSIZE = 100
+
+# A PostgreSQL identifier, not user input. Keeping the channel and lock key in
+# one module gives every API worker the same cross-process contract.
+QUOTE_NOTIFY_CHANNEL: Final[str] = "ebull_quote_tick"
+ETORO_WS_SUBSCRIBER_LOCK_KEY: Final[int] = 0x6562_756C_6C5F_5753  # 'ebull_WS'
+_LISTEN_TIMEOUT_S: Final[float] = 1.0
+
+
+def _open_quote_listener_connection() -> psycopg.Connection[Any]:
+    """Open the dedicated autocommit connection used by the LISTEN loop."""
+    return psycopg.connect(
+        settings.database_url,
+        autocommit=True,
+        application_name=API_QUOTE_LISTENER_APPLICATION_NAME,
+    )
+
+
+def _open_ws_lock_connection() -> psycopg.Connection[Any]:
+    """Open the dedicated autocommit session that retains the WS lock."""
+    return psycopg.connect(
+        settings.database_url,
+        autocommit=True,
+        application_name=API_ETORO_WS_LOCK_APPLICATION_NAME,
+    )
+
+
+def _open_quote_notifier_connection() -> psycopg.Connection[Any]:
+    """Open a short-lived autocommit session for one quote notification."""
+    return psycopg.connect(settings.database_url, autocommit=True)
+
+
+class WsSubscriberLock:
+    """Session-scoped singleton fence for the eToro WS subscriber.
+
+    The winning worker retains its connection for its whole lifespan. PostgreSQL
+    releases the lock when that session dies, so another worker can take over
+    after its next startup/retry without an explicit failover coordinator.
+    """
+
+    def __init__(self, *, connection_factory: Any = _open_ws_lock_connection) -> None:
+        self._connection_factory = connection_factory
+        self._conn: Any | None = None
+
+    def try_acquire(self) -> bool:
+        conn = self._connection_factory()
+        try:
+            row = conn.execute("SELECT pg_try_advisory_lock(%s)", (ETORO_WS_SUBSCRIBER_LOCK_KEY,)).fetchone()
+            acquired = bool(row[0]) if row else False
+        except Exception:
+            conn.close()
+            raise
+        if acquired:
+            self._conn = conn
+            return True
+        conn.close()
+        return False
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+
+class QuoteDistribution:
+    """Bridge quote ticks between API workers through PostgreSQL NOTIFY.
+
+    The WS-holder calls :meth:`publish` after its local bus publish. Every API
+    worker runs :meth:`start_listener`, which re-publishes remote ticks onto its
+    own loop-affine :class:`QuoteBus`. NOTIFY is best-effort real-time delivery;
+    reconnecting SSE clients still bootstrap from the durable ``quotes`` table.
+    """
+
+    def __init__(
+        self,
+        bus: QuoteBus,
+        *,
+        connection_factory: Any = _open_quote_listener_connection,
+        notifier_connection_factory: Any = _open_quote_notifier_connection,
+    ) -> None:
+        self._bus = bus
+        self._connection_factory = connection_factory
+        self._notifier_connection_factory = notifier_connection_factory
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._origin_id = str(uuid.uuid4())
+
+    @property
+    def channel(self) -> str:
+        return QUOTE_NOTIFY_CHANNEL
+
+    def encode(self, update: QuoteUpdate) -> str:
+        return json.dumps(
+            {
+                "origin": self._origin_id,
+                "instrument_id": update.instrument_id,
+                "bid": str(update.bid),
+                "ask": str(update.ask),
+                "last": str(update.last) if update.last is not None else None,
+                "quoted_at": update.quoted_at.isoformat(),
+            },
+            separators=(",", ":"),
+        )
+
+    @staticmethod
+    def decode(payload: str) -> QuoteUpdate | None:
+        try:
+            from app.services.etoro_websocket import QuoteUpdate
+
+            body = json.loads(payload)
+            quoted_at = datetime.fromisoformat(str(body["quoted_at"]))
+            if quoted_at.tzinfo is None:
+                return None
+            last_raw = body.get("last")
+            return QuoteUpdate(
+                instrument_id=int(body["instrument_id"]),
+                bid=Decimal(str(body["bid"])),
+                ask=Decimal(str(body["ask"])),
+                last=Decimal(str(last_raw)) if last_raw is not None else None,
+                quoted_at=quoted_at.astimezone(UTC),
+            )
+        except TypeError, ValueError, KeyError, InvalidOperation, json.JSONDecodeError:
+            logger.warning("quote distribution ignored malformed notification")
+            return None
+
+    def publish(self, update: QuoteUpdate) -> None:
+        """Send one tick to other workers. This method may block on I/O."""
+        conn = self._notifier_connection_factory()
+        try:
+            conn.execute("SELECT pg_notify(%s, %s)", self.channel, self.encode(update))
+        finally:
+            conn.close()
+
+    def deliver(self, payload: str) -> bool:
+        """Decode one remote notification and publish it on this worker's bus."""
+        update = self.decode(payload)
+        if update is None:
+            return False
+        self._bus.publish(update)
+        return True
+
+    def start_listener(self) -> None:
+        """Start this worker's dedicated LISTEN thread from its event loop."""
+        if self._thread is not None:
+            return
+        self._loop = asyncio.get_running_loop()
+        self._thread = threading.Thread(target=self._listen, name="api-quote-distribution", daemon=True)
+        self._thread.start()
+
+    def stop_listener(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=_LISTEN_TIMEOUT_S + 1.0)
+
+    def _listen(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                conn = self._connection_factory()
+                try:
+                    conn.execute(sql.SQL("LISTEN {}").format(sql.Identifier(self.channel)))
+                    for notify in conn.notifies(timeout=_LISTEN_TIMEOUT_S, stop_after=64):
+                        try:
+                            origin = json.loads(notify.payload).get("origin")
+                        except TypeError, json.JSONDecodeError:
+                            origin = None
+                        if origin != self._origin_id and self._loop is not None:
+                            self._loop.call_soon_threadsafe(self.deliver, notify.payload)
+                finally:
+                    conn.close()
+            except Exception:
+                logger.exception("quote distribution listener failed; reconnecting")
+                self._stop_event.wait(_LISTEN_TIMEOUT_S)
 
 
 @dataclass(eq=False)

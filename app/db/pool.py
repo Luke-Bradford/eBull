@@ -50,11 +50,12 @@ _POOL_CONNECTION_KWARGS: dict[str, int] = {
 # guard under-counts and stops bounding real demand. (Settled decision
 # #719 already discourages a third raw pool; this keeps the two in lockstep
 # if one is added through ``open_pool``.)
-DB_POOL_MAX_SIZE: Final[int] = 4
-"""API request pool (``app/main.py``). #1472 PR2b shrank 10→4: a single-
-user dev box does not need 10 idle conns, and #1492 ensured no request
-holds a pooled conn across external I/O, so a 4-conn pool no longer
-stalls (block-then-PoolTimeout, ``max_waiting=0``)."""
+DB_POOL_MAX_SIZE: Final[int] = 2
+"""API request pool (``app/main.py``). The multi-worker quote distributor
+holds two dedicated connections per API worker, so this shrinks 4→2 to preserve
+the fixed 27-connection dev-box budget. No request holds a pooled connection
+across external I/O (#1492); a bounded two-connection pool therefore fails fast
+with PoolTimeout instead of exhausting PostgreSQL."""
 
 AUDIT_POOL_MAX_SIZE: Final[int] = 1
 """API credential-audit pool (``app/main.py``, #111). #1472 PR2b shrank

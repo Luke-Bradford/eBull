@@ -5,7 +5,10 @@ operator's eToro API + user keys, and subscribes to
 ``instrument:<id>`` topics on demand from page-view SSE streams.
 Each ``Trading.Instrument.Rate`` push is upserted into the
 ``quotes`` table and fanned out via :class:`QuoteBus` to any
-subscribed SSE consumer.
+subscribed SSE consumer. In a multi-worker deployment, a
+PostgreSQL advisory lock permits exactly one worker to hold this WS
+connection; its ticks are relayed through PostgreSQL NOTIFY so every
+worker can fan them out to its own SSE clients.
 
 **Visibility-driven subscription model** (#498):
 The subscriber holds no opinion about which instruments to stream.
@@ -61,7 +64,7 @@ from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
 from app.services.credential_health_cache import CredentialHealthCache
-from app.services.quote_stream import QuoteBus
+from app.services.quote_stream import QuoteBus, QuoteDistribution
 
 logger = logging.getLogger(__name__)
 
@@ -866,6 +869,7 @@ class EtoroWebSocketSubscriber:
         env: str,
         pool: psycopg_pool.ConnectionPool[Any],
         bus: QuoteBus | None = None,
+        distribution: QuoteDistribution | None = None,
         watched_ids_provider: Callable[[], list[int]] | None = None,
         reconcile_runner: Callable[[], None] | None = None,
         # #978 / #974/D — credential-aware mode. When all three are
@@ -896,6 +900,7 @@ class EtoroWebSocketSubscriber:
         # consumer is notified — useful for the daemon-only deploy
         # mode and for tests that exercise only the upsert path.
         self._bus = bus
+        self._distribution = distribution
         # Default selector hits the DB; tests inject a stub.
         self._watched_ids_provider = watched_ids_provider or self._default_watched_ids
         # Default reconcile runner builds an EtoroBrokerProvider and
@@ -1700,8 +1705,7 @@ class EtoroWebSocketSubscriber:
                 # ``to_thread`` is the only correct ordering —
                 # calling it from inside the worker thread would
                 # race the asyncio.Queue internals.
-                if self._bus is not None:
-                    self._bus.publish(update)
+                await self._publish_update(update)
                 try:
                     # ``pool.connection()`` is sync — calling it
                     # from the event loop would block the loop for
@@ -1715,6 +1719,20 @@ class EtoroWebSocketSubscriber:
                         update.instrument_id,
                         exc_info=True,
                     )
+
+    async def _publish_update(self, update: QuoteUpdate) -> None:
+        """Fan a holder tick out locally and to the other API workers."""
+        if self._bus is not None:
+            self._bus.publish(update)
+        if self._distribution is not None:
+            try:
+                await asyncio.to_thread(self._distribution.publish, update)
+            except Exception:
+                logger.warning(
+                    "EtoroWebSocketSubscriber: cross-worker tick notify failed instrument_id=%d",
+                    update.instrument_id,
+                    exc_info=True,
+                )
 
     async def _rest_poll_loop(self) -> None:
         """Periodic REST poll of /instruments/rates to guarantee a
@@ -1771,7 +1789,7 @@ class EtoroWebSocketSubscriber:
                         exc_info=True,
                     )
                     continue
-                if self._bus is None:
+                if self._bus is None and self._distribution is None:
                     continue
                 for q in quotes:
                     update = QuoteUpdate(
@@ -1781,7 +1799,7 @@ class EtoroWebSocketSubscriber:
                         last=q.last,
                         quoted_at=q.timestamp,
                     )
-                    self._bus.publish(update)
+                    await self._publish_update(update)
                     # Also persist to quotes table so the operator's
                     # next page-load sees the same fresh value the
                     # chart is already displaying. Same offload pattern

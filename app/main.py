@@ -86,7 +86,7 @@ from app.services.operators import (
     NoOperatorError,
     sole_operator_id,
 )
-from app.services.quote_stream import QuoteBus
+from app.services.quote_stream import QuoteBus, QuoteDistribution, WsSubscriberLock
 from app.services.sync_orchestrator.layer_state import compute_layer_states_from_db
 from app.services.sync_orchestrator.layer_types import LayerState
 from app.system import served_build
@@ -396,6 +396,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # simply emits heartbeats until ticks flow.
     quote_bus = QuoteBus()
     app.state.quote_bus = quote_bus
+    quote_distribution = QuoteDistribution(quote_bus)
+    quote_distribution.start_listener()
+    app.state.quote_distribution = quote_distribution
 
     # Credential health cache + listener (#976 / #974/B). The cache
     # is process-local and starts in pre-initialized state — every
@@ -426,7 +429,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # only when broker credentials are loadable — otherwise the
     # operator hasn't completed setup yet and there's nothing to
     # subscribe to. WS failures must NOT block the rest of the app.
-    ws_subscriber = await _maybe_start_etoro_ws(pool, audit_pool, quote_bus, credential_health_cache)
+    # Exactly one API worker may connect to the eToro WS. The lock's dedicated
+    # session remains open while this lifespan is live; PostgreSQL releases it
+    # automatically if the holder process dies, allowing a restarted worker to
+    # acquire on its next startup.
+    ws_lock = WsSubscriberLock()
+    try:
+        is_ws_holder = await asyncio.to_thread(ws_lock.try_acquire)
+    except Exception:
+        logger.exception("eToro WS subscriber lock unavailable; continuing without WS subscriber")
+        is_ws_holder = False
+    app.state.etoro_ws_lock = ws_lock
+    ws_subscriber = (
+        await _maybe_start_etoro_ws(pool, audit_pool, quote_bus, quote_distribution, credential_health_cache)
+        if is_ws_holder
+        else None
+    )
+    if not is_ws_holder:
+        logger.info("eToro WS subscriber not started: another API worker holds the advisory lock")
     app.state.etoro_ws = ws_subscriber
 
     yield
@@ -475,6 +495,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.warning("EtoroWebSocketSubscriber.stop exceeded 35s — proceeding with teardown")
         except Exception:
             logger.exception("EtoroWebSocketSubscriber.stop failed")
+
+    quote_distribution.stop_listener()
+    await asyncio.to_thread(ws_lock.close)
 
     # Stop the credential-health listener before closing the pool so
     # the inner LISTEN loop's connection close doesn't race a pool
@@ -539,6 +562,7 @@ async def _maybe_start_etoro_ws(
     pool: ConnectionPool[Any],
     audit_pool: ConnectionPool[Any],
     bus: QuoteBus,
+    distribution: QuoteDistribution,
     credential_cache: CredentialHealthCache,
 ) -> EtoroWebSocketSubscriber | None:
     """Boot the WS subscriber when credentials are available.
@@ -590,6 +614,7 @@ async def _maybe_start_etoro_ws(
         env=settings.etoro_env,
         pool=pool,
         bus=bus,
+        distribution=distribution,
         # Credential-aware mode (#978 / #974/D): pre-flight on cache,
         # exponential backoff on auth failure, write-through on every
         # auth outcome. Falls back to legacy fixed-5s reconnect when
