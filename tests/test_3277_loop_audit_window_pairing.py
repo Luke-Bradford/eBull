@@ -31,16 +31,18 @@ exit 0
 """
 
 
-def _write_iteration(state: Path, start: datetime, verdict: str) -> None:
+def _write_iteration(state: Path, start: datetime, verdict: str, *, duration: bool = True) -> None:
     name = f"iteration-{start.strftime('%Y%m%dT%H%M%SZ')}-1.log"
-    event = {"type": "result", "result": verdict, "duration_ms": 600_000}
+    event: dict[str, object] = {"type": "result", "result": verdict}
+    if duration:
+        event["duration_ms"] = 600_000
     (state / name).write_text(json.dumps(event, separators=(",", ":")) + "\n")
 
 
-def _run(tmp_path: Path, verdict: str, *, window_out: str = "", window_rc: int = 0):
+def _run(tmp_path: Path, verdict: str, *, window_out: str = "", window_rc: int = 0, duration: bool = True):
     state = tmp_path / "state"
     state.mkdir()
-    _write_iteration(state, datetime.now(UTC) - timedelta(hours=2), verdict)
+    _write_iteration(state, datetime.now(UTC) - timedelta(hours=2), verdict, duration=duration)
     bindir = tmp_path / "bin"
     bindir.mkdir()
     gh = bindir / "gh"
@@ -99,3 +101,10 @@ def test_unblocked_run_makes_no_window_call(tmp_path: Path) -> None:
     assert "--state all" not in calls
     assert "CONTRADICTION" not in proc.stdout
     assert proc.returncode == 0, proc.stdout
+
+
+def test_missing_duration_falls_back_to_log_mtime_window(tmp_path: Path) -> None:
+    proc, calls = _run(tmp_path, "Queue blocked; backed off.", window_out="7\n", duration=False)
+    assert "UNCHECKED" not in proc.stdout, proc.stdout
+    assert "CONTRADICTION" in proc.stdout, proc.stdout
+    assert "created:" in calls

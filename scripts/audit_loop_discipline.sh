@@ -55,7 +55,9 @@ _epoch_to_ts() {
   date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ
 }
 _mtime_epoch() {
-  stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null
+  # GNU first: `stat -f` on GNU means filesystem status and can exit 0 with junk,
+  # while `stat -c` is an error on BSD and falls through to `-f %m`.
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null
 }
 
 echo "== loop discipline audit, since $SINCE"
