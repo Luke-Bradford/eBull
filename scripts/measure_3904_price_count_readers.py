@@ -42,7 +42,11 @@ fair_value AS (
     WHERE c.multiple IN ('ps', 'pb', 'ev_ebitda') AND t.shares_outstanding > 0
 ),
 fcf_periods AS (
-    SELECT 'fcf_yield_' || CASE WHEN period_type = 'FY' THEN 'annual' ELSE 'quarterly' END AS reader, instrument_id,
+    SELECT 'fcf_yield_' || CASE
+               WHEN period_type = 'FY' THEN 'annual'
+               ELSE 'quarterly'
+           END AS reader,
+           instrument_id,
            shares_outstanding::numeric AS shares, period_end_date,
            row_number() OVER (
                PARTITION BY instrument_id, CASE WHEN period_type = 'FY' THEN 'annual' ELSE 'quarterly' END

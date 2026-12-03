@@ -4003,23 +4003,27 @@ def _fetch_valuation_market_cap(
 ) -> ValuationMarketCap | None:
     """Read the effective-count cap without reconstructing price times shares."""
     try:
-        with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
-            cur.execute(
-                """
-                SELECT market_cap_live, session, market_cap_reason
-                FROM instrument_valuation
-                WHERE instrument_id = %(iid)s
-                """,
-                {"iid": instrument_id},
-            )
-            row = cur.fetchone()
+        # A nested transaction is a savepoint when the request already owns a
+        # transaction. It rolls a failed view read back before the caller
+        # continues to assemble the rest of the summary.
+        with conn.transaction():
+            with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT market_cap_live, session, market_cap_reason
+                    FROM instrument_valuation
+                    WHERE instrument_id = %(iid)s
+                    """,
+                    {"iid": instrument_id},
+                )
+                row = cur.fetchone()
     except psycopg.Error:
         logger.warning(
             "_fetch_valuation_market_cap: DB query failed for instrument_id=%d",
             instrument_id,
             exc_info=True,
         )
-        return None
+        return ValuationMarketCap(value=None, session=None, reason="valuation_query_failed")
     if row is None:
         return None
     return ValuationMarketCap(
@@ -4277,22 +4281,35 @@ def get_instrument_summary(
     # Curated multi-class issuers are intentionally outside #3850: their total
     # company cap still needs the established per-class resolution, never a
     # combined-share product for the viewed class.
-    identity_update: dict[str, Decimal | date | str | None] = {}
-    if valuation_market_cap is not None:
-        identity_update["market_cap"] = valuation_market_cap.value
-        identity_update["market_cap_as_of"] = valuation_market_cap.session
-        identity_update["market_cap_reason"] = valuation_market_cap.reason
-        if valuation_market_cap.reason == "dual_class":
-            try:
-                from app.services.xbrl_derived_stats import resolve_market_cap_basis
+    if valuation_market_cap is None:
+        valuation_market_cap = ValuationMarketCap(
+            value=None,
+            session=None,
+            reason="no_valuation_row" if use_local_sec else "no_sec_cik",
+        )
+    identity_update: dict[str, Decimal | date | str | None] = {
+        "market_cap": valuation_market_cap.value,
+        "market_cap_as_of": valuation_market_cap.session,
+        "market_cap_reason": valuation_market_cap.reason,
+    }
+    if use_local_sec:
+        try:
+            from app.services.xbrl_derived_stats import resolve_market_cap_basis
 
-                cap_resolution = resolve_market_cap_basis(conn, instrument_id=instrument_id_int)
-                if cap_resolution.basis == "total_company" and cap_resolution.total is not None:
-                    identity_update["market_cap"] = cap_resolution.total.value
-                    identity_update["market_cap_reason"] = None
-                    identity_update["class_market_value"] = cap_resolution.class_market_value
-            except Exception:
-                logger.warning("resolve_market_cap_basis failed", exc_info=True)
+            cap_resolution = resolve_market_cap_basis(conn, instrument_id=instrument_id_int)
+            # The per-class figure is a separate display stat. Keep it even
+            # when the valuation view owns a valid PIT cap for the issuer.
+            if cap_resolution.class_market_value is not None:
+                identity_update["class_market_value"] = cap_resolution.class_market_value
+            if (
+                valuation_market_cap.reason == "dual_class"
+                and cap_resolution.basis == "total_company"
+                and cap_resolution.total is not None
+            ):
+                identity_update["market_cap"] = cap_resolution.total.value
+                identity_update["market_cap_reason"] = None
+        except Exception:
+            logger.warning("resolve_market_cap_basis failed", exc_info=True)
     if identity_update:
         identity = identity.model_copy(update=identity_update)
 
