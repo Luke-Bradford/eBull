@@ -15,7 +15,11 @@ Usage::
     PYTHONPATH=. uv run python scripts/build_3360_pit_fundamentals.py \\
         --companyfacts ~/Library/Application\\ Support/eBull/sec/bulk/companyfacts.zip \\
         --submissions ~/Library/Application\\ Support/eBull/sec/bulk/submissions.zip \\
+        --clock <clock.json from scripts/export_3870_pit_clock.py> \\
         --out <new bundle directory>
+
+``--clock`` (#3870) is the header-verified acceptance snapshot; with it the bundle ignores ``submissions.zip``
+``acceptanceDateTime`` (``docs/research/2026-12-03-3870-pit-bundle-clock.md``).
 """
 
 from __future__ import annotations
@@ -37,6 +41,9 @@ from typing import Any
 
 from app.services.pit_fundamentals import (
     MANIFEST_FILENAME,
+    CLOCK_FILENAME,
+    CLOCK_HEADER,
+    CLOCK_SUBMISSIONS_JSON,
     MANIFEST_SCHEMA,
     SHARDS_DIRNAME,
     Outcome,
@@ -50,6 +57,7 @@ from app.services.pit_fundamentals import (
     load_shard,
     parse_submissions,
     policy_sha256,
+    read_clock_snapshot,
 )
 from scripts.build_2900_pit_bundle import _write_exclusive
 
@@ -72,7 +80,7 @@ def _unique_names(archive: zipfile.ZipFile, label: str) -> set[str]:
     return set(names)
 
 
-def build(companyfacts: Path, submissions: Path, out: Path) -> dict[str, Any]:
+def build(companyfacts: Path, submissions: Path, out: Path, clock: Path | None = None) -> dict[str, Any]:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.mkdir()  # exclusive: an existing bundle directory is refused, never resumed
     try:
@@ -82,11 +90,15 @@ def build(companyfacts: Path, submissions: Path, out: Path) -> dict[str, Any]:
             "companyfacts": _snapshot(companyfacts, inputs / "companyfacts.zip"),
             "submissions": _snapshot(submissions, inputs / "submissions.zip"),
         }
+        snapshot: dict[str, str] | None = None
+        if clock is not None:
+            input_sha["clock"] = _snapshot(clock, inputs / CLOCK_FILENAME)
+            snapshot = read_clock_snapshot((inputs / CLOCK_FILENAME).read_bytes())
         with (
             zipfile.ZipFile(inputs / "companyfacts.zip") as facts_zip,
             zipfile.ZipFile(inputs / "submissions.zip") as subs_zip,
         ):
-            return _build(facts_zip, subs_zip, out, input_sha)
+            return _build(facts_zip, subs_zip, out, input_sha, snapshot)
     except BaseException:
         # A crashed build is deleted, never resumed. ``out`` was created by the exclusive
         # mkdir above, so it holds nothing but this build's own partial output.
@@ -95,7 +107,11 @@ def build(companyfacts: Path, submissions: Path, out: Path) -> dict[str, Any]:
 
 
 def _build(
-    facts_zip: zipfile.ZipFile, subs_zip: zipfile.ZipFile, out: Path, input_sha: dict[str, str]
+    facts_zip: zipfile.ZipFile,
+    subs_zip: zipfile.ZipFile,
+    out: Path,
+    input_sha: dict[str, str],
+    snapshot: dict[str, str] | None,
 ) -> dict[str, Any]:
     fact_names = _unique_names(facts_zip, "companyfacts")
     sub_names = _unique_names(subs_zip, "submissions")
@@ -107,6 +123,7 @@ def _build(
     max_fact: str | None = None
     max_sub: str | None = None
     ignored_members = 0
+    clock_counts: Counter[str] = Counter()
 
     def read_page(name: str) -> object | None:
         return json.loads(subs_zip.read(name)) if name in sub_names else None
@@ -126,7 +143,7 @@ def _build(
         elif name not in sub_names:
             index = "no_submissions_entry"
         else:
-            index = parse_submissions(cik10, json.loads(subs_zip.read(name)), read_page)
+            index = parse_submissions(cik10, json.loads(subs_zip.read(name)), read_page, snapshot)
         if isinstance(index, str):
             failures.append({"cik": cik10, "reason": index})
             if isinstance(payload, dict):
@@ -139,6 +156,7 @@ def _build(
         for key, count in count_raw_rows(payload).items():
             ledger[(key, "raw")] += count
         built = build_shard(cik10, payload, index)
+        clock_counts.update(f.clock for f in index.filings.values() if f.acceptance is not None)
         ledger.update(built.ledger)
         label_variants.update(built.form_label_variants)
         missing = sum(n for (_, outcome), n in built.ledger.items() if outcome == Outcome.NO_ACCEPTANCE)
@@ -169,6 +187,16 @@ def _build(
         "schema": MANIFEST_SCHEMA,
         "policy": policy_sha256(),
         "input_sha256": input_sha,
+        "clock": (
+            {"mode": CLOCK_SUBMISSIONS_JSON}
+            if snapshot is None
+            else {
+                "mode": "header_snapshot",
+                "snapshot_rows": len(snapshot),
+                "header_accessions": clock_counts[CLOCK_HEADER],
+                "fallback_accessions": sum(n for source, n in clock_counts.items() if source != CLOCK_HEADER),
+            }
+        ),
         "supported_through": min(acceptance_ny_date(max_fact), acceptance_ny_date(max_sub)).isoformat(),
         "snapshot_integrity_failures": failures,
         "shards": shards,
@@ -204,11 +232,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--companyfacts", type=Path, required=True)
     parser.add_argument("--submissions", type=Path, required=True)
+    parser.add_argument("--clock", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     # The chokepoint WARNs once per out-of-window row; every one is counted in the ledger.
     logging.getLogger("app.providers.implementations.sec_fundamentals").setLevel(logging.ERROR)
-    manifest = build(args.companyfacts, args.submissions, args.out)
+    manifest = build(args.companyfacts, args.submissions, args.out, args.clock)
     with (args.out / MANIFEST_FILENAME).open("rb") as handle:
         manifest_sha = hashlib.file_digest(handle, "sha256").hexdigest()
     sizes = sorted((args.out / entry["path"]).stat().st_size for entry in manifest["shards"])

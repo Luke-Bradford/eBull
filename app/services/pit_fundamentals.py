@@ -31,7 +31,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -46,10 +46,21 @@ from app.providers.implementations.sec_fundamentals import (
 )
 from app.services.r6_pit_bundle import read_verified_document
 
-SHARD_SCHEMA: Final = "pit-fundamentals-shard-v1"
+SHARD_SCHEMA: Final = "pit-fundamentals-shard-v2"
 MANIFEST_SCHEMA: Final = "pit-fundamentals-manifest-v1"
 MANIFEST_FILENAME: Final = "manifest.json"
 SHARDS_DIRNAME: Final = "shards"
+
+#: #3870. The bundle clock. ``submissions.zip`` ``acceptanceDateTime`` moves ±4/5 h between captures of one filing
+#: (#3714), so a bundle built with a snapshot ignores it: an accession's clock is the header-verified
+#: ``sec_filing_manifest.accepted_at`` carried in a versioned snapshot, else the end of the New York day of its
+#: ``filingDate`` (``filing_date_clock``). Without a snapshot the legacy clock is kept and labelled.
+CLOCK_SCHEMA: Final = "pit-clock-snapshot-v1"
+CLOCK_FILENAME: Final = "clock.json"
+CLOCK_SUBMISSIONS_JSON: Final = "submissions_json"
+CLOCK_HEADER: Final = "header"
+CLOCK_FILING_DATE: Final = "filing_date"
+CLOCK_SOURCES: Final = frozenset({CLOCK_SUBMISSIONS_JSON, CLOCK_HEADER, CLOCK_FILING_DATE})
 
 #: Rule 1. Storing a concept asserts nothing about its economic scope. #3609 step 1 added the nine
 #: concepts its JKP mapping needs (``Liabilities`` through the three preferred-stock values), then
@@ -212,6 +223,43 @@ def acceptance_ny_date(acceptance: str) -> date:
     return datetime.fromisoformat(acceptance).astimezone(NEW_YORK).date()
 
 
+#: Last instant of a New York day; the fallback clock for a filing known only by its ``filingDate``.
+_END_OF_DAY: Final = time(23, 59, 59, 999000)
+
+
+def filing_date_clock(raw: object) -> str | None:
+    """Conservative fallback clock (#3870): the last millisecond of the New York ``filingDate``, or None.
+
+    EDGAR's filing date is the acceptance date, or the next business day for a filing accepted after 17:30 New York
+    time, so the true acceptance NY date is never later than ``filingDate``. Reading the filing as accepted at the end
+    of that day can therefore only make it public later than it was, never earlier.
+    """
+    if not isinstance(raw, str) or len(raw) != 10:
+        return None
+    try:
+        day = date.fromisoformat(raw)
+    except ValueError:
+        return None
+    return normalise_acceptance(datetime.combine(day, _END_OF_DAY, tzinfo=NEW_YORK).isoformat())
+
+
+def clock_snapshot_bytes(acceptance: Mapping[str, str]) -> bytes:
+    """The versioned clock dataset: header-verified acceptance (canonical UTC) per accession."""
+    return canonical_json({"schema": CLOCK_SCHEMA, "acceptance": dict(sorted(acceptance.items()))})
+
+
+def read_clock_snapshot(data: bytes) -> dict[str, str]:
+    document = _json_object(data, label="clock snapshot")
+    acceptance = document.get("acceptance")
+    if document.get("schema") != CLOCK_SCHEMA or not isinstance(acceptance, dict):
+        raise PitFundamentalsError("clock snapshot schema mismatch")
+    rows = cast(dict[Any, Any], acceptance)
+    for accn, value in rows.items():
+        if not isinstance(accn, str) or not accn or normalise_acceptance(value) != value:
+            raise PitFundamentalsError(f"clock snapshot: non-canonical row {accn!r}")
+    return cast(dict[str, str], rows)
+
+
 def canonical_decimal(value: Decimal) -> str:
     """Rule 3: exact positional rendering from ``as_tuple()``; no context arithmetic."""
     sign, digits, exponent = value.as_tuple()
@@ -239,6 +287,7 @@ class Filing:
     accn: str
     form: str
     acceptance: str | None  # normalised; None when absent/unparseable
+    clock: str = CLOCK_SUBMISSIONS_JSON  # which source ``acceptance`` came from (#3870)
 
 
 @dataclass(frozen=True)
@@ -246,10 +295,17 @@ class SubmissionsIndex:
     filings: Mapping[str, Filing]
 
 
-def parse_submissions(cik10: str, main: object, read_page: Callable[[str], object | None]) -> SubmissionsIndex | str:
+def parse_submissions(
+    cik10: str,
+    main: object,
+    read_page: Callable[[str], object | None],
+    clock: Mapping[str, str] | None = None,
+) -> SubmissionsIndex | str:
     """Rules 2 + 5: an index of the CIK's filings, or the integrity-failure reason.
 
-    ``read_page(name)`` returns the parsed page, or None when the archive lacks it.
+    ``read_page(name)`` returns the parsed page, or None when the archive lacks it. With ``clock`` (#3870) the
+    JSON ``acceptanceDateTime`` is not read as a time: an accession takes its snapshot acceptance, else the
+    ``filing_date_clock`` of its ``filingDate``, else none.
     """
     if not isinstance(main, dict):
         return "submissions_malformed"
@@ -278,23 +334,34 @@ def parse_submissions(cik10: str, main: object, read_page: Callable[[str], objec
         if not all(isinstance(column, list) for column in columns):
             return "submissions_column_missing"
         lists = cast(list[list[Any]], columns)
+        if clock is not None:
+            filing_dates = cast(dict[str, Any], block).get("filingDate")
+            lists.append(filing_dates if isinstance(filing_dates, list) else [None] * len(lists[0]))
         if len({len(column) for column in lists}) != 1:
             return "submissions_column_length_mismatch"
-        for accn, accepted, form, items in zip(*lists, strict=True):
+        for accn, accepted, form, items, *dated in zip(*lists, strict=True):
             if not isinstance(accn, str) or not isinstance(form, str):
                 return "submissions_malformed"
-            record = (accepted, form, items)
+            record = (accepted, form, items, *dated)
             if seen.setdefault(accn, record) != record:
                 return "submissions_accession_conflict"
-    return SubmissionsIndex(
-        {
-            accn: Filing(accn, cast(str, form), normalise_acceptance(accepted))
-            for accn, (accepted, form, _) in seen.items()
-        }
-    )
+    if clock is None:
+        return SubmissionsIndex(
+            {accn: Filing(accn, cast(str, rec[1]), normalise_acceptance(rec[0])) for accn, rec in seen.items()}
+        )
+    return SubmissionsIndex({accn: _clocked(accn, cast(str, rec[1]), rec[3], clock) for accn, rec in seen.items()})
 
 
-def submissions_reader(archive: zipfile.ZipFile) -> Callable[[str], SubmissionsIndex | str]:
+def _clocked(accn: str, form: str, filing_date: object, clock: Mapping[str, str]) -> Filing:
+    header = clock.get(accn)
+    if header is not None:
+        return Filing(accn, form, header, CLOCK_HEADER)
+    return Filing(accn, form, filing_date_clock(filing_date), CLOCK_FILING_DATE)
+
+
+def submissions_reader(
+    archive: zipfile.ZipFile, clock: Mapping[str, str] | None = None
+) -> Callable[[str], SubmissionsIndex | str]:
     """A filer's parsed submissions (main file and overflow pages) from ``submissions.zip``, or the integrity-failure
     reason (rules 2 + 5; ``no_submissions_entry`` when the archive holds no file for the CIK)."""
     names = set(archive.namelist())
@@ -307,7 +374,7 @@ def submissions_reader(archive: zipfile.ZipFile) -> Callable[[str], SubmissionsI
         def read_page(page: str) -> object | None:
             return json.loads(archive.read(page)) if page in names else None
 
-        return parse_submissions(cik, json.loads(archive.read(member)), read_page)
+        return parse_submissions(cik, json.loads(archive.read(member)), read_page, clock)
 
     return index
 
@@ -455,7 +522,9 @@ def build_shard(cik10: str, payload: Mapping[str, Any], submissions: Submissions
         "cik": cik10,
         "events": event_rows,
         "rejections": rejection_rows,
-        "accessions": [{"accn": f.accn, "form": f.form, "acceptance": f.acceptance} for f in admitted],
+        "accessions": [
+            {"accn": f.accn, "form": f.form, "acceptance": f.acceptance, "clock": f.clock} for f in admitted
+        ],
     }
     accepted = [f.acceptance for a in fact_accessions if (f := submissions.filings.get(a)) is not None]
     build.max_fact_acceptance = max((a for a in accepted if a is not None), default=None)
@@ -540,6 +609,9 @@ def policy_constants() -> dict[str, Any]:
     return {
         "admitted_forms": sorted(ADMITTED_FORMS),
         "blocking": sorted(BLOCKING),
+        "clock_schema": CLOCK_SCHEMA,
+        "clock_sources": sorted(CLOCK_SOURCES),
+        "filing_date_clock": _END_OF_DAY.isoformat(),
         "form_family": dict(sorted(_FORM_FAMILY.items())),
         "concept_set": [list(pair) for pair in CONCEPT_SET],
         "manifest_schema": MANIFEST_SCHEMA,
@@ -742,6 +814,13 @@ def validate_shard(shard: Mapping[str, Any], *, cik10: str, expected_events: int
         by_accn = {a["accn"]: a["acceptance"] for a in accessions}
         if len(by_accn) != len(accessions) or any(a["form"] not in ADMITTED_FORMS for a in accessions):
             raise PitFundamentalsError(f"shard {cik10}: accession index malformed")
+        for accession in accessions:
+            if accession["clock"] not in CLOCK_SOURCES:
+                raise PitFundamentalsError(f"shard {cik10}: unknown clock source {accession['clock']!r}")
+            if accession["clock"] == CLOCK_FILING_DATE:
+                local = datetime.fromisoformat(accession["acceptance"]).astimezone(NEW_YORK)
+                if local.time() != _END_OF_DAY:
+                    raise PitFundamentalsError(f"shard {cik10}: filing-date clock is not end of day")
         for event in events:
             value = Decimal(event["value"])
             if not value.is_finite() or canonical_decimal(value) != event["value"]:
