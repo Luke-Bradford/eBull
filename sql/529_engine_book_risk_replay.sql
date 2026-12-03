@@ -9,8 +9,8 @@
 -- ADD COLUMN without a default rewrites no row, so the append-only trigger (sql/460) is not fired.
 
 ALTER TABLE engine_book_risk_snapshots
-    ADD COLUMN IF NOT EXISTS replay_2008_pct NUMERIC(14,8) CHECK (replay_2008_pct <> 'NaN'),
-    ADD COLUMN IF NOT EXISTS replay_2020_pct NUMERIC(14,8) CHECK (replay_2020_pct <> 'NaN'),
+    ADD COLUMN IF NOT EXISTS replay_2008_pct NUMERIC(18,8) CHECK (replay_2008_pct <> 'NaN'),
+    ADD COLUMN IF NOT EXISTS replay_2020_pct NUMERIC(18,8) CHECK (replay_2020_pct <> 'NaN'),
     ADD COLUMN IF NOT EXISTS replay_2008_covered_pct NUMERIC(14,8)
         CHECK (replay_2008_covered_pct <> 'NaN' AND replay_2008_covered_pct BETWEEN 0 AND 100),
     ADD COLUMN IF NOT EXISTS replay_2020_covered_pct NUMERIC(14,8)
