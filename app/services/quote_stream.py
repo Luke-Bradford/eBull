@@ -218,12 +218,14 @@ class QuoteDistribution:
 
     def _publish_payload(self, payload: str) -> None:
         with self._notifier_lock:
-            if self._notifier_conn is None:
-                self._notifier_conn = self._notifier_connection_factory()
+            conn = self._notifier_conn
+            if conn is None:
+                conn = self._notifier_connection_factory()
+                self._notifier_conn = conn
             try:
-                self._notifier_conn.execute("SELECT pg_notify(%s, %s)", (self.channel, payload))
+                conn.execute("SELECT pg_notify(%s, %s)", (self.channel, payload))
             except Exception:
-                self._notifier_conn.close()
+                conn.close()
                 self._notifier_conn = None
                 raise
 
