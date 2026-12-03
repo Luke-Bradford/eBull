@@ -102,7 +102,7 @@ def test_an_empty_book_writes_one_append_only_row(ebull_test_conn: psycopg.Conne
     conn.execute(copy_without_net, ("engine-book-risk-v2", ENGINE_BOOK_RISK_POLICY))
     with pytest.raises(psycopg.errors.CheckViolation, match="net_usd_shape"), conn.transaction():
         conn.execute(copy_without_net, ("engine-book-risk-v9", ENGINE_BOOK_RISK_POLICY))
-    # sql/528: v1-v3 rows predate the replay figures; any later policy must state all four.
+    # sql/529: v1-v3 rows predate the replay figures; any later policy must state all four.
     copy_without_replay = """
         INSERT INTO engine_book_risk_snapshots (
             session_date, policy_version, measured_at, pool_event_id, capital_usd, gross_usd, net_usd, position_count,
@@ -155,7 +155,7 @@ def test_the_read_model_shows_the_running_policy_newest_first(ebull_test_conn: p
 
     assert run_engine_book_risk_snapshot(conn, _NOW) is not None
     # No column list: positional over the table's column order. sql/481 appended stress_2008_pct after
-    # `positions`, then sql/483 net_usd, then sql/528 the four replay columns; every copied row's policy is post-v3.
+    # `positions`, then sql/483 net_usd, then sql/529 the four replay columns; every copied row's policy is post-v3.
     copy = """
         INSERT INTO engine_book_risk_snapshots
         SELECT (s.session_date + %s)::date, %s, s.measured_at, s.pool_event_id, s.capital_usd, s.gross_usd,

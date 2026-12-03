@@ -53,3 +53,10 @@ def test_an_empty_or_fully_netted_book_replays_to_zero_and_is_fully_covered() ->
         result = replay_book(P, T, weights, {}, {})
         assert result.replay_pct == Decimal("0")
         assert result.covered_pct == Decimal("100")
+
+
+def test_an_uncovered_instrument_without_a_fallback_is_refused_not_guessed() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="no fallback"):
+        replay_book(P, T, {1: Decimal("1")}, {}, {})

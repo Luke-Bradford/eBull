@@ -276,7 +276,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     Occurrence("app/services/engine_book_risk.py", 480, "load_inputs latest mark", "SINGLE_BAR"),
     Occurrence(
         "app/services/engine_book_risk_replay.py",
-        92,
+        94,
         "load_scenario_closes",
         "COMPOSED",
         ("engine_book_risk_replay",),

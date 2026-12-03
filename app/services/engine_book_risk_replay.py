@@ -72,6 +72,8 @@ def replay_book(
             r = b / a - _ONE
             covered += abs(w)
         else:
+            if i not in fallback:
+                raise ValueError(f"instrument {i} has no closes on both scenario dates and no fallback return")
             r = fallback[i]
         ret += w * r
     return ReplayResult(

@@ -43,7 +43,7 @@ from app.services.strategy_engine_capital import load_engine_capital_authority
 
 # v2 (#3612) added STRESS_2008; v1 rows carry no 2008 figure (sql/481). v3 (#3612) measures x1 shorts with
 # signed weights instead of refusing them, and stores net_usd (sql/483); spec section "v3: signed weights".
-# v4 (#3612) replays the book on each instrument's own 2008 / 2020 closes (sql/528); spec "v4: replay".
+# v4 (#3612) replays the book on each instrument's own 2008 / 2020 closes (sql/529); spec "v4: replay".
 ENGINE_BOOK_RISK_POLICY: Final = "engine-book-risk-v4"
 WINDOW_RETURNS: Final = TRADING_DAYS
 MIN_OBS: Final = MIN_RETURNS_VOL_BETA

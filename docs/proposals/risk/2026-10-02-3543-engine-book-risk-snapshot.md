@@ -219,5 +219,5 @@ each held instrument itself did between the SPY peak and trough dates of 2008 (2
   closes are used as is, so a corporate action inside the window that `price_daily` does not adjust distorts that
   instrument's return (the same limit as the 252-session window).
 - **Checks.** `replay_2008_vs_max_drawdown`, `replay_2020_vs_max_drawdown`: flagged when the replay < −`max_portfolio_drawdown_pct`.
-- **Persistence.** sql/528 adds `replay_2008_pct`, `replay_2020_pct`, `replay_2008_covered_pct`, `replay_2020_covered_pct`
+- **Persistence.** sql/529 adds `replay_2008_pct`, `replay_2020_pct`, `replay_2008_covered_pct`, `replay_2020_covered_pct`
   (percent units, 8 dp); NULL only on v1–v3 rows, required on any later policy. The status API and the panel do not yet show them.
