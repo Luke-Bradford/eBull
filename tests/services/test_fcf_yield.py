@@ -9,7 +9,15 @@ from decimal import Decimal
 
 import pytest
 
-from app.services.fcf_yield import fcf_yield_pct
+from app.services.fcf_yield import _ANNUAL_SQL, _QUARTERLY_SQL, fcf_yield_pct
+
+
+def test_fcf_yield_retains_period_end_close_and_count_basis() -> None:
+    """#3904: the historical series is not a live-PIT-cap reader."""
+    assert "q.shares_outstanding" in _QUARTERLY_SQL
+    assert "price_date <= q.period_end_date" in _QUARTERLY_SQL
+    assert "fp.shares_outstanding" in _ANNUAL_SQL
+    assert "price_date <= fp.period_end_date" in _ANNUAL_SQL
 
 
 @pytest.mark.parametrize(

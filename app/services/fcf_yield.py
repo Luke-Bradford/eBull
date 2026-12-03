@@ -24,6 +24,10 @@ Single-class, currency-coherent issuers get the per-period TTM yield:
 ``fcf_ttm = SUM(operating_cf) − ABS(SUM(capex))`` over 4 consecutive normalized
 quarters (mirrors ``financial_periods_ttm`` sql/032:209 + the ABS(SUM) form at
 sql/080:78), divided by ``period_end_shares × period_end_close``.
+
+This is historical evidence, so it deliberately retains that period-end count
+and close-at-or-before-period-end basis. It must not use #3850's live PIT cap,
+whose session coverage is not a historical reconstruction contract (#3904).
 """
 
 from __future__ import annotations
