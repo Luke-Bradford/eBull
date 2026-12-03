@@ -10,6 +10,8 @@ key is never returned or audited in the clear.
 
 from __future__ import annotations
 
+from typing import Any
+
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
@@ -55,10 +57,10 @@ def _changed_by(request: Request) -> str:
 def put_sec_user_agent(
     body: SecUserAgentRequest,
     request: Request,
-    conn: psycopg.Connection[object] = Depends(get_conn),
+    conn: psycopg.Connection[Any] = Depends(get_conn),
 ) -> SecUserAgentResponse:
     try:
-        set_sec_email(conn, body.email, changed_by=_changed_by(request))  # type: ignore[arg-type]
+        set_sec_email(conn, body.email, changed_by=_changed_by(request))
     except InvalidSecEmail as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -72,7 +74,7 @@ def put_sec_user_agent(
 def put_openfigi_key(
     body: OpenFigiKeyRequest,
     request: Request,
-    conn: psycopg.Connection[object] = Depends(get_conn),
+    conn: psycopg.Connection[Any] = Depends(get_conn),
 ) -> OpenFigiKeyResponse:
-    present = set_openfigi_key(conn, body.api_key, changed_by=_changed_by(request))  # type: ignore[arg-type]
+    present = set_openfigi_key(conn, body.api_key, changed_by=_changed_by(request))
     return OpenFigiKeyResponse(openfigi_key_present=present)

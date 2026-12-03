@@ -29,6 +29,7 @@ def _restore_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         "a@EXAMPLE.net",
         "nobody@localhost",
         "a@b.invalid",
+        "foo@bar.example.com",
         "",
         "   ",
         "no-at-sign",
@@ -46,6 +47,10 @@ def test_validate_accepts_real_email_and_strips() -> None:
 
 def test_build_user_agent_wraps_email() -> None:
     assert ei.build_sec_user_agent("jane@gmail.com") == "eBull jane@gmail.com"
+
+
+def test_reserved_subdomain_ua_is_not_real() -> None:
+    assert ei.is_real_sec_user_agent("eBull foo@bar.example.com") is False
 
 
 def test_default_placeholder_ua_is_not_real() -> None:

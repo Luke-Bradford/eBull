@@ -61,7 +61,11 @@ class SecUserAgentNotConfigured(RuntimeError):
 
 def _is_placeholder_domain(domain: str) -> bool:
     d = domain.lower()
-    return d in _PLACEHOLDER_DOMAINS or d.rsplit(".", 1)[-1] in _PLACEHOLDER_TLDS
+    return (
+        d in _PLACEHOLDER_DOMAINS
+        or d.rsplit(".", 1)[-1] in _PLACEHOLDER_TLDS
+        or any(d.endswith("." + reserved) for reserved in _PLACEHOLDER_DOMAINS)
+    )
 
 
 def validate_sec_email(raw: str) -> str:
