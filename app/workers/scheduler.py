@@ -4105,7 +4105,7 @@ def nightly_universe_sync() -> None:
 
 def daily_delistings_sync() -> None:
     """Daily thin delistings pass (#287). Thin wrapper over ``sync_delistings``."""
-    from app.services.delistings import sync_delistings
+    from app.services.delistings import DelistingsSanityError, sync_delistings
 
     creds = _load_etoro_credentials("daily_delistings_sync")
     if creds is None:
@@ -4118,8 +4118,13 @@ def daily_delistings_sync() -> None:
             EtoroMarketDataProvider(api_key=api_key, user_key=user_key, env=settings.etoro_env) as provider,
             connect_job() as conn,
         ):
-            with conn.transaction():
-                summary = sync_delistings(provider, conn)
+            try:
+                with conn.transaction():
+                    summary = sync_delistings(provider, conn)
+            except DelistingsSanityError:
+                # The message carries reported vs tradable counts; log before the job_run fails.
+                logger.exception("daily_delistings_sync: provider delisted list refused as implausible")
+                raise
         tracker.row_count = summary.deactivated
         tracker.note = f"reported={summary.reported} deactivated={summary.deactivated}"
 

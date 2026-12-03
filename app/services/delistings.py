@@ -48,7 +48,12 @@ def sync_delistings(
 
     row = conn.execute("SELECT count(*) FROM instruments WHERE is_tradable").fetchone()
     tradable = int(row[0]) if row else 0
-    if len(ids) > tradable * max_fraction:
+    if tradable == 0:
+        logger.warning("Delistings sync: no tradable instruments locally; ignoring %d reported ids", len(ids))
+        return DelistingsSummary(reported=len(ids), deactivated=0)
+    # At least one id is always allowed, so a single real delisting on a small
+    # universe is not rejected; only a list far beyond the fraction is.
+    if len(ids) > max(1.0, tradable * max_fraction):
         raise DelistingsSanityError(
             f"provider reported {len(ids)} delisted instruments against {tradable} tradable "
             f"(limit {max_fraction:.0%}); refusing to write"

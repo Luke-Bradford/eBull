@@ -154,6 +154,23 @@ class TestSyncDelistings:
         assert sync_delistings(_FakeProvider([]), conn).deactivated == 0
         assert _tradable(conn, 9_287_201)
 
+    def test_empty_local_universe_is_a_logged_noop(
+        self,
+        ebull_test_conn: psycopg.Connection[tuple[Any, ...]],  # noqa: F811
+    ) -> None:
+        summary = sync_delistings(_FakeProvider([9_287_999]), ebull_test_conn)
+        assert (summary.reported, summary.deactivated) == (1, 0)
+
+    def test_single_real_delisting_on_a_small_universe_is_applied(
+        self,
+        ebull_test_conn: psycopg.Connection[tuple[Any, ...]],  # noqa: F811
+    ) -> None:
+        conn = ebull_test_conn
+        for iid in (9_287_401, 9_287_402, 9_287_403):
+            _seed(conn, iid)
+        assert sync_delistings(_FakeProvider([9_287_401]), conn).deactivated == 1
+        assert not _tradable(conn, 9_287_401)
+
     def test_refuses_implausibly_large_result_and_writes_nothing(
         self,
         ebull_test_conn: psycopg.Connection[tuple[Any, ...]],  # noqa: F811
