@@ -177,8 +177,8 @@ Lane membership we call, per lane:
   `GET /api/v1/trading/info/demo/close-orders/{orderId}`,
   `GET /api/v1/trading/info/demo/orders/{orderId}`.
 - **E** — `GET /api/v1/trading/info/demo/pnl`, `GET /api/v1/trading/info/demo/portfolio`.
-- **F** — seven normalised templates in `etoro.py` (eight call expressions: the daily and
-  intraday candle helpers share one template), plus two unthrottled debug probes.
+- **F** — seven normalised templates in `etoro.py` (nine call expressions: the daily and
+  intraday candle helpers share one template, as do the broad snapshot and the delisted-ids pass on `/search`), plus two unthrottled debug probes.
 - **G** — `PATCH /api/v2/trading/demo/positions/{positionId}`,
   `GET /api/v1/trading/info/trade/demo/history`, `GET /api/v1/me`.
 

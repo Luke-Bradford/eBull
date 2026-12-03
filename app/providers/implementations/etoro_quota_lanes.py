@@ -404,11 +404,21 @@ CALL_SITES: tuple[CallSite, ...] = (
         "G_default_shared",
         60,
     ),
-    # --- lane F: market data (7 templates, 8 call expressions) --------------
+    # --- lane F: market data (7 templates, 9 call expressions) --------------
     CallSite(
         _MARKET, "get_tradable_instruments", "_http", "GET", "/api/v1/market-data/instruments", "F_market_data", 60
     ),
-    CallSite(_MARKET, "get_broad_market_snapshot", "_http", "GET", "/api/v1/market-data/search", "F_market_data", 60),
+    # get_broad_market_snapshot and get_delisted_instrument_ids (#287) are two call
+    # expressions on ONE template (/search).
+    CallSite(
+        _MARKET,
+        "get_broad_market_snapshot / get_delisted_instrument_ids",
+        "_http",
+        "GET",
+        "/api/v1/market-data/search",
+        "F_market_data",
+        60,
+    ),
     CallSite(
         _MARKET, "get_instrument_types", "_http", "GET", "/api/v1/market-data/instrument-types", "F_market_data", 60
     ),
@@ -417,7 +427,7 @@ CALL_SITES: tuple[CallSite, ...] = (
     ),
     CallSite(_MARKET, "get_exchanges", "_http", "GET", "/api/v1/market-data/exchanges", "F_market_data", 60),
     # get_daily_candles and get_intraday_candles are two call expressions on ONE
-    # template — this is why EXPRESSION_COUNTS is 8 while lane F has 7 entries.
+    # template — this is why EXPRESSION_COUNTS is 9 while lane F has 7 entries.
     CallSite(
         _MARKET,
         "get_daily_candles / get_intraday_candles",
@@ -478,7 +488,7 @@ EXPRESSION_COUNTS: dict[tuple[str, str], int] = {
     # how many REQUESTS one logical call issues.  That is the whole reason the
     # endpoint has its own client.
     (_BROKER, "_http_history"): 1,
-    (_MARKET, "_http"): 8,
+    (_MARKET, "_http"): 9,
     (_SOCIAL, "_http_rankings"): 1,
     (_SOCIAL, "_http_live"): 1,
     # get_rates + get_closing_prices: two call expressions on one lane-F client (#3740), not a weight.
