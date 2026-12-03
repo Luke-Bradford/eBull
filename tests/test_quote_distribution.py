@@ -79,6 +79,42 @@ class TestQuoteDistribution:
 
         assert add_instruments.await_count == 2
         remove_instruments.assert_awaited_once_with([123])
+        assert distribution._remote_topic_refs == {"worker-b": {123: 1}}
+
+    async def test_ignored_subscription_does_not_allocate_remote_origin_refs(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        payload = json.dumps(
+            {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [123]}
+        )
+
+        await distribution.deliver_subscription(payload)
+
+        assert distribution._remote_topic_refs == {}
+
+    async def test_resync_replays_a_remote_workers_active_topics_to_the_new_holder(self) -> None:
+        notifier = MagicMock()
+        remote_bus = QuoteBus()
+        remote = QuoteDistribution(
+            remote_bus,
+            connection_factory=MagicMock(),
+            notifier_connection_factory=MagicMock(return_value=notifier),
+        )
+        holder = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        holder.set_subscription_handler(add_instruments, AsyncMock())
+
+        await remote.add_instruments([123])
+        notifier.execute.reset_mock()
+
+        await remote.deliver_resync(json.dumps({"kind": "resync", "origin": "new-holder"}))
+
+        replay_payload = notifier.execute.call_args.args[1][1]
+        await holder.deliver_subscription(replay_payload)
+        add_instruments.assert_awaited_once_with([123])
+
+        async with remote_bus.subscribe(frozenset({123})) as queue:
+            assert remote.deliver(holder.encode(_update())) is True
+            assert queue.get_nowait() == _update()
 
     def test_non_object_notification_is_ignored(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())

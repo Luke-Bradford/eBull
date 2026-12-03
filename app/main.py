@@ -109,6 +109,25 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
+async def _stop_ws_distribution_resources(
+    ws_subscriber: EtoroWebSocketSubscriber | None,
+    quote_distribution: QuoteDistribution,
+    ws_lock: WsSubscriberLock,
+) -> None:
+    """Stop the WS-holder resources in dependency order during lifespan teardown."""
+    try:
+        if ws_subscriber is not None:
+            try:
+                await asyncio.wait_for(ws_subscriber.stop(), timeout=35.0)
+            except TimeoutError:
+                logger.warning("EtoroWebSocketSubscriber.stop exceeded 35s — proceeding with teardown")
+            except Exception:
+                logger.exception("EtoroWebSocketSubscriber.stop failed")
+    finally:
+        quote_distribution.stop_listener()
+        await asyncio.to_thread(ws_lock.close)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # #3119 — FIRST, before migrations or any other startup work. The 2026-09-16
@@ -473,6 +492,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                             candidate.add_instruments,
                             candidate.remove_instruments,
                         )
+                        await asyncio.to_thread(quote_distribution.publish_resync)
                         app.state.etoro_ws = candidate
                         logger.info("eToro WS subscriber lock acquired after failover")
                         return
@@ -490,18 +510,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # would receive heartbeats forever because no worker requested their topics.
     app.state.etoro_ws = ws_subscriber or quote_distribution
 
-    # Listener startup is isolated so a partially-started listener is cleaned
-    # up before this lifespan can fail its startup path. Its normal shutdown
-    # stays below the direct ``yield`` with the other owned resources.
-    listener_started = False
+    # The listener must be active before the resync announcement so every
+    # non-holder can replay the topics its live SSE clients still need.
     try:
         quote_distribution.start_listener()
-        listener_started = True
+        if ws_subscriber is not None:
+            await asyncio.to_thread(quote_distribution.publish_resync)
+        yield
     finally:
-        if not listener_started:
-            quote_distribution.stop_listener()
-
-    yield
+        ws_lock_retry_stop.set()
+        if ws_lock_retry_task is not None:
+            ws_lock_retry_task.cancel()
+            await asyncio.gather(ws_lock_retry_task, return_exceptions=True)
+        await _stop_ws_distribution_resources(ws_subscriber, quote_distribution, ws_lock)
 
     # #3119 — settle the background sidecar write. It is normally finished long
     # before shutdown, but a slow git leaves a pending task at exit, which
@@ -533,28 +554,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             raise
         except Exception:
             logger.warning("served_build: sidecar write failed", exc_info=True)
-
-    ws_lock_retry_stop.set()
-    if ws_lock_retry_task is not None:
-        ws_lock_retry_task.cancel()
-        await asyncio.gather(ws_lock_retry_task, return_exceptions=True)
-
-    if ws_subscriber is not None:
-        try:
-            # Bound the WS stop. ``EtoroWebSocketSubscriber.stop()``
-            # already has internal 30s caps on its reconcile-thread
-            # wait, but a stuck WS task cancel (rare but observed
-            # during watcher-driven reload races) would otherwise
-            # block the lifespan teardown indefinitely. 35s gives the
-            # internal 30s wait headroom + a 5s outer envelope.
-            await asyncio.wait_for(ws_subscriber.stop(), timeout=35.0)
-        except TimeoutError:
-            logger.warning("EtoroWebSocketSubscriber.stop exceeded 35s — proceeding with teardown")
-        except Exception:
-            logger.exception("EtoroWebSocketSubscriber.stop failed")
-
-    quote_distribution.stop_listener()
-    await asyncio.to_thread(ws_lock.close)
 
     # Stop the credential-health listener before closing the pool so
     # the inner LISTEN loop's connection close doesn't race a pool

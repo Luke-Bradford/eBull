@@ -154,6 +154,7 @@ class QuoteDistribution:
         self._origin_id = str(uuid.uuid4())
         self._add_instruments: Callable[[list[int]], Awaitable[None]] | None = None
         self._remove_instruments: Callable[[list[int]], Awaitable[None]] | None = None
+        self._local_topic_refs: dict[int, int] = {}
         self._remote_topic_refs: dict[str, dict[int, int]] = {}
         self._subscription_tasks: set[asyncio.Task[None]] = set()
         self._notifier_conn: Any | None = None
@@ -231,11 +232,45 @@ class QuoteDistribution:
 
     async def add_instruments(self, instrument_ids: list[int]) -> None:
         """Forward an SSE stream's subscription to the remote WS holder."""
+        for instrument_id in instrument_ids:
+            self._local_topic_refs[instrument_id] = self._local_topic_refs.get(instrument_id, 0) + 1
         await asyncio.to_thread(self._publish_payload, self.encode_subscription("subscribe", instrument_ids))
 
     async def remove_instruments(self, instrument_ids: list[int]) -> None:
         """Forward an SSE stream's unsubscription to the remote WS holder."""
-        await asyncio.to_thread(self._publish_payload, self.encode_subscription("unsubscribe", instrument_ids))
+        removable_ids: list[int] = []
+        for instrument_id in instrument_ids:
+            ref_count = self._local_topic_refs.get(instrument_id, 0)
+            if ref_count <= 0:
+                continue
+            removable_ids.append(instrument_id)
+            if ref_count == 1:
+                del self._local_topic_refs[instrument_id]
+            else:
+                self._local_topic_refs[instrument_id] = ref_count - 1
+        if removable_ids:
+            await asyncio.to_thread(self._publish_payload, self.encode_subscription("unsubscribe", removable_ids))
+
+    def publish_resync(self) -> None:
+        """Ask every non-holder worker to replay its active SSE topics."""
+        self._publish_payload(json.dumps({"kind": "resync", "origin": self._origin_id}, separators=(",", ":")))
+
+    async def deliver_resync(self, payload: str) -> None:
+        """Replay this worker's active topics after a new holder announces itself."""
+        try:
+            body = json.loads(payload)
+            if not isinstance(body, dict) or body.get("kind") != "resync":
+                return
+            origin = body.get("origin")
+            if not isinstance(origin, str) or origin == self._origin_id:
+                return
+        except TypeError, json.JSONDecodeError:
+            return
+        instrument_ids = [
+            instrument_id for instrument_id, ref_count in self._local_topic_refs.items() for _ in range(ref_count)
+        ]
+        if instrument_ids:
+            await asyncio.to_thread(self._publish_payload, self.encode_subscription("subscribe", instrument_ids))
 
     def set_subscription_handler(
         self,
@@ -268,12 +303,15 @@ class QuoteDistribution:
         except TypeError, ValueError, KeyError, json.JSONDecodeError:
             logger.warning("quote distribution ignored malformed subscription notification")
             return
-        origin_refs = self._remote_topic_refs.setdefault(origin, {})
         if operation == "subscribe" and self._add_instruments is not None:
+            origin_refs = self._remote_topic_refs.setdefault(origin, {})
             for instrument_id in instrument_ids:
                 origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
             await self._add_instruments(instrument_ids)
         elif operation == "unsubscribe" and self._remove_instruments is not None:
+            origin_refs = self._remote_topic_refs.get(origin)
+            if origin_refs is None:
+                return
             removable_ids: list[int] = []
             for instrument_id in instrument_ids:
                 ref_count = origin_refs.get(instrument_id, 0)
@@ -290,7 +328,12 @@ class QuoteDistribution:
                 await self._remove_instruments(removable_ids)
 
     def _schedule_subscription_delivery(self, payload: str) -> None:
-        task = asyncio.create_task(self.deliver_subscription(payload))
+        self._track_delivery_task(asyncio.create_task(self.deliver_subscription(payload)))
+
+    def _schedule_resync_delivery(self, payload: str) -> None:
+        self._track_delivery_task(asyncio.create_task(self.deliver_resync(payload)))
+
+    def _track_delivery_task(self, task: asyncio.Task[None]) -> None:
         self._subscription_tasks.add(task)
         task.add_done_callback(self._log_subscription_task_result)
 
@@ -344,6 +387,8 @@ class QuoteDistribution:
                                 self._loop.call_soon_threadsafe(self.deliver, notify.payload)
                             elif kind == "subscription":
                                 self._loop.call_soon_threadsafe(self._schedule_subscription_delivery, notify.payload)
+                            elif kind == "resync":
+                                self._loop.call_soon_threadsafe(self._schedule_resync_delivery, notify.payload)
                 finally:
                     conn.close()
             except Exception:

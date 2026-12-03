@@ -398,12 +398,19 @@ def test_every_background_task_in_lifespan_has_a_shutdown_side() -> None:
     catches nothing the next time.
     """
     body = _lifespan_body()
+    yield_guard_index, yield_guard = next(
+        (index, statement)
+        for index, statement in enumerate(body)
+        if isinstance(statement, ast.Try)
+        and any(isinstance(item, ast.Expr) and isinstance(item.value, ast.Yield) for item in statement.body)
+    )
     yield_index = next(
         index
-        for index, statement in enumerate(body)
+        for index, statement in enumerate(yield_guard.body)
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Yield)
     )
-    startup, shutdown = body[:yield_index], body[yield_index + 1 :]
+    startup = body[:yield_guard_index] + yield_guard.body[:yield_index]
+    shutdown = yield_guard.finalbody + body[yield_guard_index + 1 :]
 
     def _attrs(statements: list[ast.stmt]) -> set[str]:
         module = ast.Module(body=statements, type_ignores=[])
@@ -426,12 +433,13 @@ def test_cancelled_error_is_re_raised_on_the_teardown_path() -> None:
     propagating through the generator, which is the shape #3119 is about.
     """
     body = _lifespan_body()
-    yield_index = next(
-        index
+    yield_guard_index, yield_guard = next(
+        (index, statement)
         for index, statement in enumerate(body)
-        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Yield)
+        if isinstance(statement, ast.Try)
+        and any(isinstance(item, ast.Expr) and isinstance(item.value, ast.Yield) for item in statement.body)
     )
-    shutdown = ast.Module(body=body[yield_index + 1 :], type_ignores=[])
+    shutdown = ast.Module(body=yield_guard.finalbody + body[yield_guard_index + 1 :], type_ignores=[])
 
     handlers = [
         handler
