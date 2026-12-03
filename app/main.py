@@ -490,14 +490,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # would receive heartbeats forever because no worker requested their topics.
     app.state.etoro_ws = ws_subscriber or quote_distribution
 
-    # Starting the dedicated listener immediately before yielding means all
-    # fallible startup is complete first. The finally guarantees that a
-    # lifespan cancellation cannot leave its thread/connection behind.
+    # Listener startup is isolated so a partially-started listener is cleaned
+    # up before this lifespan can fail its startup path. Its normal shutdown
+    # stays below the direct ``yield`` with the other owned resources.
+    listener_started = False
     try:
         quote_distribution.start_listener()
-        yield
+        listener_started = True
     finally:
-        quote_distribution.stop_listener()
+        if not listener_started:
+            quote_distribution.stop_listener()
+
+    yield
 
     # #3119 — settle the background sidecar write. It is normally finished long
     # before shutdown, but a slow git leaves a pending task at exit, which
@@ -533,10 +537,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     ws_lock_retry_stop.set()
     if ws_lock_retry_task is not None:
         ws_lock_retry_task.cancel()
-        try:
-            await ws_lock_retry_task
-        except asyncio.CancelledError:
-            pass
+        await asyncio.gather(ws_lock_retry_task, return_exceptions=True)
 
     if ws_subscriber is not None:
         try:
@@ -552,6 +553,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.exception("EtoroWebSocketSubscriber.stop failed")
 
+    quote_distribution.stop_listener()
     await asyncio.to_thread(ws_lock.close)
 
     # Stop the credential-health listener before closing the pool so
