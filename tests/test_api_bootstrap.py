@@ -24,6 +24,14 @@ def client() -> TestClient:
 
 
 @pytest.fixture(autouse=True)
+def real_sec_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1280 — POST /run refuses the placeholder SEC contact email; these tests are not about that."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "sec_user_agent", "eBull jane@gmail.com")
+
+
+@pytest.fixture(autouse=True)
 def cleanup() -> Iterator[None]:
     yield
     from app.db import get_conn

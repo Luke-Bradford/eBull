@@ -36,6 +36,8 @@ import { useSession } from "@/lib/session";
 // intentionally tiny — the gate is the WHOLE point.
 const BROKER_FREE_PATHS: readonly string[] = ["/setup/broker", "/logout"];
 
+const DATA_SOURCES_FREE_PATHS: readonly string[] = ["/setup/data-sources", "/logout"];
+
 export function RequireAuth({ children }: { children: ReactNode }): JSX.Element {
   const { status, bootstrapState } = useSession();
   const location = useLocation();
@@ -65,6 +67,18 @@ export function RequireAuth({ children }: { children: ReactNode }): JSX.Element 
     !BROKER_FREE_PATHS.some((p) => location.pathname === p || location.pathname.startsWith(p + "/"))
   ) {
     return <Navigate to="/setup/broker" replace />;
+  }
+
+  // Broker creds done but SEC contact email still the placeholder → force
+  // /setup/data-sources (#1280). Ordered after the broker gate so the wizard
+  // runs eToro → SEC email → OpenFIGI key.
+  if (
+    bootstrapState?.needs_sec_user_agent &&
+    !DATA_SOURCES_FREE_PATHS.some(
+      (p) => location.pathname === p || location.pathname.startsWith(p + "/"),
+    )
+  ) {
+    return <Navigate to="/setup/data-sources" replace />;
   }
 
   return <>{children}</>;

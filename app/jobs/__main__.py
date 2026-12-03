@@ -665,11 +665,13 @@ def _ensure_runtime_config_singleton_with_cleanup(
     the correct fail-loud signal that the operator launched jobs before
     the API ever ran migrations.
     """
+    from app.services.external_identity import apply_runtime_overrides
     from app.services.runtime_config import ensure_runtime_config_singleton
 
     try:
         with psycopg.connect(settings.database_url, autocommit=True) as guard_conn:
             ensure_runtime_config_singleton(guard_conn)
+            apply_runtime_overrides(guard_conn)  # #1280
     except BaseException:
         with contextlib.suppress(Exception):
             fence_conn.close()

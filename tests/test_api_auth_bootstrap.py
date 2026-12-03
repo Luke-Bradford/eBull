@@ -25,6 +25,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app.dependency_overrides[get_conn] = lambda: None  # type: ignore[misc]
     monkeypatch.setattr(auth_bootstrap, "operators_empty", lambda _conn: False)
     monkeypatch.setattr(auth_bootstrap, "_no_active_broker_credentials", lambda _conn: False)
+    monkeypatch.setattr(auth_bootstrap.settings, "sec_user_agent", "eBull jane@gmail.com")
     app.state.boot_state = "clean_install"
     return TestClient(app)
 
@@ -38,6 +39,7 @@ class TestBootstrapState:
             "boot_state": "clean_install",
             "needs_setup": False,
             "needs_broker_credentials": False,
+            "needs_sec_user_agent": False,
         }
 
     def test_no_store_header(self, client: TestClient) -> None:
@@ -155,3 +157,16 @@ class TestRequireMasterKey:
         resp = c.get("/gated")
         assert resp.status_code == 503
         assert resp.json()["detail"] == "master key not loaded"
+
+
+def test_needs_sec_user_agent_true_on_placeholder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1280 — the placeholder SEC contact email routes the wizard to /setup/data-sources."""
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_conn] = lambda: None  # type: ignore[misc]
+    monkeypatch.setattr(auth_bootstrap, "operators_empty", lambda _conn: False)
+    monkeypatch.setattr(auth_bootstrap, "_no_active_broker_credentials", lambda _conn: False)
+    monkeypatch.setattr(auth_bootstrap.settings, "sec_user_agent", "eBull dev@example.com")
+    app.state.boot_state = "normal"
+    body = TestClient(app).get("/auth/bootstrap-state").json()
+    assert body["needs_sec_user_agent"] is True

@@ -48,6 +48,7 @@ from app.services.bootstrap_state import (
     reset_failed_stages_for_retry,
     start_run,
 )
+from app.services.external_identity import SecUserAgentNotConfigured, assert_sec_user_agent_configured
 from app.services.process_stop import StopAlreadyPendingError
 from app.services.sync_orchestrator.dispatcher import publish_manual_job_request_with_conn
 
@@ -432,6 +433,12 @@ def run_bootstrap(
     at the ``bootstrap_orchestrator`` invoker. Returns 202 with the
     new ``run_id`` and the queue ``request_id``.
     """
+    # #1280 — SEC refuses the placeholder contact email; refuse to start a run that
+    # would hammer EDGAR with it.
+    try:
+        assert_sec_user_agent_configured()
+    except SecUserAgentNotConfigured as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.detail()) from exc
     requested_by = _identify_requestor(request)
     operator_uuid = _operator_uuid(request)
     # #1233 PR-5a — persist the operator-facing param dict on

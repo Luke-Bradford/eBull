@@ -28,7 +28,9 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
+from app.config import settings
 from app.db import get_conn
+from app.services.external_identity import is_real_sec_user_agent
 from app.services.operator_setup import operators_empty
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,9 @@ class BootstrapStateResponse(BaseModel):
     boot_state: str
     needs_setup: bool
     needs_broker_credentials: bool
+    # #1280 — True while the SEC contact email is still the placeholder; the
+    # frontend routes to /setup/data-sources until it is stored.
+    needs_sec_user_agent: bool
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +88,7 @@ def bootstrap_state(
         boot_state=state,
         needs_setup=operators_empty(conn),
         needs_broker_credentials=_no_active_broker_credentials(conn),
+        needs_sec_user_agent=not is_real_sec_user_agent(settings.sec_user_agent),
     )
 
 
