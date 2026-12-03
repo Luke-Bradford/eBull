@@ -5,6 +5,11 @@ conversion, dual-class routing, quality scoring — all over rows-as-args, no DB
 The IO wrapper (bottom of file) resolves MarketCapResolution + oracle
 membership into plain values BEFORE calling the pure functions.
 
+The P/S, P/B and EV/EBITDA cohort members retain their batch-close and TTM
+share-count basis. They must not substitute #3850's live PIT cap: the cohort's
+as-of close can predate the live PIT session, and the retained-basis census is
+the coverage contract for those historical comparisons (#3904).
+
 Spec: docs/proposals/valuation/2026-07-12-deterministic-fair-value-band.md
 """
 

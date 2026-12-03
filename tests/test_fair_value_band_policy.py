@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 from app.services.fair_value_band import (
+    _MATERIALIZE_SQL,
     _SCREEN_TIERS,
     MIN_OWN_POINTS,
     CompanionVars,
@@ -29,6 +30,15 @@ from app.services.fair_value_band import (
     target_screenable,
     to_per_share,
 )
+
+
+def test_count_based_cohort_members_retain_batch_close_and_ttm_count_basis() -> None:
+    """#3904: these historical cohort comparisons are not live-PIT readers."""
+    assert "pd.price_date <= %(as_of)s" in _MATERIALIZE_SQL
+    assert "ttm.shares_outstanding" in _MATERIALIZE_SQL
+    assert "(close * shares_outstanding) / revenue_ttm" in _MATERIALIZE_SQL
+    assert "(close * shares_outstanding) / shareholders_equity" in _MATERIALIZE_SQL
+    assert "(close * shares_outstanding)" in _MATERIALIZE_SQL
 
 
 def _t(**kw: Any) -> TargetInputs:

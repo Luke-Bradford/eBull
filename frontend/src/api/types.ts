@@ -408,6 +408,10 @@ export interface InstrumentIdentity {
   country: string | null;
   currency: string | null;
   market_cap: string | null;
+  /** #3904: the PIT session of the effective-count market cap. */
+  market_cap_as_of: string | null;
+  /** #3904: why the effective-count market cap is unavailable. */
+  market_cap_reason: string | null;
   /** #1665: per-class FLOAT value of THIS instrument's own share class — its
    * FSDS shares × price (GOOGL Class A ≈ $2.15T), a SEPARATE stat from
    * `market_cap` (the whole company, ≈ $4.45T, identical across siblings).
