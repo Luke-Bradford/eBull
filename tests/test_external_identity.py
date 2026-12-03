@@ -23,7 +23,7 @@ def _restore_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sec_user_agent", settings.sec_user_agent)
     monkeypatch.setattr(settings, "openfigi_api_key", settings.openfigi_api_key)
     monkeypatch.setattr(ei, "_applied_openfigi_credential_id", None)
-    monkeypatch.setattr(settings, "openfigi_api_key", settings.openfigi_api_key)
+    monkeypatch.setattr(ei, "_last_refresh_at", None)
 
 
 @pytest.mark.parametrize(
@@ -119,7 +119,7 @@ def test_apply_overrides_db_wins_over_env(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_apply_overrides_env_fallback_when_nothing_stored(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "sec_user_agent", "eBull env@corp.io")
+    monkeypatch.setattr(ei, "_ENV_SEC_USER_AGENT", "eBull env@corp.io")
     monkeypatch.setattr(settings, "openfigi_api_key", "env-key")
     ei.apply_runtime_overrides(_wire(monkeypatch, email=None, rows=[]))
     assert settings.sec_user_agent == "eBull env@corp.io"
@@ -134,6 +134,7 @@ def test_cleared_key_survives_restart_instead_of_restoring_env(monkeypatch: pyte
 
 
 def test_apply_overrides_tolerates_missing_runtime_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ei, "_ENV_SEC_USER_AGENT", "eBull env@corp.io")
     monkeypatch.setattr(settings, "sec_user_agent", "eBull env@corp.io")
     conn = _wire(monkeypatch, email=None, rows=[])
     conn.execute.return_value.fetchone.return_value = None
@@ -180,6 +181,23 @@ def test_jobs_side_refresh_sees_value_saved_after_startup(monkeypatch: pytest.Mo
     ei.refresh_from_database()
     assert settings.sec_user_agent == "eBull jane@gmail.com"
     assert settings.openfigi_api_key == "wizard-key"
+
+
+def test_null_email_resets_user_agent_to_env_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ei, "_ENV_SEC_USER_AGENT", "eBull env@corp.io")
+    monkeypatch.setattr(settings, "sec_user_agent", "eBull stale@corp.io")
+    ei.apply_runtime_overrides(_wire(monkeypatch, email=None, rows=[]))
+    assert settings.sec_user_agent == "eBull env@corp.io"
+
+
+def test_refresh_skipped_within_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = MagicMock(side_effect=RuntimeError("db down"))
+    monkeypatch.setattr(ei.psycopg, "connect", connect)
+    ei.refresh_from_database()
+    ei.refresh_from_database()
+    assert connect.call_count == 1
+    ei.refresh_from_database(force=True)
+    assert connect.call_count == 2
 
 
 def test_refresh_swallows_database_errors(monkeypatch: pytest.MonkeyPatch) -> None:

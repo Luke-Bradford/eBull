@@ -34,8 +34,6 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app.dependency_overrides[get_conn] = lambda: None  # type: ignore[misc]
     monkeypatch.setattr(auth_bootstrap, "operators_empty", lambda _conn: False)
     monkeypatch.setattr(auth_bootstrap, "_no_active_broker_credentials", lambda _conn: False)
-    monkeypatch.setattr(external_identity, "_saved_sec_email", lambda _conn: None)
-    monkeypatch.setattr(settings, "sec_user_agent", "eBull jane@gmail.com")
     app.state.boot_state = "clean_install"
     return TestClient(app)
 

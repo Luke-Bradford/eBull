@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 from uuid import UUID
 
@@ -43,6 +44,16 @@ from app.services.operators import OperatorLookupError, sole_operator_id
 from app.services.runtime_config import _utcnow, insert_runtime_config_audit_row
 
 logger = logging.getLogger(__name__)
+
+# The SEC user agent this process started with (env / Settings default). A NULL
+# stored email resets ``settings.sec_user_agent`` to it, so the env fallback is
+# what applies when no email is saved.
+_ENV_SEC_USER_AGENT: str = settings.sec_user_agent
+
+# Minimum gap between per-job refreshes (a wizard save is rare; a connection
+# per job would not be).
+REFRESH_MIN_INTERVAL_S = 60.0
+_last_refresh_at: float | None = None
 
 OPENFIGI_PROVIDER = "openfigi"
 OPENFIGI_LABEL = "openfigi_key"
@@ -175,19 +186,24 @@ def _apply_openfigi_key(conn: psycopg.Connection[Any]) -> None:
 
 def apply_runtime_overrides(conn: psycopg.Connection[Any]) -> None:
     """Push stored email / key into ``settings``; unset values leave the env value in place."""
-    row = conn.execute("SELECT sec_user_agent_email FROM runtime_config").fetchone()
-    if row is not None and row[0]:
-        settings.sec_user_agent = build_sec_user_agent(str(row[0]))
+    email = _saved_sec_email(conn)
+    settings.sec_user_agent = build_sec_user_agent(email) if email else _ENV_SEC_USER_AGENT
     _apply_openfigi_key(conn)
 
 
-def refresh_from_database() -> None:
+def refresh_from_database(*, force: bool = False) -> None:
     """Best-effort :func:`apply_runtime_overrides` on a fresh connection.
 
     Called at the start of each tracked job so the long-running jobs process
-    sees a wizard save without a restart. Never raises: a DB blip must not fail
-    the job; the previous values stay in place.
+    sees a wizard save without a restart; skipped when the last refresh was
+    under ``REFRESH_MIN_INTERVAL_S`` ago (``force`` bypasses). Never raises: a
+    DB blip must not fail the job; the previous values stay in place.
     """
+    global _last_refresh_at
+    now = time.monotonic()
+    if not force and _last_refresh_at is not None and now - _last_refresh_at < REFRESH_MIN_INTERVAL_S:
+        return
+    _last_refresh_at = now
     try:
         with psycopg.connect(settings.database_url, autocommit=True) as conn:
             apply_runtime_overrides(conn)
@@ -245,6 +261,9 @@ def set_openfigi_key(conn: psycopg.Connection[Any], key: str | None, *, changed_
     clean = (key or "").strip() or None
     operator_id = sole_operator_id(conn)
     with conn.transaction():
+        # Serialise concurrent saves on the runtime_config singleton so two
+        # saves cannot both see "no active row" and leave two active rows.
+        conn.execute("SELECT 1 FROM runtime_config FOR UPDATE")
         rows = _openfigi_rows(conn, operator_id)
         had_active = False
         for credential_id, is_active in rows:

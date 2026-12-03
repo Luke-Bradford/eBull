@@ -119,3 +119,12 @@ def test_put_openfigi_key_503_when_master_key_not_loaded(client: TestClient) -> 
         resp = client.put("/system/setup/openfigi-key", json={"api_key": "super-secret-key"})
     assert resp.status_code == 503
     assert "super-secret-key" not in resp.text
+
+
+def test_put_openfigi_key_without_operator_is_409_not_500(client: TestClient) -> None:
+    from app.services.operators import NoOperatorError
+
+    with patch("app.api.setup_external_identity.set_openfigi_key", side_effect=NoOperatorError("no operator")):
+        resp = client.put("/system/setup/openfigi-key", json={"api_key": "super-secret-key"})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["error"] == "operator_not_resolved"

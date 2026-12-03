@@ -26,6 +26,7 @@ from app.services.external_identity import (
     set_openfigi_key,
     set_sec_email,
 )
+from app.services.operators import OperatorLookupError
 
 router = APIRouter(
     prefix="/system/setup",
@@ -85,6 +86,11 @@ def put_openfigi_key(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"error": "invalid_openfigi_key", "message": str(exc)},
+        ) from exc
+    except OperatorLookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "operator_not_resolved", "message": str(exc)},
         ) from exc
     except CredentialCryptoConfigError as exc:
         # The key is stored encrypted; without the master key nothing is written.
