@@ -436,7 +436,7 @@ def run_bootstrap(
     # #1280 — SEC refuses the placeholder contact email; refuse to start a run that
     # would hammer EDGAR with it.
     try:
-        assert_sec_user_agent_configured()
+        assert_sec_user_agent_configured(conn)
     except SecUserAgentNotConfigured as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.detail()) from exc
     requested_by = _identify_requestor(request)

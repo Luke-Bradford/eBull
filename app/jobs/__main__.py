@@ -1174,6 +1174,10 @@ def serve(stop_event: threading.Event | None = None) -> int:
     logger.info("jobs entrypoint: exchanges seed guard passed")
 
     _bootstrap_master_key(pool)
+    # #1280 — the OpenFIGI key is encrypted; apply it now the master key is loaded.
+    from app.services.external_identity import refresh_from_database
+
+    refresh_from_database()
 
     sync_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jobs-sync")
 

@@ -356,6 +356,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.broker_key_loaded = boot.broker_encryption_key is not None
     if boot.broker_encryption_key is not None:
         set_broker_encryption_key(boot.broker_encryption_key)
+        # #1280 — the stored OpenFIGI key is decrypted with this key, so the
+        # earlier startup apply (before the key was loaded) could not read it.
+        from app.services.external_identity import refresh_from_database
+
+        refresh_from_database()
     logger.info(
         "Master-key bootstrap: state=%s broker_key_loaded=%s",
         boot.state,

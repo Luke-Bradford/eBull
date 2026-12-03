@@ -13,19 +13,46 @@ headless fallback when the DB column is NULL. The push runs at API/jobs
 startup, on every save, and at bootstrap-orchestrator start (the jobs
 process can predate the wizard save).
 
-The OpenFIGI key is a secret: the audit table records ``set`` / ``cleared``
-only, and no reader returns the value.
+The OpenFIGI key is a secret: it is stored through the encrypted
+``broker_credentials`` store (provider ``openfigi``), the audit table records
+``set`` / ``cleared`` only, and no reader returns the value. A cleared key
+leaves a revoked row, so a clear survives a restart (the env fallback applies
+only when the operator never stored a key).
+
+The jobs process re-reads both values at the start of every tracked job run
+(:func:`refresh_from_database`), so a wizard save reaches it without a restart.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
 from app.config import settings
+from app.security.secrets_crypto import CredentialCryptoConfigError, CredentialDecryptError
+from app.services.broker_credentials import (
+    load_credential_for_provider_use,
+    revoke_credential,
+    store_credential,
+)
+from app.services.operators import OperatorLookupError, sole_operator_id
 from app.services.runtime_config import _utcnow, insert_runtime_config_audit_row
+
+logger = logging.getLogger(__name__)
+
+OPENFIGI_PROVIDER = "openfigi"
+OPENFIGI_LABEL = "openfigi_key"
+OPENFIGI_ENVIRONMENT = "real"
+_OPENFIGI_CALLER = "external_identity.apply"
+
+# Credential id whose plaintext is currently in ``settings.openfigi_api_key``;
+# lets the per-job refresh skip a decrypt (and its access-log row) when the
+# stored key has not changed.
+_applied_openfigi_credential_id: UUID | None = None
 
 SEC_USER_AGENT_PREFIX = "eBull"
 
@@ -86,22 +113,103 @@ def is_real_sec_user_agent(user_agent: str) -> bool:
     return m is not None and not _is_placeholder_domain(m.group(1))
 
 
-def assert_sec_user_agent_configured() -> None:
-    """Raise :class:`SecUserAgentNotConfigured` unless ``settings.sec_user_agent`` is real."""
-    if not is_real_sec_user_agent(settings.sec_user_agent):
+def assert_sec_user_agent_configured(conn: psycopg.Connection[Any]) -> None:
+    """Raise :class:`SecUserAgentNotConfigured` unless the saved (DB) or env SEC user agent is real."""
+    if not sec_user_agent_configured(conn):
         raise SecUserAgentNotConfigured()
 
 
-def apply_runtime_overrides(conn: psycopg.Connection[Any]) -> None:
-    """Push stored email / key into ``settings``; NULL columns leave the env value in place."""
-    row = conn.execute("SELECT sec_user_agent_email, openfigi_api_key FROM runtime_config").fetchone()
-    if row is None:
+def _openfigi_rows(conn: psycopg.Connection[Any], operator_id: UUID) -> list[tuple[UUID, bool]]:
+    """(id, is_active) for this operator's OpenFIGI rows, newest first."""
+    rows = conn.execute(
+        """
+        SELECT id, revoked_at IS NULL
+          FROM broker_credentials
+         WHERE operator_id = %(op)s AND provider = %(prov)s
+           AND label = %(label)s AND environment = %(env)s
+         ORDER BY created_at DESC
+        """,
+        {"op": operator_id, "prov": OPENFIGI_PROVIDER, "label": OPENFIGI_LABEL, "env": OPENFIGI_ENVIRONMENT},
+    ).fetchall()
+    return [(r[0], bool(r[1])) for r in rows]
+
+
+def _apply_openfigi_key(conn: psycopg.Connection[Any]) -> None:
+    """Push the stored OpenFIGI key into ``settings``.
+
+    Active row -> decrypted key. Only revoked rows (the operator cleared it)
+    -> ``None``, NOT the env value. No row ever -> the env value stays.
+    """
+    global _applied_openfigi_credential_id
+    try:
+        operator_id = sole_operator_id(conn)
+    except OperatorLookupError:
+        return  # no operator yet (fresh install): nothing stored
+    rows = _openfigi_rows(conn, operator_id)
+    if not rows:
         return
-    email, key = row
+    active = next((cid for cid, is_active in rows if is_active), None)
+    if active is None:
+        settings.openfigi_api_key = None
+        _applied_openfigi_credential_id = None
+        return
+    if active == _applied_openfigi_credential_id and settings.openfigi_api_key:
+        return
+    try:
+        key = load_credential_for_provider_use(
+            conn,
+            operator_id=operator_id,
+            provider=OPENFIGI_PROVIDER,
+            label=OPENFIGI_LABEL,
+            environment=OPENFIGI_ENVIRONMENT,
+            caller=_OPENFIGI_CALLER,
+        )
+    except CredentialCryptoConfigError, CredentialDecryptError:
+        # Master key not loaded yet (startup ordering) or key mismatch: leave
+        # the current value; the next refresh retries.
+        logger.warning("external_identity: stored OpenFIGI key could not be decrypted; leaving settings unchanged")
+        return
+    settings.openfigi_api_key = key
+    _applied_openfigi_credential_id = active
+
+
+def apply_runtime_overrides(conn: psycopg.Connection[Any]) -> None:
+    """Push stored email / key into ``settings``; unset values leave the env value in place."""
+    row = conn.execute("SELECT sec_user_agent_email FROM runtime_config").fetchone()
+    if row is not None and row[0]:
+        settings.sec_user_agent = build_sec_user_agent(str(row[0]))
+    _apply_openfigi_key(conn)
+
+
+def refresh_from_database() -> None:
+    """Best-effort :func:`apply_runtime_overrides` on a fresh connection.
+
+    Called at the start of each tracked job so the long-running jobs process
+    sees a wizard save without a restart. Never raises: a DB blip must not fail
+    the job; the previous values stay in place.
+    """
+    try:
+        with psycopg.connect(settings.database_url, autocommit=True) as conn:
+            apply_runtime_overrides(conn)
+    except Exception:
+        logger.warning("external_identity: refresh from database failed; keeping current values", exc_info=True)
+
+
+def _saved_sec_email(conn: psycopg.Connection[Any]) -> str | None:
+    row = conn.execute("SELECT sec_user_agent_email FROM runtime_config").fetchone()
+    return str(row[0]) if row is not None and row[0] else None
+
+
+def sec_user_agent_configured(conn: psycopg.Connection[Any]) -> bool:
+    """True when the SAVED SEC email (DB) is real, else when the env value is.
+
+    Reads the database, not this process's ``settings``, so a save made through
+    another process is seen.
+    """
+    email = _saved_sec_email(conn)
     if email:
-        settings.sec_user_agent = build_sec_user_agent(str(email))
-    if key:
-        settings.openfigi_api_key = str(key)
+        return is_real_sec_user_agent(build_sec_user_agent(email))
+    return is_real_sec_user_agent(settings.sec_user_agent)
 
 
 def set_sec_email(conn: psycopg.Connection[Any], email: str, *, changed_by: str) -> str:
@@ -127,22 +235,40 @@ def set_sec_email(conn: psycopg.Connection[Any], email: str, *, changed_by: str)
 
 
 def set_openfigi_key(conn: psycopg.Connection[Any], key: str | None, *, changed_by: str) -> bool:
-    """Store (or clear, when blank) the OpenFIGI key. Returns whether a key is now stored."""
+    """Store (or clear, when blank) the OpenFIGI key in the encrypted credential store.
+
+    Returns whether a key is now stored. Raises the broker-credentials
+    validation error for a too-short key and the crypto-config error when the
+    master key is not loaded; the audit row never carries the value.
+    """
+    global _applied_openfigi_credential_id
     clean = (key or "").strip() or None
+    operator_id = sole_operator_id(conn)
     with conn.transaction():
-        old = conn.execute("SELECT openfigi_api_key FROM runtime_config FOR UPDATE").fetchone()
-        conn.execute(
-            "UPDATE runtime_config SET openfigi_api_key = %(v)s, updated_at = %(at)s, updated_by = %(by)s",
-            {"v": clean, "at": _utcnow(), "by": changed_by},
-        )
+        rows = _openfigi_rows(conn, operator_id)
+        had_active = False
+        for credential_id, is_active in rows:
+            if is_active:
+                had_active = True
+                revoke_credential(conn, credential_id=credential_id, operator_id=operator_id)
+        if clean:
+            store_credential(
+                conn,
+                operator_id=operator_id,
+                provider=OPENFIGI_PROVIDER,
+                label=OPENFIGI_LABEL,
+                environment=OPENFIGI_ENVIRONMENT,
+                plaintext=clean,
+            )
         insert_runtime_config_audit_row(
             conn,
             changed_at=_utcnow(),
             changed_by=changed_by,
             reason="setup wizard: OpenFIGI key",
             field="openfigi_api_key",
-            old_value="set" if old and old[0] else None,
+            old_value="set" if had_active else None,
             new_value="set" if clean else "cleared",
         )
     settings.openfigi_api_key = clean
+    _applied_openfigi_credential_id = None
     return clean is not None

@@ -8,7 +8,7 @@ until the mandatory ones are done.
 |---|------|----------|--------------------|-------------------|
 | a | eToro API key + user key | Yes | `broker_credentials` (encrypted) | none |
 | b | SEC contact email | Yes | `runtime_config.sec_user_agent_email` | `SEC_USER_AGENT` / `EBULL_SEC_USER_AGENT` in `.env` |
-| c | OpenFIGI API key | No (skip) | `runtime_config.openfigi_api_key` | `OPENFIGI_API_KEY` / `EBULL_OPENFIGI_API_KEY` in `.env` |
+| c | OpenFIGI API key | No (skip) | encrypted credential store (`broker_credentials`, provider `openfigi`) | `OPENFIGI_API_KEY` / `EBULL_OPENFIGI_API_KEY` in `.env` |
 
 ## b. SEC contact email (mandatory)
 
@@ -33,9 +33,13 @@ unkeyed the CUSIP sweep runs at 250 mappings/min (about 48 minutes on a
 
 - Wizard: paste the key, or press **Skip** to bootstrap unkeyed. The
   existing dashboard nudge still offers it later.
-- Headless: `OPENFIGI_API_KEY=` in `.env`. The stored value wins.
-- The key is never shown again or written to the audit log in the
-  clear (`runtime_config_audit` records only `set` / `cleared`).
+- Headless: `OPENFIGI_API_KEY=` in `.env`. The stored value wins. A key
+  you clear in the wizard stays cleared after a restart; the `.env` value
+  is used only when no key was ever stored.
+- The key is stored encrypted with the same master key as the eToro keys
+  (saving needs that key loaded). It is never shown again or written to
+  the audit log in the clear (`runtime_config_audit` records only `set` /
+  `cleared`).
 
-Long-running jobs processes pick up a value saved in the wizard when the
-next bootstrap run starts; restart the jobs process for other jobs.
+The API and the jobs process re-read the saved email and key at the start
+of each job run, so a wizard save reaches running jobs without a restart.

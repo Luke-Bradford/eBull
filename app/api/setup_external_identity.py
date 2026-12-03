@@ -3,7 +3,8 @@
   PUT /system/setup/sec-user-agent  -- {"email"}   mandatory wizard step
   PUT /system/setup/openfigi-key    -- {"api_key"} optional step; blank clears
 
-Values land on the ``runtime_config`` singleton and are pushed into the
+The SEC email lands on the ``runtime_config`` singleton; the OpenFIGI key goes
+through the encrypted credential store. Both are pushed into the
 process-wide ``settings`` (``app.services.external_identity``). The OpenFIGI
 key is never returned or audited in the clear.
 """
@@ -18,6 +19,8 @@ from pydantic import BaseModel
 
 from app.api.auth import require_session_or_service_token
 from app.db import get_conn
+from app.security.secrets_crypto import CredentialCryptoConfigError
+from app.services.broker_credentials import CredentialValidationError
 from app.services.external_identity import (
     InvalidSecEmail,
     set_openfigi_key,
@@ -76,5 +79,14 @@ def put_openfigi_key(
     request: Request,
     conn: psycopg.Connection[Any] = Depends(get_conn),
 ) -> OpenFigiKeyResponse:
-    present = set_openfigi_key(conn, body.api_key, changed_by=_changed_by(request))
+    try:
+        present = set_openfigi_key(conn, body.api_key, changed_by=_changed_by(request))
+    except CredentialValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"error": "invalid_openfigi_key", "message": str(exc)},
+        ) from exc
+    except CredentialCryptoConfigError as exc:
+        # The key is stored encrypted; without the master key nothing is written.
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="master key not loaded") from exc
     return OpenFigiKeyResponse(openfigi_key_present=present)
