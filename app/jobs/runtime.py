@@ -143,6 +143,7 @@ from app.workers.scheduler import (
     JOB_MONTHLY_REPORT,
     JOB_MORNING_CANDIDATE_REVIEW,
     JOB_NCEN_CLASSIFIER,
+    JOB_DAILY_DELISTINGS_SYNC,
     JOB_NIGHTLY_UNIVERSE_SYNC,
     JOB_ORCHESTRATOR_FULL_SYNC,
     JOB_ORCHESTRATOR_HIGH_FREQUENCY_SYNC,
@@ -251,6 +252,7 @@ from app.workers.scheduler import (
     monthly_report,
     morning_candidate_review,
     ncen_classifier_yearly,
+    daily_delistings_sync,
     nightly_universe_sync,
     orchestrator_full_sync,
     orchestrator_high_frequency_sync,
@@ -437,6 +439,7 @@ def _tracked_zero_arg(job_name: str, fn: Callable[[], object]) -> JobInvoker:
 
 _INVOKERS: Final[dict[str, JobInvoker]] = {
     JOB_NIGHTLY_UNIVERSE_SYNC: _adapt_zero_arg(nightly_universe_sync),
+    JOB_DAILY_DELISTINGS_SYNC: _adapt_zero_arg(daily_delistings_sync),
     JOB_DAILY_CANDLE_REFRESH: _adapt_zero_arg(daily_candle_refresh),
     JOB_ETORO_LOOKUPS_REFRESH: _adapt_zero_arg(etoro_lookups_refresh),
     JOB_EXCHANGES_METADATA_REFRESH: _adapt_zero_arg(exchanges_metadata_refresh),

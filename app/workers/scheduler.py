@@ -446,6 +446,8 @@ class ScheduledJob:
 # Job-name constants. Every ``_tracked_job(...)`` call site below references
 # one of these so the literal cannot drift from the registry / job_runs row.
 JOB_NIGHTLY_UNIVERSE_SYNC = "nightly_universe_sync"
+# #287 — thin daily pass that closes the weekly universe sync's stale window.
+JOB_DAILY_DELISTINGS_SYNC = "daily_delistings_sync"
 JOB_DAILY_CANDLE_REFRESH = "daily_candle_refresh"
 JOB_DAILY_CIK_REFRESH = "daily_cik_refresh"
 JOB_DAILY_RESEARCH_REFRESH = "daily_research_refresh"
@@ -1471,6 +1473,22 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         # since #2052 (each scan owns its lane, so they cannot contend).
         cadence=Cadence.daily(hour=5, minute=22),
         # A missed night is re-covered next night; nothing accumulates.
+        catch_up_on_boot=False,
+        prerequisite=_bootstrap_complete,
+    ),
+    ScheduledJob(
+        name=JOB_DAILY_DELISTINGS_SYNC,
+        display_name="Daily delistings sync",
+        source="etoro",
+        description=(
+            "Thin daily pass between weekly universe syncs (#287): asks eToro's "
+            "search endpoint for delisted instruments only and marks them "
+            "is_tradable = FALSE locally. One small request. "
+            "row_count = instruments deactivated (0 = healthy steady state)."
+        ),
+        # 04:47 UTC, non-5-minute-aligned (#1707).
+        cadence=Cadence.daily(hour=4, minute=47),
+        # A missed day is re-covered the next day; nothing accumulates.
         catch_up_on_boot=False,
         prerequisite=_bootstrap_complete,
     ),
@@ -4083,6 +4101,27 @@ def nightly_universe_sync() -> None:
                 )
 
             tracker.row_count = row_count
+
+
+def daily_delistings_sync() -> None:
+    """Daily thin delistings pass (#287). Thin wrapper over ``sync_delistings``."""
+    from app.services.delistings import sync_delistings
+
+    creds = _load_etoro_credentials("daily_delistings_sync")
+    if creds is None:
+        _record_prereq_skip(JOB_DAILY_DELISTINGS_SYNC, "etoro credentials missing")
+        return
+    api_key, user_key = creds
+
+    with _tracked_job(JOB_DAILY_DELISTINGS_SYNC) as tracker:
+        with (
+            EtoroMarketDataProvider(api_key=api_key, user_key=user_key, env=settings.etoro_env) as provider,
+            connect_job() as conn,
+        ):
+            with conn.transaction():
+                summary = sync_delistings(provider, conn)
+        tracker.row_count = summary.deactivated
+        tracker.note = f"reported={summary.reported} deactivated={summary.deactivated}"
 
 
 # Ceiling on T3 instruments fetched per candle-refresh run (#2254).
