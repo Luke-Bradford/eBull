@@ -121,7 +121,9 @@ for t in "$STATE_DIR"/iteration-*.log; do
     # the log's mtime.
     start_epoch=$(_ts_to_epoch "$ts")
     dur_ms=$(printf '%s' "$verdict" | jq -r '.duration_ms // empty' 2>/dev/null)
-    if [ -n "$start_epoch" ] && [ -n "$dur_ms" ]; then
+    # $verdict is the whole result event line, so .duration_ms is readable here;
+    # a non-integer value falls back to mtime rather than aborting the arithmetic.
+    if [ -n "$start_epoch" ] && printf '%s' "$dur_ms" | grep -qE '^[0-9]+$'; then
       end_epoch=$((start_epoch + dur_ms / 1000))
     else
       end_epoch=$(_mtime_epoch "$t")
