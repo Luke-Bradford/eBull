@@ -179,6 +179,9 @@ if [ "$violations" -gt 0 ]; then
   echo "RESULT: $violations violation(s)"
   exit 1
 fi
+# UNCHECKED runs (gh failed for a flagged iteration) bump $skipped; with no
+# violations that is exit 3, never a pass. Asserted by
+# test_gh_failure_on_a_flagged_run_is_unchecked_not_clean.
 if [ "$skipped" -gt 0 ]; then
   echo "RESULT: INCONCLUSIVE — $skipped check(s) could not be completed"
   exit 3
