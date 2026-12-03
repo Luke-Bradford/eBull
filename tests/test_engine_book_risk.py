@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -339,3 +340,40 @@ def test_a_short_gain_is_floored_and_a_short_loss_is_not() -> None:
     assert beta < -3
     assert inverse.stress_2020_pct == (w * beta * STRESS_2020).quantize(_Q)
     assert inverse.stress_2020_pct < w
+
+
+def test_the_snapshot_replays_held_instruments_on_their_own_scenario_closes() -> None:
+    from app.services.engine_book_risk import ENGINE_BOOK_RISK_POLICY
+    from app.services.engine_book_risk_replay import REPLAY_2008, REPLAY_2020
+
+    spy = _path(300, scale=Decimal("0.01"), seed=3)
+    inputs = _inputs((_position(1, _A, "10"),), {_A: _scaled(spy, Decimal("1"))})
+    scenario = {
+        _A: {
+            REPLAY_2008.peak: Decimal("100"),
+            REPLAY_2008.trough: Decimal("50"),
+            REPLAY_2020.peak: Decimal("100"),
+            REPLAY_2020.trough: Decimal("80"),
+        }
+    }
+    snap = compute_snapshot(replace(inputs, scenario_closes=scenario))
+    weight = snap.gross_usd / snap.capital_usd * 100  # percent of capital in the single long
+    assert ENGINE_BOOK_RISK_POLICY == "engine-book-risk-v4"
+    assert abs(snap.replay_2008_pct - weight * Decimal("-0.5")) < Decimal("1e-6")
+    assert abs(snap.replay_2020_pct - weight * Decimal("-0.2")) < Decimal("1e-6")
+    assert snap.replay_2008_covered_pct == snap.replay_2020_covered_pct == Decimal("100")
+    # no scenario closes at all: the linear fallback, nothing covered
+    bare = compute_snapshot(inputs)
+    assert bare.replay_2008_covered_pct == Decimal("0")
+    assert bare.replay_2008_pct == bare.stress_2008_pct
+
+
+def test_the_replay_checks_flag_a_scenario_loss_beyond_the_drawdown_limit() -> None:
+    from app.services.engine_book_risk_replay import REPLAY_2008
+
+    spy = _path(300, scale=Decimal("0.01"), seed=3)
+    inputs = _inputs((_position(1, _A, "10"),), {_A: _scaled(spy, Decimal("1"))}, capital="1000")
+    crash = {_A: {REPLAY_2008.peak: Decimal("100"), REPLAY_2008.trough: Decimal("1")}}
+    snap = compute_snapshot(replace(inputs, scenario_closes=crash))
+    assert snap.checks["replay_2008_vs_max_drawdown"]["flagged"] is True
+    assert snap.checks["replay_2008_vs_max_drawdown"]["limit"] == "20"

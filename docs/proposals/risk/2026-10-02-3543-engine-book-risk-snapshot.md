@@ -201,3 +201,23 @@ book β ≠ Σwᵢβᵢ by design — book β is the OLS, stress uses per-positi
 back-adjusted by the provider, and units × close ASSUMES the broker's units sit on the same post-action basis
 for a current mark; this snapshot does not verify that. A stale mark that spans a
 corporate action is not corrected; the stale flag records its age, not its basis.
+
+## v4: replay (#3612)
+
+The linear stress shocks every instrument by β × R_SPY. v4 adds a **replay**: today's signed weights applied to what
+each held instrument itself did between the SPY peak and trough dates of 2008 (2007-10-09 → 2009-03-09) and 2020
+(2020-02-19 → 2020-03-23). Policy `engine-book-risk-v4`; `app/services/engine_book_risk_replay.py`.
+
+- **Own return.** rᵢ = close(trough) / close(peak) − 1 from `price_daily` on the two EXACT dates (no nearest-bar
+  drift), both closes valid (finite, > 0). wᵢ is the same signed net weight as the stress. A long cannot lose more than
+  100 % (a close is positive); a short's loss is not floored.
+- **Fallback and coverage.** An instrument without both closes (not trading then, or a bar missing) takes the linear
+  `max(−1, βᵢ · shock)` of the stress, with the v3 assumed beta. `replay_*_covered_pct` = Σ|wᵢ| over instruments that used
+  their own closes ÷ Σ|wᵢ| (100 for a book with no net exposure). A replay resting on the fallback says so; with no scenario bars
+  at all it equals the linear stress and coverage is 0.
+- **Not a realised path.** Constant weights, today's units; no financing, borrow or intra-window rebalancing. Stored
+  closes are used as is, so a corporate action inside the window that `price_daily` does not adjust distorts that
+  instrument's return (the same limit as the 252-session window).
+- **Checks.** `replay_2008_vs_max_drawdown`, `replay_2020_vs_max_drawdown`: flagged when the replay < −`max_portfolio_drawdown_pct`.
+- **Persistence.** sql/528 adds `replay_2008_pct`, `replay_2020_pct`, `replay_2008_covered_pct`, `replay_2020_covered_pct`
+  (percent units, 8 dp); NULL only on v1–v3 rows, required on any later policy. The status API and the panel do not yet show them.
