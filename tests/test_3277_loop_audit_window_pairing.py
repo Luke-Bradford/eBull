@@ -108,3 +108,32 @@ def test_missing_duration_falls_back_to_log_mtime_window(tmp_path: Path) -> None
     assert "UNCHECKED" not in proc.stdout, proc.stdout
     assert "CONTRADICTION" in proc.stdout, proc.stdout
     assert "created:" in calls
+
+
+def test_window_end_is_start_plus_duration_ms(tmp_path: Path) -> None:
+    """Pins the primary path: with duration_ms present the range is start..start+duration.
+
+    The log mtime is ~2h after the start, so a dead duration_ms read (silent mtime
+    fallback) would produce a different end bound.
+    """
+    start = (datetime.now(UTC) - timedelta(hours=2)).replace(microsecond=0)
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_iteration(state, start, "Queue blocked; backed off.")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(_STUB)
+    gh.chmod(0o755)
+    log = tmp_path / "gh.log"
+    log.write_text("")
+    env = {
+        **os.environ,
+        "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+        "TA_LOOP_STATE": str(state),
+        "STUB_LOG": str(log),
+    }
+    subprocess.run(["bash", str(SCRIPT), "7"], env=env, capture_output=True, text=True, check=False)
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    expected = f"created:{start.strftime(fmt)}..{(start + timedelta(milliseconds=600_000)).strftime(fmt)}"
+    assert expected in log.read_text()
