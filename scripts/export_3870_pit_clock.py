@@ -35,6 +35,8 @@ _VERIFIED: Final[LiteralString] = """
 def export(conn: psycopg.Connection, out: Path) -> dict[str, object]:
     acceptance: dict[str, str] = {}
     for accession, accepted_at in conn.execute(_VERIFIED):
+        if accepted_at.tzinfo is None:  # TIMESTAMPTZ yields aware values; a naive one would be misread
+            raise RuntimeError(f"naive accepted_at for {accession}")
         value = normalise_acceptance(accepted_at.isoformat())
         if value is None:
             raise RuntimeError(f"unreadable accepted_at for {accession}")

@@ -336,7 +336,7 @@ def parse_submissions(
         lists = cast(list[list[Any]], columns)
         if clock is not None:
             filing_dates = cast(dict[str, Any], block).get("filingDate")
-            lists.append(filing_dates if isinstance(filing_dates, list) else [None] * len(lists[0]))
+            lists.append(filing_dates if isinstance(filing_dates, list) else [None] * len(lists[0]) if lists else [])
         if len({len(column) for column in lists}) != 1:
             return "submissions_column_length_mismatch"
         for accn, accepted, form, items, *dated in zip(*lists, strict=True):
@@ -815,9 +815,12 @@ def validate_shard(shard: Mapping[str, Any], *, cik10: str, expected_events: int
         if len(by_accn) != len(accessions) or any(a["form"] not in ADMITTED_FORMS for a in accessions):
             raise PitFundamentalsError(f"shard {cik10}: accession index malformed")
         for accession in accessions:
-            if accession["clock"] not in CLOCK_SOURCES:
-                raise PitFundamentalsError(f"shard {cik10}: unknown clock source {accession['clock']!r}")
-            if accession["clock"] == CLOCK_FILING_DATE:
+            source = accession["clock"]
+            if not isinstance(source, str) or source not in CLOCK_SOURCES:
+                raise PitFundamentalsError(f"shard {cik10}: unknown clock source {source!r}")
+            if source == CLOCK_FILING_DATE:
+                if not isinstance(accession["acceptance"], str):
+                    raise PitFundamentalsError(f"shard {cik10}: filing-date accession has no acceptance")
                 local = datetime.fromisoformat(accession["acceptance"]).astimezone(NEW_YORK)
                 if local.time() != _END_OF_DAY:
                     raise PitFundamentalsError(f"shard {cik10}: filing-date clock is not end of day")
