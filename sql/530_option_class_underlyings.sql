@@ -22,7 +22,7 @@
 -- ## Status
 --
 -- ``resolved_via_option_class`` is the sweep verdict for a pending
--- legacy row promoted by ``sweep_option_class_unresolved``. DROP + re-ADD
+-- legacy row promoted by ``sweep_resolvable_unresolved_cusips(via_option_class=True)``. DROP + re-ADD
 -- (same pattern as sql/274); the new value set is a strict superset.
 
 BEGIN;

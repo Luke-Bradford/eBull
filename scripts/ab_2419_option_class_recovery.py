@@ -39,6 +39,14 @@ from app.services.sec_13f_securities_list import (
 
 _MIGRATION = Path(__file__).resolve().parent.parent / "sql" / "530_option_class_underlyings.sql"
 
+
+def migration_body() -> str:
+    """The migration without its own BEGIN/COMMIT: a COMMIT would persist the table past the final rollback."""
+    return "\n".join(
+        ln for ln in _MIGRATION.read_text().splitlines() if ln.strip().upper() not in ("BEGIN;", "COMMIT;")
+    )
+
+
 _KEYS = "SELECT accession_number, instrument_id, COALESCE(is_put_call, 'EQUITY'), filer_id FROM institutional_holdings"
 
 
@@ -53,12 +61,7 @@ def main() -> int:
         conn.execute("SET statement_timeout = '900s'")
         try:
             if conn.execute("SELECT to_regclass('option_class_underlyings')").fetchone() == (None,):
-                # The file wraps itself in BEGIN/COMMIT; a COMMIT here would persist the
-                # table past the final rollback, so run only its body.
-                body = "\n".join(
-                    ln for ln in _MIGRATION.read_text().splitlines() if ln.strip().upper() not in ("BEGIN;", "COMMIT;")
-                )
-                conn.execute(body)  # type: ignore[arg-type] — a fixed repo file, not user input
+                conn.execute(migration_body())  # type: ignore[arg-type] — a fixed repo file, not user input
             year, quarter, payload = conn.execute(
                 "SELECT period_year, period_quarter, payload FROM sec_reference_documents "
                 "WHERE document_kind='13f_securities_list' ORDER BY 1 DESC, 2 DESC LIMIT 1"
