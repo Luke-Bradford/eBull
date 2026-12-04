@@ -192,6 +192,7 @@ class TestQuoteDistribution:
         with patch("app.services.quote_stream.asyncio.to_thread", new_callable=AsyncMock) as publish:
             await distribution._announce_active_topics()
 
+        assert publish.await_args is not None
         payload = publish.await_args.args[1]
         assert json.loads(payload)["instrument_ids"] == [123, 123, 456]
 
