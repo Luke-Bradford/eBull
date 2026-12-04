@@ -1608,7 +1608,7 @@ class TestShapeMarketEvidence:
             "as_of": "2026-07-14",
             "window_days": 90,
             "net_shares": 8000.0,
-            "net_value": 120000.5,
+            "net_value": None,
             "rows_missing_price": 2,
         }
 
@@ -1625,8 +1625,7 @@ class TestShapeMarketEvidence:
 
     def test_writer_may_cite_partial_insider_shares_not_value(self) -> None:
         assert "partial_trade_value" in _WRITER_SYSTEM
-        assert "net_shares can be cited" in _WRITER_SYSTEM
-        assert "net_value cannot" in _WRITER_SYSTEM
+        assert "cite net_shares,\n  not net_value" in _WRITER_SYSTEM
 
 
 class TestShapeTaState:

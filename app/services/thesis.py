@@ -1083,12 +1083,13 @@ def _shape_market_evidence(
             status = "no_open_market_activity"
         else:
             status = "incomplete_trade_value"
+        reported_net_value = None if missing_price_count > 0 else net_value
         insider_out = {
             "status": status,
             "as_of": as_of,
             "window_days": 90,
             "net_shares": net_shares,
-            "net_value": net_value,
+            "net_value": reported_net_value,
             "rows_missing_price": missing_price_count,
         }
 
@@ -1538,9 +1539,9 @@ You will be given a research context including:
   settlement-dated FINRA short-interest shares, 90-day net open-market Form 4
   flow (shares and disclosed trade value), and fair-value-band peer-median
   multiples. Each sub-block carries `status` and `as_of`; do not cite a figure
-  when its status is not `ok`, except under `partial_trade_value`: net_shares can be cited, but net_value cannot.
-  Insider flow is P/S transactions only, so it
-  excludes grants and option exercises; negative net shares or value means net
+  when its status is not `ok`. Under `partial_trade_value`, cite net_shares,
+  not net_value. Insider flow is P/S transactions only, so it excludes grants
+  and option exercises; negative net shares or value means net
   selling. Peer medians are comparison inputs, not target prices.
 
 Produce a JSON object with EXACTLY these fields:
