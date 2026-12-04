@@ -813,7 +813,10 @@ def validate_shard(shard: Mapping[str, Any], *, cik10: str, expected_events: int
             if normalise_acceptance(acceptance) != acceptance:
                 raise PitFundamentalsError(f"shard {cik10}: non-canonical acceptance {acceptance!r}")
             ny_dates.setdefault(acceptance, acceptance_ny_date(acceptance))
-        by_accn = {a["accn"]: a["acceptance"] for a in accessions}
+        try:
+            by_accn = {a["accn"]: a["acceptance"] for a in accessions}
+        except (KeyError, TypeError) as exc:
+            raise PitFundamentalsError(f"shard {cik10}: accession index malformed") from exc
         if len(by_accn) != len(accessions) or any(a["form"] not in ADMITTED_FORMS for a in accessions):
             raise PitFundamentalsError(f"shard {cik10}: accession index malformed")
         for accession in accessions:
