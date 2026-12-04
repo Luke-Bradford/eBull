@@ -7,7 +7,7 @@ from typing import Final
 
 import pytest
 
-from scripts.measure_2917_power import DP_UNIVERSE, active_returns, expected_months
+from scripts.measure_2917_power import DP_UNIVERSE, active_returns, expected_months, validated_ni_active_returns
 
 Month = tuple[int, int]
 MONTH: Final[Month] = (1963, 7)
@@ -66,3 +66,11 @@ def test_high_dividend_proxy_refuses_a_post_window_month() -> None:
 
     with pytest.raises(SystemExit, match="contiguous pre-window"):
         active_returns(returns, counts, DP_UNIVERSE)
+
+
+def test_net_share_proxy_refuses_empty_or_non_finite_sections() -> None:
+    with pytest.raises(SystemExit, match="empty"):
+        validated_ni_active_returns({}, {})
+
+    with pytest.raises(SystemExit, match="non-finite"):
+        validated_ni_active_returns({MONTH: {"< 0": math.inf}}, {MONTH: {"< 0": 1.0}})

@@ -56,10 +56,22 @@ def active_returns(
     return out
 
 
+def validated_ni_active_returns(
+    returns: dict[tuple[int, int], dict[str, float]], counts: dict[tuple[int, int], dict[str, float]]
+) -> list[float]:
+    """Apply the D/P reader's boundary guards before the shared NI calculation."""
+    if not returns or not counts:
+        raise SystemExit("return or count section is empty")
+    if any(
+        not math.isfinite(value) for section in (returns, counts) for row in section.values() for value in row.values()
+    ):
+        raise SystemExit("return or count section contains non-finite values")
+    return ni_active_returns(returns, counts, ALL_CAP)
+
+
 def _print_proxy(label: str, active: list[float]) -> None:
     te = statistics.stdev(active) * math.sqrt(12)
-    mean = statistics.fmean(active) * 12
-    print(f"{label}: TE={te:.4f} gross_mean={mean:.4f} gross_IR={mean / te:.4f}")
+    print(f"{label}: TE={te:.4f}")
     for edge in EDGES:
         for years in WINDOW_YEARS:
             cells = ", ".join(f"t>{bar} {power(edge, te, years, bar):.4f}" for bar in T_BARS)
@@ -79,10 +91,9 @@ def main() -> int:
         read_section(args.dp, args.dp_sha256, "Number of Firms in Portfolios"),
         DP_UNIVERSE,
     )
-    ni = ni_active_returns(
+    ni = validated_ni_active_returns(
         read_section(args.ni, args.ni_sha256, "Equal Weighted Returns -- Monthly"),
         read_section(args.ni, args.ni_sha256, "Number of Firms in Portfolios"),
-        ALL_CAP,
     )
     months = expected_months()
     print(f"pre-window months {months[0]}..{months[-1]} n={len(months)}")
