@@ -62,6 +62,8 @@ def validated_ni_active_returns(
     """Apply the D/P reader's boundary guards before the shared NI calculation."""
     if not returns or not counts:
         raise SystemExit("return or count section is empty")
+    if set(returns) != set(expected_months()) or set(counts) != set(expected_months()):
+        raise SystemExit("sections are not the contiguous pre-window sequence")
     if any(
         not math.isfinite(value) for section in (returns, counts) for row in section.values() for value in row.values()
     ):

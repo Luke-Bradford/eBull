@@ -8,6 +8,7 @@ from typing import Final
 import pytest
 
 from scripts.measure_2917_power import DP_UNIVERSE, active_returns, expected_months, validated_ni_active_returns
+from scripts.measure_2903_power import ALL_CAP
 
 Month = tuple[int, int]
 MONTH: Final[Month] = (1963, 7)
@@ -20,6 +21,12 @@ def _valid_sections() -> tuple[dict[Month, dict[str, float]], dict[Month, dict[s
     counts = {
         month: {"Lo 20": 4.0, "Qnt 2": 3.0, "Qnt 3": 2.0, "Qnt 4": 1.0, "Hi 20": 1.0} for month in expected_months()
     }
+    return returns, counts
+
+
+def _valid_ni_sections() -> tuple[dict[Month, dict[str, float]], dict[Month, dict[str, float]]]:
+    returns = {month: {column: 1.5 for column in ALL_CAP} for month in expected_months()}
+    counts = {month: {column: 1.0 for column in ALL_CAP} for month in expected_months()}
     return returns, counts
 
 
@@ -72,5 +79,17 @@ def test_net_share_proxy_refuses_empty_or_non_finite_sections() -> None:
     with pytest.raises(SystemExit, match="empty"):
         validated_ni_active_returns({}, {})
 
+    returns, counts = _valid_ni_sections()
+    returns[MONTH]["< 0"] = math.inf
+
     with pytest.raises(SystemExit, match="non-finite"):
-        validated_ni_active_returns({MONTH: {"< 0": math.inf}}, {MONTH: {"< 0": 1.0}})
+        validated_ni_active_returns(returns, counts)
+
+
+def test_net_share_proxy_refuses_a_missing_pre_window_month() -> None:
+    returns, counts = _valid_ni_sections()
+    returns.pop(MONTH)
+    counts.pop(MONTH)
+
+    with pytest.raises(SystemExit, match="contiguous pre-window"):
+        validated_ni_active_returns(returns, counts)
