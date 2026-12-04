@@ -14,6 +14,7 @@ from app.services.filing_documents import (
 )
 from tests.fixtures.ebull_test_db import ebull_test_conn
 from tests.fixtures.ebull_test_db import test_db_available as _test_db_available
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 __all__ = ["ebull_test_conn"]
 
@@ -85,6 +86,7 @@ def _seed_filing(
         )
         row = cur.fetchone()
         assert row is not None
+    mirror_filing_events_manifest(conn)
     conn.commit()
     return int(row[0])
 
@@ -171,6 +173,7 @@ class TestIngestFilingDocuments:
                 """,
                 (iid,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
         fetcher = _StubIndexFetcher({})
         result = ingest_filing_documents(ebull_test_conn, cast("object", fetcher))  # type: ignore[arg-type]
@@ -214,6 +217,7 @@ class TestIngestFilingDocuments:
                         '0000000506-24-000001', 'https://example.com/x.htm')
                 """,
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
         fetcher = _StubIndexFetcher({"0000000506-24-000001": _INDEX_JSON})
         result = ingest_filing_documents(ebull_test_conn, cast("object", fetcher))  # type: ignore[arg-type]

@@ -300,8 +300,9 @@ def ingest_filing_documents(
             SELECT fe.filing_event_id,
                    fe.provider_filing_id,
                    ei.identifier_value AS cik,
-                   fe.primary_document_url
+                   m.primary_document_url
             FROM filing_events fe
+            JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
             LEFT JOIN filing_documents fd
                 ON fd.filing_event_id = fe.filing_event_id
             JOIN external_identifiers ei
@@ -311,9 +312,9 @@ def ingest_filing_documents(
                 AND ei.is_primary = TRUE
             WHERE fe.provider = 'sec'
               AND fd.id IS NULL
-              AND fe.primary_document_url IS NOT NULL
+              AND m.primary_document_url IS NOT NULL
             GROUP BY fe.filing_event_id, fe.provider_filing_id,
-                     ei.identifier_value, fe.primary_document_url, fe.filing_date
+                     ei.identifier_value, m.primary_document_url, fe.filing_date
             ORDER BY fe.filing_date DESC, fe.filing_event_id DESC
             LIMIT %s
             """,

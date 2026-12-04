@@ -12,6 +12,7 @@ from app.services.def14a_class_bindings import run_class_bindings
 from app.services.def14a_recipients import run_recipient_suppressions
 from app.services.ownership_observations import refresh_def14a_current
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 from tests.test_def14a_recipients import cover_xml
 
 pytestmark = pytest.mark.integration
@@ -74,6 +75,7 @@ def _seed(conn: psycopg.Connection[tuple], *, legacy_shares: int = 342606985) ->
             " primary_document_url) VALUES (%s, %s, %s, 'sec', %s, %s)",
             (iid, filed, form, acc, url),
         )
+    mirror_filing_events_manifest(conn)
     conn.execute(
         "INSERT INTO filing_raw_documents (accession_number, document_kind, payload, source_url)"
         " VALUES (%s, 'def14a_body', %s, %s)",

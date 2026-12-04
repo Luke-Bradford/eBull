@@ -580,14 +580,15 @@ def resolve_cover(
     """The newest usable cover filed strictly before the proxy, within the age bound."""
     candidates = conn.execute(
         """
-        SELECT DISTINCT ON (provider_filing_id) provider_filing_id, filing_date, primary_document_url
-          FROM filing_events
-         WHERE provider = 'sec'
-           AND instrument_id = ANY(%(iids)s)
-           AND filing_type = ANY(%(forms)s)
-           AND filing_date < %(d)s
-           AND filing_date >= %(floor)s
-         ORDER BY provider_filing_id, filing_event_id
+        SELECT DISTINCT ON (fe.provider_filing_id) fe.provider_filing_id, fe.filing_date, m.primary_document_url
+          FROM filing_events fe
+          LEFT JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
+         WHERE fe.provider = 'sec'
+           AND fe.instrument_id = ANY(%(iids)s)
+           AND fe.filing_type = ANY(%(forms)s)
+           AND fe.filing_date < %(d)s
+           AND fe.filing_date >= %(floor)s
+         ORDER BY fe.provider_filing_id, fe.filing_event_id
         """,
         {"iids": sibling_ids, "forms": list(COVER_FORMS), "d": proxy_date, "floor": proxy_date - MAX_COVER_AGE},
     ).fetchall()

@@ -29,6 +29,7 @@ from tests.fixtures.ebull_test_db import (
 from tests.fixtures.ebull_test_db import (
     test_db_available as _test_db_available,
 )
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.skipif(
     not _test_db_available(),
@@ -175,6 +176,7 @@ def _seed_filing_event(
             """,
             (iid, filing_date, form, accession, url, report_date, items),
         )
+    mirror_filing_events_manifest(conn)
 
 
 def _cleanup(conn: psycopg.Connection[Any], iid: int) -> None:

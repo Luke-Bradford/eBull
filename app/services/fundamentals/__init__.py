@@ -4386,14 +4386,12 @@ def execute_refresh(
         # returns the fact-row count (int >= 0) on success, or None
         # on skip / failure. Failures additionally append to `failed`.
         #
-        # Seeds deliberately do NOT pass ``new_filings`` even if the
-        # CIK has entries in ``plan.new_filings_by_cik`` — seeds need
-        # full historical backfill (#268 Chunk E), not just this
-        # cycle's master-index hits. Writing only this week's filings
-        # for a seed would give downstream event triggers a misleading
-        # signal ("look, a filing landed") when the instrument still
-        # lacks most of its history. Chunk E owns the seed-time
-        # filing_events population.
+        # Seeds pass ``new_filings`` too (#2126): a newly tradable CIK's
+        # master-index hits this window must reach ``filing_events`` here,
+        # because ``daily_research_refresh``'s SEC scan (the only other
+        # writer) is skipped when ``enable_filings_fetch_dedupe`` is on.
+        # Older history is still populated by the bootstrap / first-install
+        # filings drain; this only adds the window's own entries.
         for cik in plan.seeds:
             done += 1
             upserted = _run_cik_upsert(
@@ -4404,6 +4402,7 @@ def execute_refresh(
                 run_id=run_id,
                 failed=failed,
                 normalised=normalised,
+                new_filings=plan.new_filings_by_cik.get(cik),
             )
             if upserted is not None:
                 seeded += 1

@@ -22,6 +22,7 @@ from app.services.periodic_report_sections import (
     write_accession_rows,
 )
 from scripts.invalidate_periodic_report_section import invalidate
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 Conn = psycopg.Connection[Any]
 SHA = "a" * 64
@@ -223,6 +224,7 @@ def _event(
             created or datetime(2026, 8, 1, tzinfo=UTC),
         ),
     )
+    mirror_filing_events_manifest(conn)
 
 
 def _seed_world(conn: Conn) -> None:
@@ -250,6 +252,7 @@ def _seed_world(conn: Conn) -> None:
 
 def test_selector_applies_the_target_rule(ebull_test_conn: Conn) -> None:
     _seed_world(ebull_test_conn)
+    mirror_filing_events_manifest(ebull_test_conn)
     ebull_test_conn.commit()
     result = SectionsRunResult(extractor="ext")
     wl = select_worklist(ebull_test_conn, "ext", result)
@@ -268,6 +271,10 @@ def test_selector_applies_the_target_rule(ebull_test_conn: Conn) -> None:
 
 def test_run_end_to_end_then_nothing_is_due(ebull_test_conn: Conn) -> None:
     _seed_world(ebull_test_conn)
+    # #2126: the document URL is read from the manifest, which has no source for 10-KT; the end-to-end run
+    # exercises D-Q1 as a plain 10-K so it still has a URL to fetch (the selector test above keeps the 10-KT).
+    ebull_test_conn.execute("UPDATE filing_events SET filing_type = '10-K' WHERE provider_filing_id = 'D-Q1'")
+    mirror_filing_events_manifest(ebull_test_conn)
     ebull_test_conn.commit()
 
     class Source:

@@ -328,8 +328,9 @@ def ingest_dividend_events(
             SELECT fe.filing_event_id,
                    fe.instrument_id,
                    fe.provider_filing_id,
-                   fe.primary_document_url
+                   m.primary_document_url
             FROM filing_events fe
+            JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
             LEFT JOIN dividend_events de
               ON de.instrument_id = fe.instrument_id
              AND de.source_accession = fe.provider_filing_id
@@ -337,7 +338,7 @@ def ingest_dividend_events(
               AND fe.filing_type = '8-K'
               AND fe.items IS NOT NULL
               AND '8.01' = ANY(fe.items)
-              AND fe.primary_document_url IS NOT NULL
+              AND m.primary_document_url IS NOT NULL
               AND (
                     de.id IS NULL
                  OR (

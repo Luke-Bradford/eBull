@@ -33,6 +33,7 @@ from app.jobs.sec_manifest_worker import (
 )
 from app.services.sec_manifest import get_manifest_row, record_manifest_entry
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 # Minimal HTML body the real ``extract_business_section`` parser
 # accepts: Item 1 heading + body + Item 1A boundary. The body length
@@ -149,6 +150,8 @@ def _seed_filing_event(
         """,
         (accession, instrument_id, filing_type, filing_date, primary_doc_url),
     )
+    if filing_type == "10-K":  # the amendment's own manifest row comes from _seed_pending_10k
+        mirror_filing_events_manifest(conn, accession)
 
 
 @pytest.fixture(autouse=True)

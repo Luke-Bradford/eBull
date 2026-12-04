@@ -326,6 +326,13 @@ class Settings(BaseSettings):
     # amendments) — the only difference is ``primary_document_url``
     # may be the generic index page rather than the specific document.
     # Companies House filings path is unaffected.
+    # #2126: the document fetchers (business summary, 8-K, Form 3/4,
+    # DEF 14A, dividend calendar, filing documents, periodic sections)
+    # now read ``sec_filing_manifest.primary_document_url``, and seed
+    # CIKs write their master-index entries, so the two gaps that
+    # blocked the flip are closed. Still False: the flip itself is the
+    # operator's call (remaining gaps: 10-KT/10-QT and N-CEN have no
+    # manifest source, so their specific URLs still come from this scan).
     # Ship as False (default) → operator flips True → observe ~1 week
     # → follow-up PR deletes the guarded SEC block.
     enable_filings_fetch_dedupe: bool = False

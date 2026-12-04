@@ -13,6 +13,7 @@ from app.services.business_summary import (
     get_business_summary,
     ingest_business_summaries,
 )
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.integration
 
@@ -58,6 +59,7 @@ def _seed_10k(
             """,
             (instrument_id, filing_date, accession, url),
         )
+    mirror_filing_events_manifest(conn)
     conn.commit()
 
 
@@ -190,6 +192,7 @@ class TestIngestBusinessSummaries:
                 """,
                 (iid,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
         fetcher = _StubFetcher({"https://www.sec.gov/Archives/amend.htm": _ITEM_1_HTML})
         result = ingest_business_summaries(ebull_test_conn, cast("object", fetcher))  # type: ignore[arg-type]
@@ -270,6 +273,7 @@ class TestIngestBusinessSummaries:
                 """,
                 (iid,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
         fetcher = _StubFetcher({})
         result = ingest_business_summaries(ebull_test_conn, cast("object", fetcher))  # type: ignore[arg-type]
@@ -857,6 +861,7 @@ class TestTenKAFallback:
                 "'AMEND-A', 'https://www.sec.gov/Archives/amend.htm')",
                 (iid,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
 
         fetcher = _StubFetcher(
@@ -896,6 +901,7 @@ class TestTenKAFallback:
                 "'AMEND-B', 'https://www.sec.gov/Archives/amend2.htm')",
                 (iid,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
 
         fetcher = _StubFetcher({"https://www.sec.gov/Archives/amend2.htm": self._PART_III_HTML})

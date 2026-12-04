@@ -1060,8 +1060,10 @@ def fetch_business_summary_body_now(
 
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT primary_document_url FROM filing_events "
-                "WHERE provider = 'sec' AND provider_filing_id = %s "
+                # #2126 — the document URL lives on the manifest, not
+                # filing_events (master-index rows carry only the index page).
+                "SELECT primary_document_url FROM sec_filing_manifest "
+                "WHERE accession_number = %s "
                 "AND primary_document_url IS NOT NULL LIMIT 1",
                 (accession,),
             )
@@ -1677,13 +1679,14 @@ def _find_prior_plain_10k(
         cur.execute(
             """
             SELECT fe.provider_filing_id,
-                   fe.primary_document_url,
+                   m.primary_document_url,
                    fe.filing_date
               FROM filing_events fe
+              JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
              WHERE fe.provider = 'sec'
                AND fe.filing_type = '10-K'
                AND fe.instrument_id = %(iid)s
-               AND fe.primary_document_url IS NOT NULL
+               AND m.primary_document_url IS NOT NULL
                AND fe.filing_date < (
                     SELECT filing_date FROM filing_events
                      WHERE provider = 'sec' AND provider_filing_id = %(acc)s
@@ -1941,14 +1944,15 @@ def ingest_business_summaries(
                 SELECT DISTINCT ON (fe.instrument_id)
                        fe.instrument_id,
                        fe.provider_filing_id,
-                       fe.primary_document_url,
+                       m.primary_document_url,
                        fe.filing_type,
                        fe.filing_date,
                        fe.filing_event_id
                 FROM filing_events fe
+                JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                 WHERE fe.provider = 'sec'
                   AND fe.filing_type IN ('10-K', '10-K/A')
-                  AND fe.primary_document_url IS NOT NULL
+                  AND m.primary_document_url IS NOT NULL
                   AND (%(min_filing_date)s::date IS NULL
                        OR fe.filing_date >= %(min_filing_date)s)
                 ORDER BY fe.instrument_id, fe.filing_date DESC, fe.filing_event_id DESC

@@ -8,6 +8,7 @@ import psycopg
 import pytest
 
 from app.services.eight_k_events import ingest_8k_events, list_8k_filings
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.integration
 
@@ -78,6 +79,7 @@ def _seed_8k(
             """,
             (instrument_id, filing_date, filing_type, accession, url, items),
         )
+    mirror_filing_events_manifest(conn)
     conn.commit()
 
 
@@ -200,6 +202,7 @@ class TestIngest8KEvents:
                 """,
                 (iid,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
         fetcher = _StubFetcher({})
         result = ingest_8k_events(ebull_test_conn, cast("object", fetcher))  # type: ignore[arg-type]

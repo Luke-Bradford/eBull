@@ -2930,12 +2930,13 @@ def ingest_insider_transactions_for_instrument(
             """
             SELECT fe.instrument_id,
                    fe.provider_filing_id,
-                   fe.primary_document_url
+                   m.primary_document_url
             FROM filing_events fe
+            JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
             LEFT JOIN insider_filings fil ON fil.accession_number = fe.provider_filing_id
             WHERE fe.provider = 'sec'
               AND fe.filing_type IN ('4', '4/A')
-              AND fe.primary_document_url IS NOT NULL
+              AND m.primary_document_url IS NOT NULL
               AND fe.instrument_id = %(iid)s
               AND fil.accession_number IS NULL
               AND fe.filing_date >= %(retention_cutoff)s
@@ -2993,12 +2994,13 @@ def ingest_insider_transactions(
             WITH per_accession AS (
                 SELECT DISTINCT ON (fe.provider_filing_id)
                     fe.instrument_id, fe.provider_filing_id,
-                    fe.primary_document_url, fe.filing_date, fe.filing_event_id
+                    m.primary_document_url, fe.filing_date, fe.filing_event_id
                 FROM filing_events fe
+                JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                 LEFT JOIN insider_filings fil ON fil.accession_number = fe.provider_filing_id
                 WHERE fe.provider = 'sec'
                   AND fe.filing_type IN ('4', '4/A')
-                  AND fe.primary_document_url IS NOT NULL
+                  AND m.primary_document_url IS NOT NULL
                   AND fil.accession_number IS NULL
                   AND fe.filing_date >= %(retention_cutoff)s
                 ORDER BY fe.provider_filing_id, fe.instrument_id
@@ -3223,10 +3225,11 @@ def ingest_insider_transactions_backfill(
                 SELECT DISTINCT ON (fe.provider_filing_id)
                     fe.instrument_id, fe.provider_filing_id
                 FROM filing_events fe
+                JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                 LEFT JOIN insider_filings fil ON fil.accession_number = fe.provider_filing_id
                 WHERE fe.provider = 'sec'
                   AND fe.filing_type IN ('4', '4/A')
-                  AND fe.primary_document_url IS NOT NULL
+                  AND m.primary_document_url IS NOT NULL
                   AND fil.accession_number IS NULL
                   AND fe.filing_date >= %(retention_cutoff)s
                 ORDER BY fe.provider_filing_id, fe.instrument_id
@@ -3265,13 +3268,14 @@ def ingest_insider_transactions_backfill(
                 """
                 SELECT fe.instrument_id,
                        fe.provider_filing_id,
-                       fe.primary_document_url
+                       m.primary_document_url
                 FROM filing_events fe
+                JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                 LEFT JOIN insider_filings fil
                     ON fil.accession_number = fe.provider_filing_id
                 WHERE fe.provider = 'sec'
                   AND fe.filing_type IN ('4', '4/A')
-                  AND fe.primary_document_url IS NOT NULL
+                  AND m.primary_document_url IS NOT NULL
                   AND fe.instrument_id = %(iid)s
                   AND fil.accession_number IS NULL
                   AND fe.filing_date >= %(retention_cutoff)s

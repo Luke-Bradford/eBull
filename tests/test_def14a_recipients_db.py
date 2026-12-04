@@ -17,6 +17,7 @@ from app.services.def14a_recipients import (
 )
 from app.services.ownership_observations import refresh_def14a_current
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 from tests.test_def14a_recipients import cover_xml
 
 pytestmark = pytest.mark.integration
@@ -78,6 +79,7 @@ def _seed(conn: psycopg.Connection[tuple]) -> None:
             """,
             (iid, filed, form, acc, url),
         )
+    mirror_filing_events_manifest(conn)
     for iid in (1, 2):
         refresh_def14a_current(conn, instrument_id=iid)
 

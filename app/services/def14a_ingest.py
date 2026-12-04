@@ -361,13 +361,14 @@ def discover_pending_def14a(
                     -- and no sibling profile either; parser-side helper
                     -- short-circuits CIK-missing).
                     SELECT fe.provider_filing_id, fe.instrument_id,
-                           fe.filing_date, fe.primary_document_url
+                           fe.filing_date, m.primary_document_url
                     FROM filing_events fe
+                    JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                     LEFT JOIN def14a_ingest_log log
                         ON log.accession_number = fe.provider_filing_id
                     WHERE fe.provider = 'sec'
                       AND fe.filing_type = ANY(%(forms)s)
-                      AND fe.primary_document_url IS NOT NULL
+                      AND m.primary_document_url IS NOT NULL
                       AND log.accession_number IS NULL
                       AND fe.instrument_id = %(iid)s
                       AND (%(min_filing_date)s::date IS NULL
@@ -388,9 +389,10 @@ def discover_pending_def14a(
                     WITH per_accession AS (
                         SELECT DISTINCT ON (fe.provider_filing_id)
                             fe.provider_filing_id, fe.filing_date,
-                            fe.filing_type, fe.primary_document_url,
+                            fe.filing_type, m.primary_document_url,
                             fe.filing_event_id
                         FROM filing_events fe
+                        LEFT JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                         JOIN instrument_sec_profile isp
                             ON isp.instrument_id = fe.instrument_id
                         WHERE fe.provider = 'sec'
@@ -409,12 +411,14 @@ def discover_pending_def14a(
                         FROM per_accession
                     )
                     SELECT fe.provider_filing_id, fe.instrument_id,
-                           fe.filing_date, fe.primary_document_url
+                           fe.filing_date, m.primary_document_url
                     FROM ranked r
                     JOIN filing_events fe
                         ON fe.provider_filing_id = r.provider_filing_id
                        AND fe.provider = 'sec'
-                       AND fe.primary_document_url IS NOT NULL
+                    JOIN sec_filing_manifest m
+                        ON m.accession_number = fe.provider_filing_id
+                       AND m.primary_document_url IS NOT NULL
                     LEFT JOIN def14a_ingest_log log
                         ON log.accession_number = r.provider_filing_id
                     WHERE log.accession_number IS NULL
@@ -444,9 +448,10 @@ def discover_pending_def14a(
                     -- siblings.
                     SELECT DISTINCT ON (fe.provider_filing_id)
                         fe.provider_filing_id, fe.instrument_id, fe.filing_date,
-                        fe.filing_type, fe.primary_document_url,
+                        fe.filing_type, m.primary_document_url,
                         fe.filing_event_id, isp.cik
                     FROM filing_events fe
+                    LEFT JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                     LEFT JOIN instrument_sec_profile isp
                         ON isp.instrument_id = fe.instrument_id
                     WHERE fe.provider = 'sec'
