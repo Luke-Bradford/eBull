@@ -77,6 +77,7 @@ from app.services.bootstrap_state import (
     mark_stage_success,
     read_latest_run_with_stages,
 )
+from app.services.external_identity import apply_runtime_overrides
 from app.services.process_stop import is_stop_requested
 from app.services.process_stop import mark_completed as mark_stop_completed
 from app.services.process_stop import mark_observed as mark_stop_observed
@@ -2916,6 +2917,9 @@ def run_bootstrap_orchestrator() -> None:
 
     with psycopg.connect(database_url) as conn:
         snapshot = read_latest_run_with_stages(conn)
+        # #1280 — this process may predate the wizard save; pick up the stored SEC
+        # email / OpenFIGI key before any stage builds a provider.
+        apply_runtime_overrides(conn)
     if snapshot is None:
         logger.error("bootstrap_orchestrator: no bootstrap_runs row found; nothing to do")
         return

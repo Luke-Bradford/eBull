@@ -56,6 +56,7 @@ from app.api.ranking_pot import router as ranking_pot_router
 from app.api.recommendations import router as recommendations_router
 from app.api.reports import router as reports_router
 from app.api.scores import router as scores_router
+from app.api.setup_external_identity import router as setup_external_identity_router
 from app.api.sse_quotes import router as sse_quotes_router
 from app.api.strategies import router as strategies_router
 from app.api.sync import router as sync_router
@@ -213,11 +214,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # need a boot-time presence guard'.
     # ``autocommit=True`` at connect time so no implicit tx is opened
     # before the helper's ``conn.transaction()`` BEGIN.
+    from app.services.external_identity import apply_runtime_overrides
     from app.services.runtime_config import ensure_runtime_config_singleton
 
     def _ensure_runtime_config_singleton_probe() -> None:
         with psycopg.connect(settings.database_url, autocommit=True) as guard_conn:
             ensure_runtime_config_singleton(guard_conn)
+            # #1280 — wizard-stored SEC email / OpenFIGI key override the env values.
+            apply_runtime_overrides(guard_conn)
 
     await asyncio.to_thread(_ensure_runtime_config_singleton_probe)
 
@@ -352,6 +356,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.broker_key_loaded = boot.broker_encryption_key is not None
     if boot.broker_encryption_key is not None:
         set_broker_encryption_key(boot.broker_encryption_key)
+        # #1280 — the stored OpenFIGI key is decrypted with this key, so the
+        # earlier startup apply (before the key was loaded) could not read it.
+        from app.services.external_identity import refresh_from_database
+
+        refresh_from_database()
     logger.info(
         "Master-key bootstrap: state=%s broker_key_loaded=%s",
         boot.state,
@@ -654,6 +663,7 @@ app.include_router(sync_router)
 app.include_router(system_router)
 app.include_router(tax_router)
 app.include_router(bootstrap_router)
+app.include_router(setup_external_identity_router)
 app.include_router(theses_router)
 app.include_router(instrument_thesis_router)
 app.include_router(watchlist_router)

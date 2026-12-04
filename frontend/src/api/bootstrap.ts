@@ -127,3 +127,26 @@ export function markBootstrapComplete(): Promise<BootstrapMarkCompleteResponse> 
     { method: "POST" },
   );
 }
+
+// ---------------------------------------------------------------------------
+// Setup wizard: SEC contact email + OpenFIGI key (#1280)
+// Backend: app/api/setup_external_identity.py
+// ---------------------------------------------------------------------------
+
+export function saveSecUserAgentEmail(
+  email: string,
+): Promise<{ sec_user_agent_configured: boolean }> {
+  return apiFetch<{ sec_user_agent_configured: boolean }>(
+    "/system/setup/sec-user-agent",
+    { method: "PUT", body: JSON.stringify({ email }) },
+  );
+}
+
+export function saveOpenFigiKey(
+  apiKey: string,
+): Promise<{ openfigi_key_present: boolean }> {
+  return apiFetch<{ openfigi_key_present: boolean }>(
+    "/system/setup/openfigi-key",
+    { method: "PUT", body: JSON.stringify({ api_key: apiKey }) },
+  );
+}

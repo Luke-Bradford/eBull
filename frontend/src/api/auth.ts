@@ -68,6 +68,9 @@ export interface BootstrapStateResponse {
   boot_state: string;
   needs_setup: boolean;
   needs_broker_credentials: boolean;
+  // #1280 — SEC contact email is still the placeholder; operator must supply
+  // a real one (/setup/data-sources) before the main app is reachable.
+  needs_sec_user_agent: boolean;
 }
 
 export function getBootstrapState(): Promise<BootstrapStateResponse> {

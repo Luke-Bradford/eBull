@@ -46,11 +46,12 @@ from app.services.strategy_core_submission_gate import CORE_SUBMISSION_ADVISORY_
 
 logger = logging.getLogger(__name__)
 
-# Allow-list of providers accepted by this ticket. Kept narrow: the
-# eToro consumer migration (ticket C / #100) is the first real caller
-# and we do not want to pre-invent slots for unrelated providers.
-Provider = Literal["etoro"]
-ALLOWED_PROVIDERS: frozenset[str] = frozenset({"etoro"})
+# Allow-list of providers. Kept narrow: eToro (ticket C / #100) plus the
+# optional OpenFIGI key the setup wizard stores (#1280, sql/528) so that
+# third-party API keys share the encrypted store rather than sitting in
+# plaintext config columns.
+Provider = Literal["etoro", "openfigi"]
+ALLOWED_PROVIDERS: frozenset[str] = frozenset({"etoro", "openfigi"})
 
 # Canonical environment values. Validated at the service boundary so
 # callers never construct ad-hoc strings.

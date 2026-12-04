@@ -29,7 +29,10 @@ no leverage, no shorting, no silent bypass of failed checks.
 2. **Configure environment.** Copy `.env.example` to `.env` and fill
    in DB connection + SEC user-agent. The `EBULL_SEC_USER_AGENT`
    header is required by SEC EDGAR's fair-use policy (10 req/s,
-   identifying the requester).
+   identifying the requester). A real contact email is mandatory: the
+   setup wizard asks for it (or set it here), and bootstrap refuses to
+   run on the placeholder. OpenFIGI key is optional. See
+   [ONBOARDING](ONBOARDING.md).
 
 3. **Provision the database.** Run all migrations under `sql/`. The
    ingest stack uses `_dev` for live operator work; `_test` is for
