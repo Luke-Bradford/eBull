@@ -130,7 +130,7 @@ class Shard:
             "events": sorted(self.events, key=pf._event_order),
             "rejections": sorted(self.rejections, key=pf._rejection_order),
             "accessions": sorted(
-                ({"accn": a, "acceptance": t, "form": f} for a, (t, f) in self.accessions.items()),
+                ({"accn": a, "acceptance": t, "form": f, "clock": pf.CLOCK_HEADER} for a, (t, f) in self.accessions.items()),
                 key=pf._accession_order,
             ),
         }
