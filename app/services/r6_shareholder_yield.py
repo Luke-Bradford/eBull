@@ -13,7 +13,7 @@ import bisect
 import math
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Final
+from typing import Final, cast
 
 PORTFOLIO_COUNT: Final = 10
 _ZERO: Final = Decimal(0)
@@ -47,20 +47,22 @@ class ShareholderYieldInput:
         )
         if any(value is None or not value.is_finite() for value in values):
             return None
-        assert all(value is not None for value in values)
+        dividends, buybacks, current_shares, prior_shares, current_debt, prior_debt, market_cap = (
+            cast(Decimal, value) for value in values
+        )
         if (
-            self.market_cap <= _ZERO
-            or self.dividends_paid < _ZERO
-            or self.buyback_spend < _ZERO
-            or self.current_shares <= _ZERO
-            or self.prior_shares <= _ZERO
-            or self.current_debt < _ZERO
-            or self.prior_debt < _ZERO
+            market_cap <= _ZERO
+            or dividends < _ZERO
+            or buybacks < _ZERO
+            or current_shares <= _ZERO
+            or prior_shares <= _ZERO
+            or current_debt < _ZERO
+            or prior_debt < _ZERO
         ):
             return None
-        net_buybacks = self.buyback_spend if self.current_shares < self.prior_shares else _ZERO
-        debt_paydown = max(self.prior_debt - self.current_debt, _ZERO)
-        return (self.dividends_paid + net_buybacks + debt_paydown) / self.market_cap
+        net_buybacks = buybacks if current_shares < prior_shares else _ZERO
+        debt_paydown = max(prior_debt - current_debt, _ZERO)
+        return (dividends + net_buybacks + debt_paydown) / market_cap
 
 
 def _nearest_rank_breakpoints(values: list[Decimal]) -> tuple[Decimal, ...]:
