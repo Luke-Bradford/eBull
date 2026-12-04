@@ -910,6 +910,7 @@ class TestAssembleContextEnrichment:
         assert context["analytics_evidence"] is None
         assert any("from finra_short_interest_current" in sql for sql in context_connection.sql_log)
         assert any("from insider_transactions" in sql for sql in context_connection.sql_log)
+        assert any("count(*) filter (where it.price is null)" in sql for sql in context_connection.sql_log)
 
         # #2017 final review (Important): this is the only place a REAL
         # _assemble_context output flows into hash_context/summarize_context.
@@ -1526,7 +1527,7 @@ class TestShapeMarketEvidence:
     def test_statused_source_figures_and_peer_medians_reach_the_writer(self) -> None:
         out = _shape_market_evidence(
             short_interest=(Decimal("1250000"), Decimal("1300000"), Decimal("3.2"), Decimal("-3.8"), date(2026, 7, 15)),
-            insider=(Decimal("8000"), Decimal("120000.50"), date(2026, 7, 14)),
+            insider=(Decimal("8000"), Decimal("120000.50"), date(2026, 7, 14), 0),
             fair_value_band={
                 "available": True,
                 "as_of_date": "2026-07-15",
@@ -1554,6 +1555,7 @@ class TestShapeMarketEvidence:
             "window_days": 90,
             "net_shares": 8000.0,
             "net_value": 120000.5,
+            "rows_missing_price": 0,
         }
         assert out["peer_median_multiples"] == {
             "status": "ok",
@@ -1572,7 +1574,7 @@ class TestShapeMarketEvidence:
     def test_malformed_or_unstamped_values_are_not_usable_evidence(self) -> None:
         out = _shape_market_evidence(
             short_interest=("not-a-number", None, None, None, "2026-07-15"),
-            insider=(None, None, date(2026, 7, 14)),
+            insider=(None, None, date(2026, 7, 14), 0),
             fair_value_band={
                 "available": True,
                 "as_of_date": None,
@@ -1591,6 +1593,22 @@ class TestShapeMarketEvidence:
             "status": "incomplete_snapshot",
             "as_of": None,
             "multiples": {"pe": 18.5},
+        }
+
+    def test_missing_trade_prices_make_insider_value_partial(self) -> None:
+        out = _shape_market_evidence(
+            short_interest=None,
+            insider=(Decimal("8000"), Decimal("120000.50"), date(2026, 7, 14), 2),
+            fair_value_band={"available": False, "reason": "no_band"},
+        )
+
+        assert out["insider_net_90d"] == {
+            "status": "partial_trade_value",
+            "as_of": "2026-07-14",
+            "window_days": 90,
+            "net_shares": 8000.0,
+            "net_value": 120000.5,
+            "rows_missing_price": 2,
         }
 
 

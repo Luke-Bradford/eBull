@@ -1069,9 +1069,13 @@ def _shape_market_evidence(
         as_of = insider[2].isoformat() if isinstance(insider[2], (date, datetime)) else None
         net_shares = _to_float(insider[0])
         net_value = _to_float(insider[1])
+        rows_missing_price = _to_float(insider[3])
+        missing_price_count = int(rows_missing_price) if rows_missing_price is not None else 0
         insider_out = {
             "status": (
-                "ok"
+                "partial_trade_value"
+                if missing_price_count > 0
+                else "ok"
                 if as_of is not None and net_shares is not None and net_value is not None
                 else "no_open_market_activity"
                 if as_of is None and net_shares == 0 and net_value is None
@@ -1081,6 +1085,7 @@ def _shape_market_evidence(
             "window_days": 90,
             "net_shares": net_shares,
             "net_value": net_value,
+            "rows_missing_price": missing_price_count,
         }
 
     band_reason = fair_value_band.get("reason")
@@ -1405,7 +1410,8 @@ def _assemble_context(
                    WHEN it.txn_code = 'P' THEN it.shares * it.price
                    WHEN it.txn_code = 'S' THEN -it.shares * it.price
                    ELSE 0 END) AS net_value,
-               MAX(it.txn_date) AS latest_txn_date
+               MAX(it.txn_date) AS latest_txn_date,
+               COUNT(*) FILTER (WHERE it.price IS NULL) AS rows_missing_price
         FROM insider_transactions it
         INNER JOIN insider_filings f
             ON f.accession_number = it.accession_number
