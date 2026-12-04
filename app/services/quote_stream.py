@@ -29,6 +29,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -61,6 +62,12 @@ QUOTE_NOTIFY_CHANNEL: Final[str] = "ebull_quote_tick"
 ETORO_WS_SUBSCRIBER_LOCK_KEY: Final[int] = 0x6562_756C_6C5F_5753  # 'ebull_WS'
 _LISTEN_TIMEOUT_S: Final[float] = 1.0
 _WS_LOCK_RETRY_S: Final[float] = 5.0
+# Remote subscriptions are held in memory by the WS-holder. A worker killed
+# without its SSE generators unwinding cannot send unsubscribe messages, so
+# remove its visibility refs after a bounded silence rather than pinning eToro
+# topics forever. Every living non-holder replays its refs when a holder starts.
+_REMOTE_TOPIC_REF_TTL_S: Final[float] = 60.0
+_REMOTE_TOPIC_REF_EXPIRY_POLL_S: Final[float] = 5.0
 
 
 def _open_quote_listener_connection() -> psycopg.Connection[Any]:
@@ -156,7 +163,9 @@ class QuoteDistribution:
         self._remove_instruments: Callable[[list[int]], Awaitable[None]] | None = None
         self._local_topic_refs: dict[int, int] = {}
         self._remote_topic_refs: dict[str, dict[int, int]] = {}
+        self._remote_topic_last_seen: dict[str, float] = {}
         self._subscription_tasks: set[asyncio.Task[None]] = set()
+        self._expiry_task: asyncio.Task[None] | None = None
         self._notifier_conn: Any | None = None
         self._notifier_lock = threading.Lock()
 
@@ -303,10 +312,15 @@ class QuoteDistribution:
         except TypeError, ValueError, KeyError, json.JSONDecodeError:
             logger.warning("quote distribution ignored malformed subscription notification")
             return
-        if operation == "subscribe" and self._add_instruments is not None:
+        await self.expire_remote_subscriptions()
+        if operation == "keepalive":
+            if origin in self._remote_topic_refs:
+                self._remote_topic_last_seen[origin] = time.monotonic()
+        elif operation == "subscribe" and self._add_instruments is not None:
             origin_refs = self._remote_topic_refs.setdefault(origin, {})
             for instrument_id in instrument_ids:
                 origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
+            self._remote_topic_last_seen[origin] = time.monotonic()
             await self._add_instruments(instrument_ids)
         elif operation == "unsubscribe" and self._remove_instruments is not None:
             origin_refs = self._remote_topic_refs.get(origin)
@@ -324,8 +338,35 @@ class QuoteDistribution:
                     origin_refs[instrument_id] = ref_count - 1
             if not origin_refs:
                 self._remote_topic_refs.pop(origin, None)
+                self._remote_topic_last_seen.pop(origin, None)
+            else:
+                self._remote_topic_last_seen[origin] = time.monotonic()
             if removable_ids:
                 await self._remove_instruments(removable_ids)
+
+    async def expire_remote_subscriptions(self, *, now: float | None = None) -> None:
+        """Release topic refs belonging to workers silent past the death grace period."""
+        if self._remove_instruments is None:
+            return
+        current_time = time.monotonic() if now is None else now
+        expired_origins = [
+            origin
+            for origin, last_seen in self._remote_topic_last_seen.items()
+            if current_time - last_seen >= _REMOTE_TOPIC_REF_TTL_S
+        ]
+        for origin in expired_origins:
+            origin_refs = self._remote_topic_refs.pop(origin, {})
+            self._remote_topic_last_seen.pop(origin, None)
+            instrument_ids = [
+                instrument_id for instrument_id, ref_count in origin_refs.items() for _ in range(ref_count)
+            ]
+            if instrument_ids:
+                await self._remove_instruments(instrument_ids)
+
+    async def _announce_active_topics(self) -> None:
+        """Keep the holder's ref for this live worker distinct from a dead worker's."""
+        if self._local_topic_refs:
+            await asyncio.to_thread(self._publish_payload, self.encode_subscription("keepalive", []))
 
     def _schedule_subscription_delivery(self, payload: str) -> None:
         self._track_delivery_task(asyncio.create_task(self.deliver_subscription(payload)))
@@ -351,6 +392,7 @@ class QuoteDistribution:
         if self._thread is not None:
             return
         self._loop = asyncio.get_running_loop()
+        self._expiry_task = asyncio.create_task(self._expire_remote_topics())
         self._thread = threading.Thread(target=self._listen, name="api-quote-distribution", daemon=True)
         self._thread.start()
 
@@ -358,6 +400,9 @@ class QuoteDistribution:
         self._stop_event.set()
         if self._thread is not None:
             self._thread.join(timeout=_LISTEN_TIMEOUT_S + 1.0)
+        if self._expiry_task is not None:
+            self._expiry_task.cancel()
+            self._expiry_task = None
         for task in tuple(self._subscription_tasks):
             task.cancel()
         with self._notifier_lock:
@@ -394,6 +439,12 @@ class QuoteDistribution:
             except Exception:
                 logger.exception("quote distribution listener failed; reconnecting")
                 self._stop_event.wait(_LISTEN_TIMEOUT_S)
+
+    async def _expire_remote_topics(self) -> None:
+        while not self._stop_event.is_set():
+            await asyncio.sleep(_REMOTE_TOPIC_REF_EXPIRY_POLL_S)
+            await self._announce_active_topics()
+            await self.expire_remote_subscriptions()
 
 
 @dataclass(eq=False)

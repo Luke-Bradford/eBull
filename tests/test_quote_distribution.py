@@ -6,10 +6,11 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.services.etoro_websocket import QuoteUpdate
 from app.services.quote_stream import (
+    _REMOTE_TOPIC_REF_TTL_S,
     ETORO_WS_SUBSCRIBER_LOCK_KEY,
     QuoteBus,
     QuoteDistribution,
@@ -90,6 +91,43 @@ class TestQuoteDistribution:
         await distribution.deliver_subscription(payload)
 
         assert distribution._remote_topic_refs == {}
+
+    async def test_expired_remote_worker_topics_are_unsubscribed(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        remove_instruments = AsyncMock()
+        distribution.set_subscription_handler(add_instruments, remove_instruments)
+        payload = json.dumps(
+            {"kind": "subscription", "origin": "dead-worker", "operation": "subscribe", "instrument_ids": [123]}
+        )
+
+        await distribution.deliver_subscription(payload)
+        last_seen = distribution._remote_topic_last_seen["dead-worker"]
+        await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+
+        remove_instruments.assert_awaited_once_with([123])
+        assert distribution._remote_topic_refs == {}
+        assert distribution._remote_topic_last_seen == {}
+
+    async def test_keepalive_preserves_a_live_remote_workers_topics(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        remove_instruments = AsyncMock()
+        distribution.set_subscription_handler(AsyncMock(), remove_instruments)
+        subscribe = json.dumps(
+            {"kind": "subscription", "origin": "live-worker", "operation": "subscribe", "instrument_ids": [123]}
+        )
+        keepalive = json.dumps(
+            {"kind": "subscription", "origin": "live-worker", "operation": "keepalive", "instrument_ids": []}
+        )
+
+        with patch("app.services.quote_stream.time.monotonic", return_value=0.0):
+            await distribution.deliver_subscription(subscribe)
+        with patch("app.services.quote_stream.time.monotonic", return_value=_REMOTE_TOPIC_REF_TTL_S - 1):
+            await distribution.deliver_subscription(keepalive)
+        await distribution.expire_remote_subscriptions(now=_REMOTE_TOPIC_REF_TTL_S)
+
+        remove_instruments.assert_not_awaited()
+        assert distribution._remote_topic_refs == {"live-worker": {123: 1}}
 
     async def test_resync_replays_a_remote_workers_active_topics_to_the_new_holder(self) -> None:
         notifier = MagicMock()
