@@ -25,6 +25,7 @@ from typing import Any, Final, Literal
 import psycopg
 
 from app.db.snapshot import snapshot_read
+from app.services.engine_book_risk_replay import REPLAY_2008, REPLAY_2020, load_scenario_closes, replay_book
 from app.services.engine_pot_risk import book_membership, engine_book_rows
 from app.services.market_calendar import latest_completed_us_session, us_market_status
 from app.services.risk_metrics import (
@@ -42,7 +43,8 @@ from app.services.strategy_engine_capital import load_engine_capital_authority
 
 # v2 (#3612) added STRESS_2008; v1 rows carry no 2008 figure (sql/481). v3 (#3612) measures x1 shorts with
 # signed weights instead of refusing them, and stores net_usd (sql/483); spec section "v3: signed weights".
-ENGINE_BOOK_RISK_POLICY: Final = "engine-book-risk-v3"
+# v4 (#3612) replays the book on each instrument's own 2008 / 2020 closes (sql/529); spec "v4: replay".
+ENGINE_BOOK_RISK_POLICY: Final = "engine-book-risk-v4"
 WINDOW_RETURNS: Final = TRADING_DAYS
 MIN_OBS: Final = MIN_RETURNS_VOL_BETA
 EWMA_LAMBDA: Final = Decimal("0.94")
@@ -104,6 +106,8 @@ class BookInputs:
     # instrument -> {date: close}; SPY likewise. A close may be invalid (None, non-finite, <= 0).
     closes: Mapping[int, Mapping[date, Decimal | None]]
     spy_closes: Mapping[date, Decimal | None]
+    # instrument -> {date: close} on the engine_book_risk_replay scenario dates only (v4).
+    scenario_closes: Mapping[int, Mapping[date, Decimal | None]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -135,6 +139,10 @@ class Snapshot:
     stress_2008_pct: Decimal
     stress_2020_pct: Decimal
     stress_2022_pct: Decimal
+    replay_2008_pct: Decimal
+    replay_2020_pct: Decimal
+    replay_2008_covered_pct: Decimal
+    replay_2020_covered_pct: Decimal
     checks: dict[str, dict[str, Any]]
     positions: list[dict[str, Any]] = field(default_factory=list)
     policy_version: str = ENGINE_BOOK_RISK_POLICY
@@ -263,6 +271,16 @@ def compute_snapshot(inputs: BookInputs) -> Snapshot:
             * _HUNDRED
         )
 
+    def fallback(shock: Decimal) -> dict[int, Decimal]:
+        return {i: max(-_ONE, betas.get(i, assumed.get(i, _ONE)) * shock) for i in weights}
+
+    replay_2008 = replay_book(
+        REPLAY_2008.peak, REPLAY_2008.trough, weights, inputs.scenario_closes, fallback(STRESS_2008)
+    )
+    replay_2020 = replay_book(
+        REPLAY_2020.peak, REPLAY_2020.trough, weights, inputs.scenario_closes, fallback(STRESS_2020)
+    )
+
     hist_vol = ewma = beta = None
     vol_n = beta_n = 0
     first = last = None
@@ -305,6 +323,12 @@ def compute_snapshot(inputs: BookInputs) -> Snapshot:
         "stress_2008_vs_max_drawdown": _check(stress_2008, limit_dd, limit_dd is not None and stress_2008 < -limit_dd),
         "stress_2020_vs_max_drawdown": _check(stress_2020, limit_dd, limit_dd is not None and stress_2020 < -limit_dd),
         "stress_2022_vs_max_drawdown": _check(stress_2022, limit_dd, limit_dd is not None and stress_2022 < -limit_dd),
+        "replay_2008_vs_max_drawdown": _check(
+            replay_2008.replay_pct, limit_dd, limit_dd is not None and replay_2008.replay_pct < -limit_dd
+        ),
+        "replay_2020_vs_max_drawdown": _check(
+            replay_2020.replay_pct, limit_dd, limit_dd is not None and replay_2020.replay_pct < -limit_dd
+        ),
         "positions_vs_max_concurrent": _check(
             inputs.open_trade_count, limit_n, limit_n is not None and inputs.open_trade_count > limit_n
         ),
@@ -342,6 +366,10 @@ def compute_snapshot(inputs: BookInputs) -> Snapshot:
         stress_2008_pct=_q(stress_2008),
         stress_2020_pct=_q(stress_2020),
         stress_2022_pct=_q(stress_2022),
+        replay_2008_pct=_q(replay_2008.replay_pct),
+        replay_2020_pct=_q(replay_2020.replay_pct),
+        replay_2008_covered_pct=_q(replay_2008.covered_pct),
+        replay_2020_covered_pct=_q(replay_2020.covered_pct),
         checks=checks,
         positions=rows,
     )
@@ -473,6 +501,7 @@ def load_inputs(conn: psycopg.Connection[Any], measured_at: datetime) -> BookInp
         mandate=mandate,
         closes=closes,
         spy_closes=spy_closes,
+        scenario_closes=load_scenario_closes(conn, sorted({p.instrument_id for p in positions})),
     )
 
 
@@ -486,9 +515,10 @@ def write_snapshot(conn: psycopg.Connection[Any], snap: Snapshot) -> bool:
             largest_share_pct, top5_share_pct, hhi, hist_vol_pct, ewma_vol_pct, beta,
             vol_n_obs, beta_n_obs, sample_first, sample_last, history_status,
             beta_defaulted_count, beta_defaulted_weight_pct, stress_2008_pct, stress_2020_pct, stress_2022_pct,
+            replay_2008_pct, replay_2020_pct, replay_2008_covered_pct, replay_2020_covered_pct,
             checks, positions
         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                  %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
+                  %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
         ON CONFLICT (session_date, policy_version) DO NOTHING
         RETURNING 1
         """,
@@ -521,6 +551,10 @@ def write_snapshot(conn: psycopg.Connection[Any], snap: Snapshot) -> bool:
             snap.stress_2008_pct,
             snap.stress_2020_pct,
             snap.stress_2022_pct,
+            snap.replay_2008_pct,
+            snap.replay_2020_pct,
+            snap.replay_2008_covered_pct,
+            snap.replay_2020_covered_pct,
             json.dumps(snap.checks),
             json.dumps(snap.positions),
         ),

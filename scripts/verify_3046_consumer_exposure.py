@@ -267,13 +267,21 @@ INVENTORY: tuple[Occurrence, ...] = (
     Occurrence("app/services/risk_metrics.py", 1659, "eligibility pre-filter", "METADATA"),
     Occurrence(
         "app/services/engine_book_risk.py",
-        442,
+        470,
         "load_inputs return history",
         "WINDOWED",
         ("engine_book_risk",),
         "held instruments + SPY over the last 253 NYSE sessions (bounded by LOOKBACK_DAYS)",
     ),
-    Occurrence("app/services/engine_book_risk.py", 452, "load_inputs latest mark", "SINGLE_BAR"),
+    Occurrence("app/services/engine_book_risk.py", 480, "load_inputs latest mark", "SINGLE_BAR"),
+    Occurrence(
+        "app/services/engine_book_risk_replay.py",
+        94,
+        "load_scenario_closes",
+        "COMPOSED",
+        ("engine_book_risk_replay",),
+        "two exact-date closes (a scenario's SPY peak and trough) per held instrument, divided into one return",
+    ),
     Occurrence(
         "app/services/market_regime_provider.py",
         206,
@@ -821,6 +829,17 @@ def _consumer_specs() -> list[WindowSpec]:
             min_bars=MIN_RETURNS_VOL_BETA + 1,
             upper_bound=True,
             source="engine_book_risk.LOOKBACK_DAYS; floor = risk_metrics.MIN_RETURNS_VOL_BETA returns",
+        ),
+        # #3612 — the book replay reads four fixed scenario dates, so the operand span is the whole stored
+        # history up to the earliest date; reported as whole-history.
+        WindowSpec(
+            "engine_book_risk_replay",
+            "engine_book_risk_replay.load_scenario_closes",
+            "close_uncapped",
+            whole_slice=True,
+            min_bars=2,
+            upper_bound=True,
+            source="engine_book_risk_replay.SCENARIO_DATES — exact dates, reported as whole-history",
         ),
         WindowSpec(
             "comparator_series",
