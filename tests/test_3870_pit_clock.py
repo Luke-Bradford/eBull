@@ -16,9 +16,9 @@ import pytest
 from app.services import pit_fundamentals as pf
 from app.services.pit_fundamentals import FactKey, ReadStatus
 from tests.test_3360_pit_fundamentals import (
-    A,
     CIK,
     FILLER,
+    A,
     _facts,
     _row,
     _sha,
@@ -123,9 +123,7 @@ def test_filing_date_fallback_is_end_of_the_new_york_day_and_never_earlier_than_
 
 
 def test_no_snapshot_row_and_no_filing_date_is_no_acceptance(tmp_path: Path) -> None:
-    bundle, manifest = _build(
-        tmp_path, [_row(100, "a1")], [("a1", "2020-02-10T21:00:00.000Z", "10-K", None)], {}
-    )
+    bundle, manifest = _build(tmp_path, [_row(100, "a1")], [("a1", "2020-02-10T21:00:00.000Z", "10-K", None)], {})
     assert bundle.value_as_of(CIK, ASSETS, date(2020, 3, 1)).status is ReadStatus.ABSENT
     assert manifest["ledger"]["no_acceptance_by_cik"] == {CIK: 1}
 

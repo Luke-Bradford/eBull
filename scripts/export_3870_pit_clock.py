@@ -1,4 +1,4 @@
-"""#3870: export the PIT bundle's clock snapshot from the header-verified ``sec_filing_manifest.accepted_at``. Read-only.
+"""#3870: export the PIT bundle clock snapshot from header-verified ``sec_filing_manifest.accepted_at``. Read-only.
 
 A row is exported only when ``accepted_at`` equals the ``acceptance_utc`` of its ``found`` ``sec_acceptance_checks`` row
 (the EDGAR header, #3714), so a value written by any other path is never a clock. The file is canonical JSON written
