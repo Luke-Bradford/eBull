@@ -106,12 +106,20 @@ def _block_status(key: str, val: object) -> dict[str, object]:
             return out
 
         if key == "market_evidence":
-            evidence = (
-                val.get("short_interest"),
-                val.get("insider_net_90d"),
-                val.get("peer_median_multiples"),
+            short_interest = val.get("short_interest")
+            insider = val.get("insider_net_90d")
+            peer_medians = val.get("peer_median_multiples")
+            partial_insider_shares = (
+                isinstance(insider, Mapping)
+                and insider.get("status") == "partial_trade_value"
+                and isinstance(insider.get("net_shares"), (int, float))
+                and not isinstance(insider.get("net_shares"), bool)
             )
-            out = {"available": any(isinstance(entry, Mapping) and entry.get("status") == "ok" for entry in evidence)}
+            evidence = (short_interest, insider, peer_medians)
+            out = {
+                "available": partial_insider_shares
+                or any(isinstance(entry, Mapping) and entry.get("status") == "ok" for entry in evidence)
+            }
             asof = val.get("as_of")
             if asof is not None:
                 out["as_of"] = asof

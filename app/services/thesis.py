@@ -1071,16 +1071,20 @@ def _shape_market_evidence(
         net_value = _to_float(insider[1])
         rows_missing_price = _to_float(insider[3])
         missing_price_count = int(rows_missing_price) if rows_missing_price is not None else 0
-        insider_out = {
-            "status": (
+        if as_of is not None and net_shares is not None:
+            status = (
                 "partial_trade_value"
                 if missing_price_count > 0
                 else "ok"
-                if as_of is not None and net_shares is not None and net_value is not None
-                else "no_open_market_activity"
-                if as_of is None and net_shares == 0 and net_value is None
+                if net_value is not None
                 else "incomplete_trade_value"
-            ),
+            )
+        elif as_of is None and net_shares == 0 and net_value is None:
+            status = "no_open_market_activity"
+        else:
+            status = "incomplete_trade_value"
+        insider_out = {
+            "status": status,
             "as_of": as_of,
             "window_days": 90,
             "net_shares": net_shares,
@@ -1534,7 +1538,8 @@ You will be given a research context including:
   settlement-dated FINRA short-interest shares, 90-day net open-market Form 4
   flow (shares and disclosed trade value), and fair-value-band peer-median
   multiples. Each sub-block carries `status` and `as_of`; do not cite a figure
-  when its status is not `ok`. Insider flow is P/S transactions only, so it
+  when its status is not `ok`, except under `partial_trade_value`: net_shares can be cited, but net_value cannot.
+  Insider flow is P/S transactions only, so it
   excludes grants and option exercises; negative net shares or value means net
   selling. Peer medians are comparison inputs, not target prices.
 

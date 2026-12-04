@@ -27,6 +27,7 @@ from app.services.llm_client import LLMClientPair, LLMCompletion
 from app.services.thesis import (
     _MAX_FUNDAMENTALS_SNAPSHOTS,
     _VALUATION_FIELDS,
+    _WRITER_SYSTEM,
     StaleInstrument,
     ThesisResult,
     _band_exit_fired,
@@ -1610,6 +1611,22 @@ class TestShapeMarketEvidence:
             "net_value": 120000.5,
             "rows_missing_price": 2,
         }
+
+    def test_missing_trade_price_does_not_mask_missing_net_shares(self) -> None:
+        out = _shape_market_evidence(
+            short_interest=None,
+            insider=(None, Decimal("120000.50"), date(2026, 7, 14), 2),
+            fair_value_band={"available": False, "reason": "no_band"},
+        )
+
+        insider = out["insider_net_90d"]
+        assert isinstance(insider, dict)
+        assert insider["status"] == "incomplete_trade_value"
+
+    def test_writer_may_cite_partial_insider_shares_not_value(self) -> None:
+        assert "partial_trade_value" in _WRITER_SYSTEM
+        assert "net_shares can be cited" in _WRITER_SYSTEM
+        assert "net_value cannot" in _WRITER_SYSTEM
 
 
 class TestShapeTaState:
