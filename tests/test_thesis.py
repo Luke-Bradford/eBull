@@ -1580,9 +1580,13 @@ class TestShapeMarketEvidence:
             },
         )
 
-        assert out["short_interest"]["status"] == "incomplete_snapshot"
-        assert out["short_interest"]["as_of"] is None
-        assert out["insider_net_90d"]["status"] == "incomplete_trade_value"
+        short_interest = out["short_interest"]
+        insider = out["insider_net_90d"]
+        assert isinstance(short_interest, dict)
+        assert isinstance(insider, dict)
+        assert short_interest["status"] == "incomplete_snapshot"
+        assert short_interest["as_of"] is None
+        assert insider["status"] == "incomplete_trade_value"
         assert out["peer_median_multiples"] == {
             "status": "incomplete_snapshot",
             "as_of": None,
