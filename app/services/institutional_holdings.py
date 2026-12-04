@@ -61,6 +61,7 @@ from app.services.bootstrap_state import (
     set_stage_processed,
 )
 from app.services.fundamentals import finish_ingestion_run, start_ingestion_run
+from app.services.option_class_underlying import recover_option_class_holding
 from app.services.ownership_observations import (
     record_institution_observation,
     refresh_institutions_current_batch,
@@ -748,6 +749,21 @@ def _resolve_cusip_to_instrument_id(
     )
     row = cur.fetchone()
     return int(row[0]) if row is not None else None
+
+
+def _resolve_holding(
+    conn: psycopg.Connection[tuple],
+    holding: ThirteenFHolding,
+) -> tuple[int, ThirteenFHolding] | None:
+    """The instrument a 13F holding belongs to, with the holding to store, or ``None`` when unresolved.
+
+    An ordinary CUSIP resolves through ``external_identifiers``. An Official-List option-CLASS identifier (#2419) —
+    which Special Instruction 10 says a filer should not put in Column 3 — resolves to its UNDERLYING with
+    ``put_call`` forced to the class's kind, so a recovered row is never plain equity exposure."""
+    instrument_id = _resolve_cusip_to_instrument_id(conn, holding.cusip)
+    if instrument_id is not None:
+        return instrument_id, holding
+    return recover_option_class_holding(conn, holding)
 
 
 def classify_filer_type(
@@ -1734,12 +1750,12 @@ def _ingest_single_accession(
     resolved: list[tuple[int, ThirteenFHolding]] = []
     unresolved: list[ThirteenFHolding] = []
     for holding in holdings:
-        instrument_id = _resolve_cusip_to_instrument_id(conn, holding.cusip)
-        if instrument_id is None:
+        hit = _resolve_holding(conn, holding)
+        if hit is None:
             skipped_no_cusip += 1
             unresolved.append(holding)
             continue
-        resolved.append((instrument_id, holding))
+        resolved.append(hit)
 
     # Track unresolved CUSIPs so the resolver service (#781) can fuzzy-match
     # against ``instruments.company_name`` later without re-fetching the SEC
