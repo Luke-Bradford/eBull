@@ -34,7 +34,6 @@ CREATE TABLE IF NOT EXISTS option_class_underlyings (
     list_year        INTEGER NOT NULL,
     list_quarter     INTEGER NOT NULL CHECK (list_quarter BETWEEN 1 AND 4),
     disputed         BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
