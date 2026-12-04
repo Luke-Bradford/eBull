@@ -27,6 +27,11 @@ def active_returns(
     universe: tuple[str, ...],
 ) -> list[float]:
     """Highest-D/P member minus the count-weighted universe, in decimal returns."""
+    if not returns or not counts:
+        raise SystemExit("return or count section is empty")
+    # read_section enforces this too; retain it here for direct callers of this pure helper.
+    if set(returns) != set(expected_months()) or set(counts) != set(expected_months()):
+        raise SystemExit("sections are not the contiguous pre-window sequence")
     for section in (returns, counts):
         header = tuple(next(iter(section.values())))
         start = header.index(universe[0]) if universe[0] in header else -1
@@ -37,7 +42,14 @@ def active_returns(
     out: list[float] = []
     for month in sorted(returns):
         r, n = returns[month], counts[month]
-        if any(r[column] in MISSING or n[column] <= 0 or n[column] != int(n[column]) for column in universe):
+        if any(
+            r[column] in MISSING
+            or not math.isfinite(r[column])
+            or not math.isfinite(n[column])
+            or n[column] <= 0
+            or n[column] != int(n[column])
+            for column in universe
+        ):
             raise SystemExit(f"missing return or invalid count at {month}")
         control = sum(r[column] * n[column] for column in universe) / sum(n[column] for column in universe)
         out.append((r[universe[-1]] - control) / 100)
@@ -48,7 +60,7 @@ def _print_proxy(label: str, active: list[float]) -> None:
     te = statistics.stdev(active) * math.sqrt(12)
     mean = statistics.fmean(active) * 12
     print(f"{label}: TE={te:.4f} gross_mean={mean:.4f} gross_IR={mean / te:.4f}")
-    for edge in (*EDGES, mean):
+    for edge in EDGES:
         for years in WINDOW_YEARS:
             cells = ", ".join(f"t>{bar} {power(edge, te, years, bar):.4f}" for bar in T_BARS)
             print(f"  edge {edge:.4f} (IR {edge / te:.4f}) over {years:.3f}y: power {cells}")
