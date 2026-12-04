@@ -87,7 +87,7 @@ from app.services.operators import (
     NoOperatorError,
     sole_operator_id,
 )
-from app.services.quote_stream import QuoteBus
+from app.services.quote_stream import QuoteBus, QuoteDistribution, WsSubscriberLock
 from app.services.sync_orchestrator.layer_state import compute_layer_states_from_db
 from app.services.sync_orchestrator.layer_types import LayerState
 from app.system import served_build
@@ -108,6 +108,58 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
+
+
+async def _stop_ws_distribution_resources(
+    ws_subscriber: EtoroWebSocketSubscriber | None,
+    quote_distribution: QuoteDistribution,
+    ws_lock: WsSubscriberLock,
+) -> None:
+    """Stop the WS-holder resources in dependency order during lifespan teardown."""
+    try:
+        if ws_subscriber is not None:
+            try:
+                await asyncio.wait_for(ws_subscriber.stop(), timeout=35.0)
+            except TimeoutError:
+                logger.warning("EtoroWebSocketSubscriber.stop exceeded 35s — proceeding with teardown")
+            except Exception:
+                logger.exception("EtoroWebSocketSubscriber.stop failed")
+    finally:
+        quote_distribution.stop_listener()
+        await asyncio.to_thread(ws_lock.close)
+
+
+async def _stop_api_resources(
+    app: FastAPI,
+    credential_health_stop: threading.Event,
+    credential_health_thread: threading.Thread,
+    audit_pool: ConnectionPool[Any],
+    pool: ConnectionPool[Any],
+) -> None:
+    """Settle the remaining lifespan-owned resources even during cancellation."""
+    try:
+        served_build_task = getattr(app.state, "served_build_task", None)
+        if served_build_task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(served_build_task), timeout=5.0)
+            except TimeoutError:
+                served_build_task.cancel()
+                logger.info("served_build: sidecar write did not settle within 5s — cancelled at teardown")
+            except asyncio.CancelledError:
+                served_build_task.cancel()
+                raise
+            except Exception:
+                logger.warning("served_build: sidecar write failed", exc_info=True)
+    finally:
+        try:
+            credential_health_stop.set()
+            credential_health_thread.join(timeout=5.0)
+        except Exception:
+            logger.exception("credential-health listener stop raised")
+        audit_pool.close()
+        logger.info("Audit pool closed.")
+        pool.close()
+        logger.info("Connection pool closed.")
 
 
 @asynccontextmanager
@@ -405,6 +457,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # simply emits heartbeats until ticks flow.
     quote_bus = QuoteBus()
     app.state.quote_bus = quote_bus
+    quote_distribution = QuoteDistribution(quote_bus)
+    app.state.quote_distribution = quote_distribution
 
     # Credential health cache + listener (#976 / #974/B). The cache
     # is process-local and starts in pre-initialized state — every
@@ -435,70 +489,94 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # only when broker credentials are loadable — otherwise the
     # operator hasn't completed setup yet and there's nothing to
     # subscribe to. WS failures must NOT block the rest of the app.
-    ws_subscriber = await _maybe_start_etoro_ws(pool, audit_pool, quote_bus, credential_health_cache)
-    app.state.etoro_ws = ws_subscriber
-
-    yield
-
-    # #3119 — settle the background sidecar write. It is normally finished long
-    # before shutdown, but a slow git leaves a pending task at exit, which
-    # asyncio reports as "Task was destroyed but it is pending" — a scary line
-    # in the logs of the one process whose logs are being read precisely
-    # because something is wrong with it (review WARNING round 2 on PR #3133).
-    #
-    # Bounded and then CANCELLED rather than awaited to completion: the sidecar
-    # is a diagnostic, and nothing downstream waits on it, so it must never be
-    # able to hold a shutdown open. Doing so would also make this the second
-    # unbounded wait in a teardown path, which is close to the shape the ticket
-    # is about.
-    served_build_task = getattr(app.state, "served_build_task", None)
-    if served_build_task is not None:
-        try:
-            await asyncio.wait_for(asyncio.shield(served_build_task), timeout=5.0)
-        except TimeoutError:
-            served_build_task.cancel()
-            logger.info("served_build: sidecar write did not settle within 5s — cancelled at teardown")
-        except asyncio.CancelledError:
-            # ⚠⚠ The shield means a CancelledError arriving here is NOT the
-            # background task timing out — it is THIS lifespan task being
-            # cancelled from outside. Swallowing it would stop the cancellation
-            # propagating through the generator and could hang the very
-            # shutdown path #3119 exists to detect (review WARNING round 3 on
-            # PR #3133). Drop the diagnostic and re-raise: the caller's
-            # cancellation outranks a sidecar write.
-            served_build_task.cancel()
-            raise
-        except Exception:
-            logger.warning("served_build: sidecar write failed", exc_info=True)
-
-    if ws_subscriber is not None:
-        try:
-            # Bound the WS stop. ``EtoroWebSocketSubscriber.stop()``
-            # already has internal 30s caps on its reconcile-thread
-            # wait, but a stuck WS task cancel (rare but observed
-            # during watcher-driven reload races) would otherwise
-            # block the lifespan teardown indefinitely. 35s gives the
-            # internal 30s wait headroom + a 5s outer envelope.
-            await asyncio.wait_for(ws_subscriber.stop(), timeout=35.0)
-        except TimeoutError:
-            logger.warning("EtoroWebSocketSubscriber.stop exceeded 35s — proceeding with teardown")
-        except Exception:
-            logger.exception("EtoroWebSocketSubscriber.stop failed")
-
-    # Stop the credential-health listener before closing the pool so
-    # the inner LISTEN loop's connection close doesn't race a pool
-    # shutdown. Daemon thread auto-joins on process exit, but we wait
-    # briefly for clean teardown logs.
+    # Exactly one API worker may connect to the eToro WS. The lock's dedicated
+    # session remains open while this lifespan is live; PostgreSQL releases it
+    # automatically if the holder process dies, allowing a restarted worker to
+    # acquire on its next startup.
+    ws_lock = WsSubscriberLock()
+    ws_lock_retry_stop = asyncio.Event()
+    app.state.etoro_ws_lock_retry_stop = ws_lock_retry_stop
     try:
-        credential_health_stop.set()
-        credential_health_thread.join(timeout=5.0)
+        is_ws_holder = await asyncio.to_thread(ws_lock.try_acquire)
     except Exception:
-        logger.exception("credential-health listener stop raised")
+        logger.exception("eToro WS subscriber lock unavailable; continuing without WS subscriber")
+        is_ws_holder = False
+    app.state.etoro_ws_lock = ws_lock
+    ws_subscriber = (
+        await _maybe_start_etoro_ws(pool, audit_pool, quote_bus, quote_distribution, credential_health_cache)
+        if is_ws_holder
+        else None
+    )
+    if not is_ws_holder:
+        logger.info("eToro WS subscriber not started: another API worker holds the advisory lock")
+    if ws_subscriber is not None:
+        quote_distribution.set_subscription_handler(
+            ws_subscriber.add_instruments,
+            ws_subscriber.remove_instruments,
+        )
+    ws_lock_retry_task: asyncio.Task[None] | None = None
+    if not is_ws_holder:
 
-    audit_pool.close()
-    logger.info("Audit pool closed.")
-    pool.close()
-    logger.info("Connection pool closed.")
+        async def _retry_ws_subscriber_start() -> None:
+            nonlocal ws_subscriber
+            try:
+                while await ws_lock.wait_for_acquire(ws_lock_retry_stop):
+                    candidate = await _maybe_start_etoro_ws(
+                        pool,
+                        audit_pool,
+                        quote_bus,
+                        quote_distribution,
+                        credential_health_cache,
+                    )
+                    if candidate is not None:
+                        ws_subscriber = candidate
+                        quote_distribution.set_subscription_handler(
+                            candidate.add_instruments,
+                            candidate.remove_instruments,
+                        )
+                        await asyncio.to_thread(quote_distribution.publish_resync)
+                        app.state.etoro_ws = candidate
+                        logger.info("eToro WS subscriber lock acquired after failover")
+                        return
+                    await asyncio.to_thread(ws_lock.close)
+                    logger.warning("eToro WS lock acquired but subscriber did not start; retrying")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("eToro WS subscriber failover retry stopped")
+
+        ws_lock_retry_task = asyncio.create_task(_retry_ws_subscriber_start())
+        app.state.etoro_ws_lock_retry_task = ws_lock_retry_task
+    # A non-holder still needs to relay the SSE stream's visibility-driven
+    # subscribe/unsubscribe calls to the holder; otherwise its local clients
+    # would receive heartbeats forever because no worker requested their topics.
+    app.state.etoro_ws = ws_subscriber or quote_distribution
+
+    # The listener must be active before the resync announcement so every
+    # non-holder can replay the topics its live SSE clients still need.
+    try:
+        quote_distribution.start_listener()
+        if ws_subscriber is not None:
+            await asyncio.to_thread(quote_distribution.publish_resync)
+        yield
+    finally:
+        ws_lock_retry_stop.set()
+        if ws_lock_retry_task is not None:
+            ws_lock_retry_task.cancel()
+            await asyncio.gather(ws_lock_retry_task, return_exceptions=True)
+        try:
+            await _stop_ws_distribution_resources(ws_subscriber, quote_distribution, ws_lock)
+        finally:
+            try:
+                await _stop_api_resources(
+                    app,
+                    credential_health_stop,
+                    credential_health_thread,
+                    audit_pool,
+                    pool,
+                )
+            except asyncio.CancelledError:
+                raise
 
 
 def _bootstrap_fx_rates(pool: ConnectionPool[Any]) -> None:
@@ -548,6 +626,7 @@ async def _maybe_start_etoro_ws(
     pool: ConnectionPool[Any],
     audit_pool: ConnectionPool[Any],
     bus: QuoteBus,
+    distribution: QuoteDistribution,
     credential_cache: CredentialHealthCache,
 ) -> EtoroWebSocketSubscriber | None:
     """Boot the WS subscriber when credentials are available.
@@ -599,6 +678,7 @@ async def _maybe_start_etoro_ws(
         env=settings.etoro_env,
         pool=pool,
         bus=bus,
+        distribution=distribution,
         # Credential-aware mode (#978 / #974/D): pre-flight on cache,
         # exponential backoff on auth failure, write-through on every
         # auth outcome. Falls back to legacy fixed-5s reconnect when

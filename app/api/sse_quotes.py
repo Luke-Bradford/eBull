@@ -54,7 +54,7 @@ from fastapi.responses import StreamingResponse
 from app.api.auth import require_session_or_service_token
 from app.services.etoro_websocket import EtoroWebSocketSubscriber, QuoteUpdate
 from app.services.fx import convert_quote_fields, load_live_fx_rates
-from app.services.quote_stream import QuoteBus
+from app.services.quote_stream import QuoteBus, QuoteDistribution
 from app.services.runtime_config import get_runtime_config
 
 logger = logging.getLogger(__name__)
@@ -179,7 +179,7 @@ async def _event_stream(
     bus: QuoteBus,
     instrument_ids: frozenset[int],
     ctx: _DisplayContext,
-    ws_subscriber: EtoroWebSocketSubscriber | None,
+    ws_subscriber: EtoroWebSocketSubscriber | QuoteDistribution | None,
 ) -> AsyncGenerator[str]:
     """Generator yielded by StreamingResponse.
 
@@ -289,7 +289,7 @@ async def quotes_stream(
     # bus returns no ticks, the SSE stream sends heartbeats, UI
     # falls back to its 5s poll. Pass whatever's on app.state and
     # let ``_event_stream`` handle the None branch.
-    ws_subscriber: EtoroWebSocketSubscriber | None = getattr(request.app.state, "etoro_ws", None)
+    ws_subscriber: EtoroWebSocketSubscriber | QuoteDistribution | None = getattr(request.app.state, "etoro_ws", None)
 
     return StreamingResponse(
         _event_stream(request, bus, instrument_ids, ctx, ws_subscriber),
