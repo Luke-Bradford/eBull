@@ -7,8 +7,8 @@ from typing import Final
 
 import pytest
 
-from scripts.measure_2917_power import DP_UNIVERSE, active_returns, expected_months, validated_ni_active_returns
 from scripts.measure_2903_power import ALL_CAP
+from scripts.measure_2917_power import DP_UNIVERSE, active_returns, expected_months, validated_ni_active_returns
 
 Month = tuple[int, int]
 MONTH: Final[Month] = (1963, 7)
