@@ -21,6 +21,11 @@ The ranges are disjoint and chronological; shuffling and k-fold cross-validation
 are prohibited. Any later admissible study must apply the programme's published,
 widely-traded-signal haircut before judging the comparison.
 
+Every evaluation supplies one decision session inside each declared split and
+passes every session through the point-in-time gate before either trainer runs.
+If that authorization succeeds, the linear trainer runs first, then the neural
+trainer, then the same-input comparison is recorded before any model selection.
+
 The current point-in-time gate refuses the complete machine-learning input set
 before either model can fit. Therefore the linear comparison cannot be measured,
 and this arm closes without a model selection. No return, Sharpe, cost, benchmark
