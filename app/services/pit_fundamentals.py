@@ -815,8 +815,8 @@ def validate_shard(shard: Mapping[str, Any], *, cik10: str, expected_events: int
         if len(by_accn) != len(accessions) or any(a["form"] not in ADMITTED_FORMS for a in accessions):
             raise PitFundamentalsError(f"shard {cik10}: accession index malformed")
         for accession in accessions:
-            if accession["clock"] not in CLOCK_SOURCES:
-                raise PitFundamentalsError(f"shard {cik10}: unknown clock source {accession['clock']!r}")
+            if accession.get("clock") not in CLOCK_SOURCES:
+                raise PitFundamentalsError(f"shard {cik10}: unknown clock source {accession.get('clock')!r}")
             if accession["clock"] == CLOCK_FILING_DATE:
                 local = datetime.fromisoformat(accession["acceptance"]).astimezone(NEW_YORK)
                 if local.time() != _END_OF_DAY:

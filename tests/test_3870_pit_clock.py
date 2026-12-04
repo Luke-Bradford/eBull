@@ -171,3 +171,10 @@ def test_shard_refuses_a_fallback_accession_that_is_not_end_of_day() -> None:
     }
     with pytest.raises(pf.PitFundamentalsError):
         pf.validate_shard(shard, cik10=CIK, expected_events=0)
+
+
+def test_cli_reaches_the_legacy_mode_without_the_clock_flag() -> None:
+    from scripts.build_3360_pit_fundamentals import build_parser
+
+    args = build_parser().parse_args(["--companyfacts", "c.zip", "--submissions", "s.zip", "--out", "o"])
+    assert args.clock is None

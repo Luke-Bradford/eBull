@@ -41,6 +41,7 @@ from typing import Any
 
 from app.services.pit_fundamentals import (
     CLOCK_FILENAME,
+    CLOCK_FILING_DATE,
     CLOCK_HEADER,
     CLOCK_SUBMISSIONS_JSON,
     MANIFEST_FILENAME,
@@ -194,7 +195,7 @@ def _build(
                 "mode": "header_snapshot",
                 "snapshot_rows": len(snapshot),
                 "header_accessions": clock_counts[CLOCK_HEADER],
-                "fallback_accessions": sum(n for source, n in clock_counts.items() if source != CLOCK_HEADER),
+                "fallback_accessions": clock_counts[CLOCK_FILING_DATE],
             }
         ),
         "supported_through": min(acceptance_ny_date(max_fact), acceptance_ny_date(max_sub)).isoformat(),
@@ -228,13 +229,17 @@ def _reconcile(ledger: Counter[tuple[str, str]]) -> dict[str, dict[str, int]]:
     return rows
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--companyfacts", type=Path, required=True)
     parser.add_argument("--submissions", type=Path, required=True)
-    parser.add_argument("--clock", type=Path, required=True)
+    parser.add_argument("--clock", type=Path, default=None)
     parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
     # The chokepoint WARNs once per out-of-window row; every one is counted in the ledger.
     logging.getLogger("app.providers.implementations.sec_fundamentals").setLevel(logging.ERROR)
     manifest = build(args.companyfacts, args.submissions, args.out, args.clock)
