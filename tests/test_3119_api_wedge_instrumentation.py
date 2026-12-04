@@ -424,6 +424,19 @@ def test_every_background_task_in_lifespan_has_a_shutdown_side() -> None:
     assert {"cancel", "wait_for"} & settled, "lifespan creates a background task with no shutdown side"
 
 
+def test_all_lifespan_teardown_is_owned_by_the_yield_finally() -> None:
+    """No resource cleanup may sit after the yield guard and be skipped on cancellation."""
+    body = _lifespan_body()
+    yield_guard_index, _yield_guard = next(
+        (index, statement)
+        for index, statement in enumerate(body)
+        if isinstance(statement, ast.Try)
+        and any(isinstance(item, ast.Expr) and isinstance(item.value, ast.Yield) for item in statement.body)
+    )
+
+    assert body[yield_guard_index + 1 :] == []
+
+
 def test_cancelled_error_is_re_raised_on_the_teardown_path() -> None:
     """A swallowed ``CancelledError`` is the shutdown-hang class itself.
 

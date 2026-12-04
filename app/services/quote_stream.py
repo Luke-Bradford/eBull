@@ -42,7 +42,11 @@ import psycopg
 from psycopg import sql
 
 from app.config import settings
-from app.db.pg_settings import API_ETORO_WS_LOCK_APPLICATION_NAME, API_QUOTE_LISTENER_APPLICATION_NAME
+from app.db.pg_settings import (
+    API_ETORO_WS_LOCK_APPLICATION_NAME,
+    API_QUOTE_LISTENER_APPLICATION_NAME,
+    API_QUOTE_NOTIFIER_APPLICATION_NAME,
+)
 
 if TYPE_CHECKING:
     from app.services.etoro_websocket import QuoteUpdate
@@ -89,8 +93,12 @@ def _open_ws_lock_connection() -> psycopg.Connection[Any]:
 
 
 def _open_quote_notifier_connection() -> psycopg.Connection[Any]:
-    """Open a short-lived autocommit session for one quote notification."""
-    return psycopg.connect(settings.database_url, autocommit=True)
+    """Open the dedicated autocommit session used for quote notifications."""
+    return psycopg.connect(
+        settings.database_url,
+        autocommit=True,
+        application_name=API_QUOTE_NOTIFIER_APPLICATION_NAME,
+    )
 
 
 class WsSubscriberLock:
@@ -201,9 +209,9 @@ class QuoteDistribution:
 
     @staticmethod
     def decode(payload: str) -> QuoteUpdate | None:
-        try:
-            from app.services.etoro_websocket import QuoteUpdate
+        from app.services.etoro_websocket import QuoteUpdate
 
+        try:
             body = json.loads(payload)
             if not isinstance(body, dict):
                 return None
@@ -316,6 +324,12 @@ class QuoteDistribution:
         if operation == "keepalive":
             if origin in self._remote_topic_refs:
                 self._remote_topic_last_seen[origin] = time.monotonic()
+            elif instrument_ids and self._add_instruments is not None:
+                self._remote_topic_refs[origin] = {
+                    instrument_id: instrument_ids.count(instrument_id) for instrument_id in set(instrument_ids)
+                }
+                self._remote_topic_last_seen[origin] = time.monotonic()
+                await self._add_instruments(instrument_ids)
         elif operation == "subscribe" and self._add_instruments is not None:
             origin_refs = self._remote_topic_refs.setdefault(origin, {})
             for instrument_id in instrument_ids:
@@ -355,18 +369,22 @@ class QuoteDistribution:
             if current_time - last_seen >= _REMOTE_TOPIC_REF_TTL_S
         ]
         for origin in expired_origins:
-            origin_refs = self._remote_topic_refs.pop(origin, {})
-            self._remote_topic_last_seen.pop(origin, None)
+            origin_refs = self._remote_topic_refs.get(origin, {})
             instrument_ids = [
                 instrument_id for instrument_id, ref_count in origin_refs.items() for _ in range(ref_count)
             ]
             if instrument_ids:
                 await self._remove_instruments(instrument_ids)
+            self._remote_topic_refs.pop(origin, None)
+            self._remote_topic_last_seen.pop(origin, None)
 
     async def _announce_active_topics(self) -> None:
         """Keep the holder's ref for this live worker distinct from a dead worker's."""
-        if self._local_topic_refs:
-            await asyncio.to_thread(self._publish_payload, self.encode_subscription("keepalive", []))
+        instrument_ids = [
+            instrument_id for instrument_id, ref_count in self._local_topic_refs.items() for _ in range(ref_count)
+        ]
+        if instrument_ids:
+            await asyncio.to_thread(self._publish_payload, self.encode_subscription("keepalive", instrument_ids))
 
     def _schedule_subscription_delivery(self, payload: str) -> None:
         self._track_delivery_task(asyncio.create_task(self.deliver_subscription(payload)))
@@ -442,9 +460,14 @@ class QuoteDistribution:
 
     async def _expire_remote_topics(self) -> None:
         while not self._stop_event.is_set():
-            await asyncio.sleep(_REMOTE_TOPIC_REF_EXPIRY_POLL_S)
-            await self._announce_active_topics()
-            await self.expire_remote_subscriptions()
+            try:
+                await asyncio.sleep(_REMOTE_TOPIC_REF_EXPIRY_POLL_S)
+                await self._announce_active_topics()
+                await self.expire_remote_subscriptions()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("quote distribution topic expiry failed; retrying")
 
 
 @dataclass(eq=False)

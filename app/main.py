@@ -128,6 +128,39 @@ async def _stop_ws_distribution_resources(
         await asyncio.to_thread(ws_lock.close)
 
 
+async def _stop_api_resources(
+    app: FastAPI,
+    credential_health_stop: threading.Event,
+    credential_health_thread: threading.Thread,
+    audit_pool: ConnectionPool[Any],
+    pool: ConnectionPool[Any],
+) -> None:
+    """Settle the remaining lifespan-owned resources even during cancellation."""
+    try:
+        served_build_task = getattr(app.state, "served_build_task", None)
+        if served_build_task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(served_build_task), timeout=5.0)
+            except TimeoutError:
+                served_build_task.cancel()
+                logger.info("served_build: sidecar write did not settle within 5s — cancelled at teardown")
+            except asyncio.CancelledError:
+                served_build_task.cancel()
+                raise
+            except Exception:
+                logger.warning("served_build: sidecar write failed", exc_info=True)
+    finally:
+        try:
+            credential_health_stop.set()
+            credential_health_thread.join(timeout=5.0)
+        except Exception:
+            logger.exception("credential-health listener stop raised")
+        audit_pool.close()
+        logger.info("Audit pool closed.")
+        pool.close()
+        logger.info("Connection pool closed.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # #3119 — FIRST, before migrations or any other startup work. The 2026-09-16
@@ -522,53 +555,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if ws_lock_retry_task is not None:
             ws_lock_retry_task.cancel()
             await asyncio.gather(ws_lock_retry_task, return_exceptions=True)
-        await _stop_ws_distribution_resources(ws_subscriber, quote_distribution, ws_lock)
-
-    # #3119 — settle the background sidecar write. It is normally finished long
-    # before shutdown, but a slow git leaves a pending task at exit, which
-    # asyncio reports as "Task was destroyed but it is pending" — a scary line
-    # in the logs of the one process whose logs are being read precisely
-    # because something is wrong with it (review WARNING round 2 on PR #3133).
-    #
-    # Bounded and then CANCELLED rather than awaited to completion: the sidecar
-    # is a diagnostic, and nothing downstream waits on it, so it must never be
-    # able to hold a shutdown open. Doing so would also make this the second
-    # unbounded wait in a teardown path, which is close to the shape the ticket
-    # is about.
-    served_build_task = getattr(app.state, "served_build_task", None)
-    if served_build_task is not None:
         try:
-            await asyncio.wait_for(asyncio.shield(served_build_task), timeout=5.0)
-        except TimeoutError:
-            served_build_task.cancel()
-            logger.info("served_build: sidecar write did not settle within 5s — cancelled at teardown")
-        except asyncio.CancelledError:
-            # ⚠⚠ The shield means a CancelledError arriving here is NOT the
-            # background task timing out — it is THIS lifespan task being
-            # cancelled from outside. Swallowing it would stop the cancellation
-            # propagating through the generator and could hang the very
-            # shutdown path #3119 exists to detect (review WARNING round 3 on
-            # PR #3133). Drop the diagnostic and re-raise: the caller's
-            # cancellation outranks a sidecar write.
-            served_build_task.cancel()
-            raise
-        except Exception:
-            logger.warning("served_build: sidecar write failed", exc_info=True)
-
-    # Stop the credential-health listener before closing the pool so
-    # the inner LISTEN loop's connection close doesn't race a pool
-    # shutdown. Daemon thread auto-joins on process exit, but we wait
-    # briefly for clean teardown logs.
-    try:
-        credential_health_stop.set()
-        credential_health_thread.join(timeout=5.0)
-    except Exception:
-        logger.exception("credential-health listener stop raised")
-
-    audit_pool.close()
-    logger.info("Audit pool closed.")
-    pool.close()
-    logger.info("Connection pool closed.")
+            await _stop_ws_distribution_resources(ws_subscriber, quote_distribution, ws_lock)
+        finally:
+            try:
+                await _stop_api_resources(
+                    app,
+                    credential_health_stop,
+                    credential_health_thread,
+                    audit_pool,
+                    pool,
+                )
+            except asyncio.CancelledError:
+                raise
 
 
 def _bootstrap_fx_rates(pool: ConnectionPool[Any]) -> None:

@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from app.services.etoro_websocket import QuoteUpdate
 from app.services.quote_stream import (
     _REMOTE_TOPIC_REF_TTL_S,
@@ -128,6 +130,53 @@ class TestQuoteDistribution:
 
         remove_instruments.assert_not_awaited()
         assert distribution._remote_topic_refs == {"live-worker": {123: 1}}
+
+    async def test_unknown_worker_keepalive_replays_its_active_topics_after_failover(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        distribution.set_subscription_handler(add_instruments, AsyncMock())
+        keepalive = json.dumps(
+            {"kind": "subscription", "origin": "surviving-worker", "operation": "keepalive", "instrument_ids": [123]}
+        )
+
+        await distribution.deliver_subscription(keepalive)
+
+        add_instruments.assert_awaited_once_with([123])
+        assert distribution._remote_topic_refs == {"surviving-worker": {123: 1}}
+
+    async def test_expiry_retains_refs_when_upstream_unsubscribe_fails(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        remove_instruments = AsyncMock(side_effect=RuntimeError("WS unavailable"))
+        distribution.set_subscription_handler(AsyncMock(), remove_instruments)
+        subscribe = json.dumps(
+            {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [123]}
+        )
+
+        await distribution.deliver_subscription(subscribe)
+        last_seen = distribution._remote_topic_last_seen["worker-a"]
+        with pytest.raises(RuntimeError, match="WS unavailable"):
+            await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+
+        assert distribution._remote_topic_refs == {"worker-a": {123: 1}}
+
+    async def test_expiry_loop_recovers_from_a_failed_cleanup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        announce_active_topics = AsyncMock(side_effect=RuntimeError("temporary notifier failure"))
+        monkeypatch.setattr(distribution, "_announce_active_topics", announce_active_topics)
+
+        sleeps = 0
+
+        async def stop_after_retry(_delay: float) -> None:
+            nonlocal sleeps
+            sleeps += 1
+            if sleeps == 2:
+                distribution._stop_event.set()
+
+        monkeypatch.setattr(asyncio, "sleep", stop_after_retry)
+
+        await distribution._expire_remote_topics()
+
+        assert announce_active_topics.await_count == 2
 
     async def test_resync_replays_a_remote_workers_active_topics_to_the_new_holder(self) -> None:
         notifier = MagicMock()

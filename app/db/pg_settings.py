@@ -276,6 +276,13 @@ API_QUOTE_LISTENER_APPLICATION_NAME: Final[str] = "ebull-api-quote-listener"
 """``application_name`` for the API-process ``LISTEN ebull_quote_tick``
 connection. Exactly one per API worker."""
 
+API_QUOTE_NOTIFIER_APPLICATION_NAME: Final[str] = "ebull-api-quote-notifier"
+"""``application_name`` for the API worker's lazy quote ``pg_notify`` session.
+
+It is not a LISTEN connection, so it is excluded from
+``LISTENER_APPLICATION_NAMES``.
+"""
+
 API_ETORO_WS_LOCK_APPLICATION_NAME: Final[str] = "ebull-api-etoro-ws-lock"
 """``application_name`` for the API worker's dedicated eToro WS advisory-lock
 connection. It is not a LISTEN connection, so it is excluded from
