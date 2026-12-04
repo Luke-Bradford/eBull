@@ -208,6 +208,53 @@ class TestQuoteDistribution:
         remove_instruments.assert_awaited_once_with([123])
         assert distribution._remote_topic_refs == {"worker-a": {123: 1, 456: 1}}
 
+    async def test_concurrent_origin_deliveries_leave_refs_matching_upstream(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        upstream_refs: dict[int, int] = {}
+        keepalive_add_started = asyncio.Event()
+        release_keepalive_add = asyncio.Event()
+
+        async def add_instruments(instrument_ids: list[int]) -> None:
+            if instrument_ids == [456]:
+                keepalive_add_started.set()
+                await release_keepalive_add.wait()
+            for instrument_id in instrument_ids:
+                upstream_refs[instrument_id] = upstream_refs.get(instrument_id, 0) + 1
+
+        async def remove_instruments(instrument_ids: list[int]) -> None:
+            for instrument_id in instrument_ids:
+                upstream_refs[instrument_id] -= 1
+                if upstream_refs[instrument_id] == 0:
+                    del upstream_refs[instrument_id]
+
+        distribution.set_subscription_handler(add_instruments, remove_instruments)
+        await distribution.deliver_subscription(
+            json.dumps(
+                {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [123]}
+            )
+        )
+        keepalive = asyncio.create_task(
+            distribution.deliver_subscription(
+                json.dumps(
+                    {"kind": "subscription", "origin": "worker-a", "operation": "keepalive", "instrument_ids": [456]}
+                )
+            )
+        )
+        await keepalive_add_started.wait()
+        subscribe = asyncio.create_task(
+            distribution.deliver_subscription(
+                json.dumps(
+                    {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [789]}
+                )
+            )
+        )
+        await asyncio.sleep(0)
+        release_keepalive_add.set()
+        await asyncio.gather(keepalive, subscribe)
+
+        assert distribution._remote_topic_refs == {"worker-a": {456: 1, 789: 1}}
+        assert upstream_refs == {456: 1, 789: 1}
+
     async def test_keepalive_announces_the_workers_full_current_topic_set(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
         distribution._local_topic_refs = {123: 2, 456: 1}

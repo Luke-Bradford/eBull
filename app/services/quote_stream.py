@@ -174,6 +174,7 @@ class QuoteDistribution:
         self._remote_topic_refs: dict[str, dict[int, int]] = {}
         self._remote_topic_last_seen: dict[str, float] = {}
         self._expired_remote_origins: dict[str, float] = {}
+        self._remote_subscription_lock = asyncio.Lock()
         self._subscription_tasks: set[asyncio.Task[None]] = set()
         self._expiry_task: asyncio.Task[None] | None = None
         self._notifier_conn: Any | None = None
@@ -322,12 +323,17 @@ class QuoteDistribution:
         except TypeError, ValueError, KeyError, json.JSONDecodeError:
             logger.warning("quote distribution ignored malformed subscription notification")
             return
-        await self.expire_remote_subscriptions()
+        async with self._remote_subscription_lock:
+            await self._deliver_remote_subscription(origin, operation, instrument_ids)
+
+    async def _deliver_remote_subscription(self, origin: str, operation: str, instrument_ids: list[int]) -> None:
+        """Apply one already-validated remote subscription while holding the lock."""
+        await self._expire_remote_subscriptions()
         if origin in self._expired_remote_origins:
             if operation != "subscribe":
                 return
-            del self._expired_remote_origins[origin]
         if operation == "keepalive":
+            self._remote_topic_last_seen[origin] = time.monotonic()
             current_refs = dict(Counter(instrument_ids))
             previous_refs = self._remote_topic_refs.get(origin, {})
             additions = [
@@ -340,35 +346,37 @@ class QuoteDistribution:
                 for instrument_id, ref_count in previous_refs.items()
                 for _ in range(ref_count - current_refs.get(instrument_id, 0))
             ]
-            if (additions and self._add_instruments is None) or (removals and self._remove_instruments is None):
-                return
             origin_refs = previous_refs.copy()
-            for instrument_id in additions:
-                assert self._add_instruments is not None
-                await self._add_instruments([instrument_id])
-                origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
-                self._remote_topic_refs[origin] = origin_refs
-            for instrument_id in removals:
-                assert self._remove_instruments is not None
-                await self._remove_instruments([instrument_id])
-                if origin_refs[instrument_id] == 1:
-                    del origin_refs[instrument_id]
-                else:
-                    origin_refs[instrument_id] -= 1
-                if origin_refs:
+            if additions:
+                if (add_instruments := self._add_instruments) is None:
+                    return
+                for instrument_id in additions:
+                    await add_instruments([instrument_id])
+                    origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
                     self._remote_topic_refs[origin] = origin_refs
-                else:
-                    self._remote_topic_refs.pop(origin, None)
+            if removals:
+                if (remove_instruments := self._remove_instruments) is None:
+                    return
+                for instrument_id in removals:
+                    await remove_instruments([instrument_id])
+                    if origin_refs[instrument_id] == 1:
+                        del origin_refs[instrument_id]
+                    else:
+                        origin_refs[instrument_id] -= 1
+                    if origin_refs:
+                        self._remote_topic_refs[origin] = origin_refs
+                    else:
+                        self._remote_topic_refs.pop(origin, None)
             if origin_refs:
-                self._remote_topic_last_seen[origin] = time.monotonic()
-            else:
-                self._remote_topic_last_seen.pop(origin, None)
+                return
+            self._remote_topic_last_seen.pop(origin, None)
         elif operation == "subscribe" and self._add_instruments is not None:
+            await self._add_instruments(instrument_ids)
+            self._expired_remote_origins.pop(origin, None)
             origin_refs = self._remote_topic_refs.setdefault(origin, {})
             for instrument_id in instrument_ids:
                 origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
             self._remote_topic_last_seen[origin] = time.monotonic()
-            await self._add_instruments(instrument_ids)
         elif operation == "unsubscribe" and self._remove_instruments is not None:
             origin_refs = self._remote_topic_refs.get(origin)
             if origin_refs is None:
@@ -393,6 +401,11 @@ class QuoteDistribution:
 
     async def expire_remote_subscriptions(self, *, now: float | None = None) -> None:
         """Release topic refs belonging to workers silent past the death grace period."""
+        async with self._remote_subscription_lock:
+            await self._expire_remote_subscriptions(now=now)
+
+    async def _expire_remote_subscriptions(self, *, now: float | None = None) -> None:
+        """Release stale refs while the remote-subscription lock is held."""
         if self._remove_instruments is None:
             return
         current_time = time.monotonic() if now is None else now
