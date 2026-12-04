@@ -82,9 +82,7 @@ def run_declared_evaluation(
 ) -> None:
     """Authorize the frozen study before either declared trainer can be called."""
     _validate_declaration()
-    execute_r6_ranking(
-        R6RankingRequest(identity=R6RankingIdentity.MACHINE_LEARNING, decision_session=decision_session)
-    )
+    execute_r6_ranking(R6RankingRequest(identity=R6RankingIdentity.MACHINE_LEARNING, decision_session=decision_session))
     train_linear()
     train_neural_network()
 
