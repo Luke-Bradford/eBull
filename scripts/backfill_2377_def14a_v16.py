@@ -19,8 +19,10 @@ from typing import Any
 import psycopg
 
 from app.config import settings
-from app.services.def14a_ingest import _PARSER_VERSION_DEF14A
+from app.services.def14a_ingest import PARSER_VERSION_DEF14A
 
+# Do not replace ``IS DISTINCT FROM`` with ``<``: the approved cohort is every
+# parsed row not exactly at the shipped version, including NULL or an unexpected newer value.
 _COHORT_SQL = """
     SELECT accession_number
       FROM sec_filing_manifest
@@ -50,13 +52,14 @@ _RESET_SQL = """
 
 def _cohort(conn: psycopg.Connection[Any], *, limit: int) -> list[str]:
     """Lock one deterministic batch of parsed rows needing the current parser."""
-    rows = conn.execute(_COHORT_SQL, (_PARSER_VERSION_DEF14A, limit)).fetchall()
+    rows = conn.execute(_COHORT_SQL, (PARSER_VERSION_DEF14A, limit)).fetchall()
     return [str(row[0]) for row in rows]
 
 
 def _remaining_count(conn: psycopg.Connection[Any]) -> int:
-    row = conn.execute(_REMAINING_COUNT_SQL, (_PARSER_VERSION_DEF14A,)).fetchone()
-    assert row is not None
+    row = conn.execute(_REMAINING_COUNT_SQL, (PARSER_VERSION_DEF14A,)).fetchone()
+    if row is None:
+        raise RuntimeError("parsed DEF 14A cohort count query returned no row")
     return int(row[0])
 
 
@@ -64,7 +67,7 @@ def _reset(conn: psycopg.Connection[Any], accessions: list[str]) -> int:
     """Re-queue exactly the locked accession cohort, preserving tombstones."""
     reset = 0
     for accession in accessions:
-        result = conn.execute(_RESET_SQL, (accession, _PARSER_VERSION_DEF14A))
+        result = conn.execute(_RESET_SQL, (accession, PARSER_VERSION_DEF14A))
         reset += result.rowcount
     return reset
 
@@ -81,15 +84,17 @@ def main() -> int:
         before = _remaining_count(conn)
         cohort = _cohort(conn, limit=args.batch_size)
         if not args.apply:
-            print(f"parsed rows below {_PARSER_VERSION_DEF14A}: {before}")
+            print(f"parsed rows below {PARSER_VERSION_DEF14A}: {before}")
             print(f"would re-queue: {len(cohort)}")
             print("dry run — nothing written (pass --apply)")
+            conn.rollback()
             return 0
 
         reset = _reset(conn, cohort)
         conn.commit()
         after = _remaining_count(conn)
-        print(f"parsed rows below {_PARSER_VERSION_DEF14A}: before={before} after={after}")
+        print(f"parsed rows below {PARSER_VERSION_DEF14A} before batch: {before}")
+        print(f"parsed rows below {PARSER_VERSION_DEF14A} after batch: {after}")
         print(f"re-queued: {reset}")
     return 0
 

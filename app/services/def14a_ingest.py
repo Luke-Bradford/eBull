@@ -178,6 +178,8 @@ from app.services.sec_identity import siblings_for_issuer_cik
 # 229.402(c)(2)(ii) allows one row per NEO per year) proves a broken name carry;
 # that NEO's rows are dropped, not upserted last-wins.
 _PARSER_VERSION_DEF14A = "def14a-v16"
+# Public contract for reparse runners and other consumers outside this module.
+PARSER_VERSION_DEF14A = _PARSER_VERSION_DEF14A
 
 logger = logging.getLogger(__name__)
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from app.services.def14a_ingest import PARSER_VERSION_DEF14A
+
 
 class _Cursor:
     def __init__(self, rows: list[tuple[str]]) -> None:
@@ -37,7 +39,7 @@ def test_cohort_is_only_parsed_stale_def14a_rows() -> None:
     assert "source = 'sec_def14a'" in query
     assert "ingest_status = 'parsed'" in query
     assert "parser_version IS DISTINCT FROM %s" in query
-    assert params == ("def14a-v16", 25)
+    assert params == (PARSER_VERSION_DEF14A, 25)
 
 
 def test_reset_rechecks_the_exact_cohort_predicate_for_each_accession() -> None:
@@ -52,4 +54,4 @@ def test_reset_rechecks_the_exact_cohort_predicate_for_each_accession() -> None:
     assert "source = 'sec_def14a'" in query
     assert "ingest_status = 'parsed'" in query
     assert "parser_version IS DISTINCT FROM %s" in query
-    assert params == ("0000320193-26-000001", "def14a-v16")
+    assert params == ("0000320193-26-000001", PARSER_VERSION_DEF14A)
