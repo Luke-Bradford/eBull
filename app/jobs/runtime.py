@@ -112,6 +112,7 @@ from app.workers.scheduler import (
     JOB_CUSIP_UNIVERSE_BACKFILL,
     JOB_DAILY_CANDLE_REFRESH,
     JOB_DAILY_CIK_REFRESH,
+    JOB_DAILY_DELISTINGS_SYNC,
     JOB_DAILY_FINANCIAL_FACTS,
     JOB_DAILY_NEWS_REFRESH,
     JOB_DAILY_PORTFOLIO_SYNC,
@@ -219,6 +220,7 @@ from app.workers.scheduler import (
     cusip_universe_backfill,
     daily_candle_refresh,
     daily_cik_refresh,
+    daily_delistings_sync,
     daily_financial_facts,
     daily_news_refresh,
     daily_portfolio_sync,
@@ -437,6 +439,7 @@ def _tracked_zero_arg(job_name: str, fn: Callable[[], object]) -> JobInvoker:
 
 _INVOKERS: Final[dict[str, JobInvoker]] = {
     JOB_NIGHTLY_UNIVERSE_SYNC: _adapt_zero_arg(nightly_universe_sync),
+    JOB_DAILY_DELISTINGS_SYNC: _adapt_zero_arg(daily_delistings_sync),
     JOB_DAILY_CANDLE_REFRESH: _adapt_zero_arg(daily_candle_refresh),
     JOB_ETORO_LOOKUPS_REFRESH: _adapt_zero_arg(etoro_lookups_refresh),
     JOB_EXCHANGES_METADATA_REFRESH: _adapt_zero_arg(exchanges_metadata_refresh),

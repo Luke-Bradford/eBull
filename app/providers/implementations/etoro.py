@@ -198,6 +198,74 @@ class EtoroMarketDataProvider(MarketDataProvider):
         raw = response.json()
         return _normalise_instruments(raw)
 
+    def get_delisted_instrument_ids(self) -> list[int]:
+        """Ids eToro's search endpoint reports as delisted (#287).
+
+        Asks for ``isDelisted=true`` and projects only the id and the flag.
+        The filter is not covered by our recorded API notes, so a row counts
+        only if it carries ``isDelisted`` literally true: a filter eToro
+        ignores must never read as "every instrument is delisted".
+        """
+        # No raw-payload write: eToro raw writes were retired, see
+        # app/services/raw_persistence.py:133 (etoro / etoro_broker: NO new raw writes)
+        # and :155 (retention policy 0). Like get_tradable_instruments, the
+        # instruments table is the audit trail.
+        ids: list[int] = []
+        seen: set[int] = set()
+        raw_item_count = 0
+        expected_total: int | None = None
+        page = 1
+        while True:
+            response = self._http.get(
+                "/api/v1/market-data/search",
+                params={
+                    "isDelisted": "true",
+                    "fields": "instrumentId,isDelisted",
+                    "pageSize": _SEARCH_PAGE_SIZE,
+                    "page": page,
+                },
+                headers=self._request_headers(),
+            )
+            response.raise_for_status()
+            raw = response.json()
+            if not isinstance(raw, dict):
+                raise ValueError(f"Expected dict from eToro search endpoint, got {type(raw)}")
+            total_items = raw.get("totalItems")
+            items = raw.get("items")
+            if raw.get("page") != page:
+                raise ValueError(f"eToro search returned page {raw.get('page')!r}, expected {page}")
+            if not isinstance(total_items, int) or total_items < 0:
+                raise ValueError(f"eToro search returned invalid totalItems {total_items!r}")
+            if not isinstance(items, list):
+                raise ValueError("eToro search response items must be a list")
+            if expected_total is None:
+                expected_total = total_items
+            elif total_items != expected_total:
+                raise ValueError(
+                    f"eToro search totalItems changed during pagination: {expected_total} -> {total_items}"
+                )
+            raw_item_count += len(items)
+            for item in items:
+                if not isinstance(item, Mapping) or item.get("isDelisted") is not True:
+                    continue
+                instrument_id = _int_or_none(item.get("instrumentId"))
+                if instrument_id is None or instrument_id <= 0 or instrument_id in seen:
+                    continue
+                seen.add(instrument_id)
+                ids.append(instrument_id)
+            pages = max(1, math.ceil(total_items / _SEARCH_PAGE_SIZE))
+            if pages > _SEARCH_MAX_PAGES:
+                raise ValueError(
+                    f"eToro search reported {total_items} rows across {pages} pages; "
+                    f"bounded adapter permits {_SEARCH_MAX_PAGES}"
+                )
+            if page >= pages:
+                break
+            page += 1
+        if raw_item_count != expected_total:
+            raise ValueError(f"eToro search pagination incomplete: received {raw_item_count} of {expected_total} rows")
+        return ids
+
     def get_broad_market_snapshot(self) -> BroadMarketSnapshot:
         """Fetch eToro's projected search catalogue in complete pages.
 
