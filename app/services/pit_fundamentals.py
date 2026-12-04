@@ -342,7 +342,7 @@ def parse_submissions(
         for accn, accepted, form, items, *dated in zip(*lists, strict=True):
             if not isinstance(accn, str) or not isinstance(form, str):
                 return "submissions_malformed"
-            record = (accepted, form, items, *dated)
+            record: tuple[object, ...] = tuple([accepted, form, items, *dated])
             if seen.setdefault(accn, record) != record:
                 return "submissions_accession_conflict"
     if clock is None:
