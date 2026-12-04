@@ -23,7 +23,7 @@ market value, IFRS reporters.
 - **Shape** (`.claude/skills/data-sources/sec-edgar.md` §1, §7.5): per-CIK JSON; fact rows carry `start?`, `end`,
   `val`, `accn`, `form`, `filed`, `fy`, `fp`, `frame?`. Standard taxonomies and non-dimensional facts only
   (§7.17): absence means **not extracted**, never "not disclosed".
-- **Clock** = `acceptanceDateTime` of the accession, from `submissions.zip` `recent` + every `filings.files` page
+- **Clock (superseded by #3870, `docs/research/2026-12-03-3870-pit-bundle-clock.md`: a bundle built with `--clock` reads the header snapshot, else `filingDate`)** = `acceptanceDateTime` of the accession, from `submissions.zip` `recent` + every `filings.files` page
   (§7.4), UTC → New York (§7.8). This is an **acceptance** clock: SEC states no guaranteed dissemination lag, so
   the rule "public iff acceptance NY date < D" leaves at least the rest of the acceptance day and is labelled as
   acceptance-based, not publication-proven.
