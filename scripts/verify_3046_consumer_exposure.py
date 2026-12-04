@@ -320,7 +320,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/services/thesis.py",
-        1338,
+        1343,
         "52w high/low aggregate",
         "WINDOWED",
         ("thesis_52w_range",),
@@ -395,7 +395,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/services/thesis.py",
-        1321,
+        1326,
         "price anchor row",
         "DERIVED_COLUMN",
         (*_RETURN_COLS, *_TA_TREND_COLS, "rsi_14", "macd_histogram", "atr_14", "volatility_30d"),
