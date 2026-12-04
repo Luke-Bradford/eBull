@@ -31,6 +31,7 @@ import { CapabilityOverridesPage } from "@/pages/CapabilityOverridesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { BrokerSetupPage } from "@/pages/BrokerSetupPage";
+import { DataSourcesSetupPage } from "@/pages/DataSourcesSetupPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { SetupPage } from "@/pages/SetupPage";
 import { OperatorsPage } from "@/pages/OperatorsPage";
@@ -53,6 +54,16 @@ export function App() {
           element={
             <RequireAuth>
               <BrokerSetupPage />
+            </RequireAuth>
+          }
+        />
+        {/* #1280 — wizard steps b (mandatory SEC contact email) and c
+            (optional OpenFIGI key), after the eToro step. */}
+        <Route
+          path="/setup/data-sources"
+          element={
+            <RequireAuth>
+              <DataSourcesSetupPage />
             </RequireAuth>
           }
         />

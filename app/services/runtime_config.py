@@ -47,6 +47,8 @@ AuditField = Literal[
     "llm_base_url",
     "llm_model_writer",
     "llm_model_critic",
+    "sec_user_agent_email",
+    "openfigi_api_key",
 ]
 
 # Validated currency codes for display_currency. Must match the frontend

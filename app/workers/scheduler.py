@@ -3610,6 +3610,10 @@ def _tracked_job(job_name: str) -> Generator[_JobTracker]:
     # below (``record_job_start``); the prelude branch already wrote the
     # snapshot in its own INSERT.
     fallback_params_snapshot = consume_params_snapshot()
+    # #1280 — pick up a wizard-saved SEC email / OpenFIGI key without a jobs restart.
+    from app.services.external_identity import refresh_from_database
+
+    refresh_from_database()
     # #1690 — bound this job body's statement_timeout so a wedged SQL
     # statement self-aborts and the retry/self-heal path fires. Read off
     # the registry; manual jobs absent from SCHEDULED_JOBS resolve to None
