@@ -25,6 +25,7 @@ import pytest
 
 from app.services.llm_client import LLMClientPair, LLMCompletion
 from app.services.thesis import (
+    _MAX_FUNDAMENTALS_SNAPSHOTS,
     _VALUATION_FIELDS,
     StaleInstrument,
     ThesisResult,
@@ -36,6 +37,7 @@ from app.services.thesis import (
     _news_spike_fired,
     _price_move_fired,
     _shape_analytics_evidence,
+    _shape_market_evidence,
     _shape_price_anchor,
     _shape_risk_metrics,
     _shape_ta_state,
@@ -892,13 +894,22 @@ class TestAssembleContextEnrichment:
         from app.services.thesis import _PROMPT_VERSION, _assemble_context
         from app.services.thesis_context_audit import hash_context, summarize_context
 
-        context = _assemble_context(_make_conn(), instrument_id=1)
+        context_connection = _make_conn()
+        context = _assemble_context(context_connection, instrument_id=1)
 
         assert context["price_anchor"] is None
         assert context["ta_state"] is None
         assert context["valuation"] == {"available": False, "reason": "no_live_quote"}
         assert context["fair_value_band"] == {"available": False, "reason": "no_band"}
+        assert context["market_evidence"] == {
+            "as_of": None,
+            "short_interest": {"status": "unavailable", "as_of": None},
+            "insider_net_90d": {"status": "unavailable", "as_of": None, "window_days": 90},
+            "peer_median_multiples": {"status": "unavailable", "as_of": None, "reason": "no_band"},
+        }
         assert context["analytics_evidence"] is None
+        assert any("from finra_short_interest_current" in sql for sql in context_connection.sql_log)
+        assert any("from insider_transactions" in sql for sql in context_connection.sql_log)
 
         # #2017 final review (Important): this is the only place a REAL
         # _assemble_context output flows into hash_context/summarize_context.
@@ -913,10 +924,20 @@ class TestAssembleContextEnrichment:
         assert summary["prompt_version"] == _PROMPT_VERSION
         blocks = summary["blocks"]
         assert isinstance(blocks, dict)
-        for name in ("price_anchor", "ta_state", "valuation", "fair_value_band", "analytics_evidence"):
+        for name in (
+            "price_anchor",
+            "ta_state",
+            "valuation",
+            "fair_value_band",
+            "market_evidence",
+            "analytics_evidence",
+        ):
             entry = blocks[name]
             assert isinstance(entry, dict)
             assert entry["available"] is False
+
+    def test_fundamentals_window_remains_settled_at_five_snapshots(self) -> None:
+        assert _MAX_FUNDAMENTALS_SNAPSHOTS == 5
 
 
 class TestGenerateThesis:
@@ -1499,6 +1520,74 @@ class TestShapeAnalyticsEvidence:
         peer = out["peer_grade"]
         assert isinstance(peer, dict)
         assert peer["families"] == {}
+
+
+class TestShapeMarketEvidence:
+    def test_statused_source_figures_and_peer_medians_reach_the_writer(self) -> None:
+        out = _shape_market_evidence(
+            short_interest=(Decimal("1250000"), Decimal("1300000"), Decimal("3.2"), Decimal("-3.8"), date(2026, 7, 15)),
+            insider=(Decimal("8000"), Decimal("120000.50"), date(2026, 7, 14)),
+            fair_value_band={
+                "available": True,
+                "as_of_date": "2026-07-15",
+                "basis": {
+                    "multiples": {
+                        "pe": {"peer": {"p50": 18.5}},
+                        "pb": {"peer": {"p50": 2.4}},
+                    }
+                },
+            },
+        )
+
+        assert out["as_of"] == "2026-07-15"
+        assert out["short_interest"] == {
+            "status": "ok",
+            "as_of": "2026-07-15",
+            "shares": 1250000.0,
+            "previous_shares": 1300000.0,
+            "days_to_cover": 3.2,
+            "change_percent": -3.8,
+        }
+        assert out["insider_net_90d"] == {
+            "status": "ok",
+            "as_of": "2026-07-14",
+            "window_days": 90,
+            "net_shares": 8000.0,
+            "net_value": 120000.5,
+        }
+        assert out["peer_median_multiples"] == {
+            "status": "ok",
+            "as_of": "2026-07-15",
+            "multiples": {"pe": 18.5, "pb": 2.4},
+        }
+
+    def test_unavailable_sources_remain_statused_not_zero_filled(self) -> None:
+        out = _shape_market_evidence(None, None, {"available": False, "reason": "no_band"})
+
+        assert out["as_of"] is None
+        assert out["short_interest"] == {"status": "unavailable", "as_of": None}
+        assert out["insider_net_90d"] == {"status": "unavailable", "as_of": None, "window_days": 90}
+        assert out["peer_median_multiples"] == {"status": "unavailable", "as_of": None, "reason": "no_band"}
+
+    def test_malformed_or_unstamped_values_are_not_usable_evidence(self) -> None:
+        out = _shape_market_evidence(
+            short_interest=("not-a-number", None, None, None, "2026-07-15"),
+            insider=(None, None, date(2026, 7, 14)),
+            fair_value_band={
+                "available": True,
+                "as_of_date": None,
+                "basis": {"multiples": {"pe": {"peer": {"p50": 18.5}}}},
+            },
+        )
+
+        assert out["short_interest"]["status"] == "incomplete_snapshot"
+        assert out["short_interest"]["as_of"] is None
+        assert out["insider_net_90d"]["status"] == "incomplete_trade_value"
+        assert out["peer_median_multiples"] == {
+            "status": "incomplete_snapshot",
+            "as_of": None,
+            "multiples": {"pe": 18.5},
+        }
 
 
 class TestShapeTaState:
