@@ -5,6 +5,14 @@
 the book's net annualised log growth was 3.18% against B1's 9.79%. The configuration is not declared for the
 2026-10-08 screen.
 
+**Arm-close evidence.** This is the merged declaration and development-window result for the long-or-cash,
+monthly 12-month cross-asset trend arm. On the same 186 monthly returns, maximum drawdown was 8.6191% for the
+book and 50.7980% for B1. The figures are computed from the committed `book_returns` and `b1_returns` paths in
+`3620-condition4-feasibility.json`: compound each path from 1.0, then take `max(1 - wealth / prior_peak)`.
+The drawdown behaviour is favourable, but the required positive net return and positive result versus the matched
+benchmark both fail before CFD overnight financing is charged. The existing cost model is spread-only and does not
+claim a historical CFD-financing series; no financing-inclusive result is claimed or used for promotion.
+
 Status: spec, revised after Codex checkpoint 1 rounds 1–3 (§"Checkpoint log"). Slice 1 builds the pure rules and
 a census on real data. The census inspects coverage, verdicts and distribution stamps only. It computes no signal,
 slot, holding, return statistic or cross-source comparison, and prints no return value. No signal, holding or return
