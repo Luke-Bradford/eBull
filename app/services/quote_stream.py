@@ -31,6 +31,7 @@ import logging
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -172,6 +173,7 @@ class QuoteDistribution:
         self._local_topic_refs: dict[int, int] = {}
         self._remote_topic_refs: dict[str, dict[int, int]] = {}
         self._remote_topic_last_seen: dict[str, float] = {}
+        self._expired_remote_origins: set[str] = set()
         self._subscription_tasks: set[asyncio.Task[None]] = set()
         self._expiry_task: asyncio.Task[None] | None = None
         self._notifier_conn: Any | None = None
@@ -321,15 +323,31 @@ class QuoteDistribution:
             logger.warning("quote distribution ignored malformed subscription notification")
             return
         await self.expire_remote_subscriptions()
+        if origin in self._expired_remote_origins:
+            return
         if operation == "keepalive":
-            if origin in self._remote_topic_refs:
+            current_refs = dict(Counter(instrument_ids))
+            previous_refs = self._remote_topic_refs.get(origin, {})
+            additions = [
+                instrument_id
+                for instrument_id, ref_count in current_refs.items()
+                for _ in range(ref_count - previous_refs.get(instrument_id, 0))
+            ]
+            removals = [
+                instrument_id
+                for instrument_id, ref_count in previous_refs.items()
+                for _ in range(ref_count - current_refs.get(instrument_id, 0))
+            ]
+            if additions and self._add_instruments is not None:
+                await self._add_instruments(additions)
+            if removals and self._remove_instruments is not None:
+                await self._remove_instruments(removals)
+            if current_refs:
+                self._remote_topic_refs[origin] = current_refs
                 self._remote_topic_last_seen[origin] = time.monotonic()
-            elif instrument_ids and self._add_instruments is not None:
-                self._remote_topic_refs[origin] = {
-                    instrument_id: instrument_ids.count(instrument_id) for instrument_id in set(instrument_ids)
-                }
-                self._remote_topic_last_seen[origin] = time.monotonic()
-                await self._add_instruments(instrument_ids)
+            else:
+                self._remote_topic_refs.pop(origin, None)
+                self._remote_topic_last_seen.pop(origin, None)
         elif operation == "subscribe" and self._add_instruments is not None:
             origin_refs = self._remote_topic_refs.setdefault(origin, {})
             for instrument_id in instrument_ids:
@@ -370,21 +388,24 @@ class QuoteDistribution:
         ]
         for origin in expired_origins:
             origin_refs = self._remote_topic_refs.get(origin, {})
-            instrument_ids = [
-                instrument_id for instrument_id, ref_count in origin_refs.items() for _ in range(ref_count)
-            ]
-            if instrument_ids:
-                await self._remove_instruments(instrument_ids)
-            self._remote_topic_refs.pop(origin, None)
-            self._remote_topic_last_seen.pop(origin, None)
+            for instrument_id, ref_count in tuple(origin_refs.items()):
+                for _ in range(ref_count):
+                    await self._remove_instruments([instrument_id])
+                    if origin_refs[instrument_id] == 1:
+                        del origin_refs[instrument_id]
+                    else:
+                        origin_refs[instrument_id] -= 1
+            if not origin_refs:
+                self._remote_topic_refs.pop(origin, None)
+                self._remote_topic_last_seen.pop(origin, None)
+                self._expired_remote_origins.add(origin)
 
     async def _announce_active_topics(self) -> None:
         """Keep the holder's ref for this live worker distinct from a dead worker's."""
         instrument_ids = [
             instrument_id for instrument_id, ref_count in self._local_topic_refs.items() for _ in range(ref_count)
         ]
-        if instrument_ids:
-            await asyncio.to_thread(self._publish_payload, self.encode_subscription("keepalive", instrument_ids))
+        await asyncio.to_thread(self._publish_payload, self.encode_subscription("keepalive", instrument_ids))
 
     def _schedule_subscription_delivery(self, payload: str) -> None:
         self._track_delivery_task(asyncio.create_task(self.deliver_subscription(payload)))
