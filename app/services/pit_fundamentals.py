@@ -342,6 +342,8 @@ def parse_submissions(
         for accn, accepted, form, items, *dated in zip(*lists, strict=True):
             if not isinstance(accn, str) or not isinstance(form, str):
                 return "submissions_malformed"
+            # filingDate joins the conflict record only in clock mode: there it decides the fallback clock, so
+            # pages that disagree on it are a real conflict. Legacy mode never reads it, so it must not conflict.
             record: tuple[object, ...] = tuple([accepted, form, items, *dated])
             if seen.setdefault(accn, record) != record:
                 return "submissions_accession_conflict"
@@ -815,15 +817,16 @@ def validate_shard(shard: Mapping[str, Any], *, cik10: str, expected_events: int
         if len(by_accn) != len(accessions) or any(a["form"] not in ADMITTED_FORMS for a in accessions):
             raise PitFundamentalsError(f"shard {cik10}: accession index malformed")
         for accession in accessions:
-            source = accession["clock"]
-            if not isinstance(source, str) or source not in CLOCK_SOURCES:
-                raise PitFundamentalsError(f"shard {cik10}: unknown clock source {source!r}")
-            if source == CLOCK_FILING_DATE:
-                if not isinstance(accession["acceptance"], str):
-                    raise PitFundamentalsError(f"shard {cik10}: filing-date accession has no acceptance")
-                local = datetime.fromisoformat(accession["acceptance"]).astimezone(NEW_YORK)
-                if local.time() != _END_OF_DAY:
-                    raise PitFundamentalsError(f"shard {cik10}: filing-date clock is not end of day")
+            try:
+                source = accession["clock"]
+                if not isinstance(source, str) or source not in CLOCK_SOURCES:
+                    raise PitFundamentalsError(f"shard {cik10}: unknown clock source {source!r}")
+                if source == CLOCK_FILING_DATE:
+                    local = datetime.fromisoformat(accession["acceptance"]).astimezone(NEW_YORK)
+                    if local.time() != _END_OF_DAY:
+                        raise PitFundamentalsError(f"shard {cik10}: filing-date clock is not end of day")
+            except (KeyError, TypeError, ValueError) as exc:
+                raise PitFundamentalsError(f"shard {cik10}: malformed accession clock") from exc
         for event in events:
             value = Decimal(event["value"])
             if not value.is_finite() or canonical_decimal(value) != event["value"]:
