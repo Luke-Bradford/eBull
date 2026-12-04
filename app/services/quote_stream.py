@@ -173,7 +173,7 @@ class QuoteDistribution:
         self._local_topic_refs: dict[int, int] = {}
         self._remote_topic_refs: dict[str, dict[int, int]] = {}
         self._remote_topic_last_seen: dict[str, float] = {}
-        self._expired_remote_origins: set[str] = set()
+        self._expired_remote_origins: dict[str, float] = {}
         self._subscription_tasks: set[asyncio.Task[None]] = set()
         self._expiry_task: asyncio.Task[None] | None = None
         self._notifier_conn: Any | None = None
@@ -324,7 +324,9 @@ class QuoteDistribution:
             return
         await self.expire_remote_subscriptions()
         if origin in self._expired_remote_origins:
-            return
+            if operation != "subscribe":
+                return
+            del self._expired_remote_origins[origin]
         if operation == "keepalive":
             current_refs = dict(Counter(instrument_ids))
             previous_refs = self._remote_topic_refs.get(origin, {})
@@ -338,15 +340,28 @@ class QuoteDistribution:
                 for instrument_id, ref_count in previous_refs.items()
                 for _ in range(ref_count - current_refs.get(instrument_id, 0))
             ]
-            if additions and self._add_instruments is not None:
-                await self._add_instruments(additions)
-            if removals and self._remove_instruments is not None:
-                await self._remove_instruments(removals)
-            if current_refs:
-                self._remote_topic_refs[origin] = current_refs
+            if (additions and self._add_instruments is None) or (removals and self._remove_instruments is None):
+                return
+            origin_refs = previous_refs.copy()
+            for instrument_id in additions:
+                assert self._add_instruments is not None
+                await self._add_instruments([instrument_id])
+                origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
+                self._remote_topic_refs[origin] = origin_refs
+            for instrument_id in removals:
+                assert self._remove_instruments is not None
+                await self._remove_instruments([instrument_id])
+                if origin_refs[instrument_id] == 1:
+                    del origin_refs[instrument_id]
+                else:
+                    origin_refs[instrument_id] -= 1
+                if origin_refs:
+                    self._remote_topic_refs[origin] = origin_refs
+                else:
+                    self._remote_topic_refs.pop(origin, None)
+            if origin_refs:
                 self._remote_topic_last_seen[origin] = time.monotonic()
             else:
-                self._remote_topic_refs.pop(origin, None)
                 self._remote_topic_last_seen.pop(origin, None)
         elif operation == "subscribe" and self._add_instruments is not None:
             origin_refs = self._remote_topic_refs.setdefault(origin, {})
@@ -381,6 +396,11 @@ class QuoteDistribution:
         if self._remove_instruments is None:
             return
         current_time = time.monotonic() if now is None else now
+        self._expired_remote_origins = {
+            origin: expired_at
+            for origin, expired_at in self._expired_remote_origins.items()
+            if current_time - expired_at <= 2 * _REMOTE_TOPIC_REF_TTL_S
+        }
         expired_origins = [
             origin
             for origin, last_seen in self._remote_topic_last_seen.items()
@@ -398,7 +418,7 @@ class QuoteDistribution:
             if not origin_refs:
                 self._remote_topic_refs.pop(origin, None)
                 self._remote_topic_last_seen.pop(origin, None)
-                self._expired_remote_origins.add(origin)
+                self._expired_remote_origins[origin] = current_time
 
     async def _announce_active_topics(self) -> None:
         """Keep the holder's ref for this live worker distinct from a dead worker's."""

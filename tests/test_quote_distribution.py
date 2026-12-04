@@ -185,6 +185,29 @@ class TestQuoteDistribution:
         remove_instruments.assert_awaited_once_with([123])
         assert distribution._remote_topic_refs == {}
 
+    async def test_keepalive_preserves_upstream_refs_after_a_partial_reconciliation_failure(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        remove_instruments = AsyncMock(side_effect=RuntimeError("WS unavailable"))
+        distribution.set_subscription_handler(add_instruments, remove_instruments)
+        await distribution.deliver_subscription(
+            json.dumps(
+                {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [123]}
+            )
+        )
+        add_instruments.reset_mock()
+
+        with pytest.raises(RuntimeError, match="WS unavailable"):
+            await distribution.deliver_subscription(
+                json.dumps(
+                    {"kind": "subscription", "origin": "worker-a", "operation": "keepalive", "instrument_ids": [456]}
+                )
+            )
+
+        add_instruments.assert_awaited_once_with([456])
+        remove_instruments.assert_awaited_once_with([123])
+        assert distribution._remote_topic_refs == {"worker-a": {123: 1, 456: 1}}
+
     async def test_keepalive_announces_the_workers_full_current_topic_set(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
         distribution._local_topic_refs = {123: 2, 456: 1}
@@ -220,6 +243,24 @@ class TestQuoteDistribution:
         add_instruments.assert_not_awaited()
         remove_instruments.assert_not_awaited()
         assert distribution._remote_topic_refs == {}
+
+    async def test_subscribe_from_an_expired_origin_restores_its_topic(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        distribution.set_subscription_handler(add_instruments, AsyncMock())
+        subscribe = json.dumps(
+            {"kind": "subscription", "origin": "recovered-worker", "operation": "subscribe", "instrument_ids": [123]}
+        )
+
+        await distribution.deliver_subscription(subscribe)
+        last_seen = distribution._remote_topic_last_seen["recovered-worker"]
+        await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+        add_instruments.reset_mock()
+
+        await distribution.deliver_subscription(subscribe)
+
+        add_instruments.assert_awaited_once_with([123])
+        assert distribution._remote_topic_refs == {"recovered-worker": {123: 1}}
 
     async def test_expiry_retains_refs_when_upstream_unsubscribe_fails(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
