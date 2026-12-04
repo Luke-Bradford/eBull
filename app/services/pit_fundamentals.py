@@ -326,7 +326,7 @@ def parse_submissions(
         if body is None:
             return "submissions_page_missing"
         blocks.append(body)
-    seen: dict[str, tuple[object, object, object]] = {}
+    seen: dict[str, tuple[object, ...]] = {}
     for block in blocks:
         if not isinstance(block, dict):
             return "submissions_malformed"
