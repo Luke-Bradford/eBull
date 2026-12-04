@@ -177,6 +177,7 @@ def test_shard_refuses_a_fallback_accession_that_is_not_end_of_day() -> None:
     "accession",
     [
         "not-a-dict",
+        {"accn": "a1", "acceptance": "2020-02-10T21:00:00.000Z", "clock": "filing_date"},
         {"accn": "a1", "form": "10-K", "acceptance": "2020-02-10T21:00:00.000Z"},
         {"accn": "a1", "form": "10-K", "acceptance": "2020-02-10T21:00:00.000Z", "clock": ["x"]},
         {"accn": "a1", "form": "10-K", "acceptance": None, "clock": "filing_date"},
