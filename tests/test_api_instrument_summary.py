@@ -351,6 +351,202 @@ def test_sec_path_populates_key_stats() -> None:
     assert stats.earnings_growth_yoy is None
 
 
+def test_summary_market_cap_uses_pit_snapshot_and_surfaces_its_basis(client: TestClient) -> None:
+    """The identity cap is the valuation view's effective-count result, not a quote product."""
+    from datetime import date
+
+    from app.api.instruments import ValuationMarketCap
+
+    row = {
+        "instrument_id": 1234,
+        "symbol": "SPLT",
+        "company_name": "Split Co",
+        "exchange": "NYSE",
+        "exchange_name": "NYSE",
+        "currency": "USD",
+        "sector": None,
+        "sector_name": None,
+        "industry": None,
+        "country": "United States",
+        "is_tradable": True,
+        "session_profile": "us_equity",
+        "coverage_tier": 2,
+        "bid": Decimal("100"),
+        "ask": Decimal("100.10"),
+        "last": Decimal("100.05"),
+    }
+    conn = _make_conn(row=row)
+    _install_conn(conn)
+    cap = ValuationMarketCap(
+        value=Decimal("5000000000"),
+        session=date(2026, 10, 20),
+        reason=None,
+    )
+    try:
+        with (
+            patch("app.api.instruments._has_sec_cik", return_value=True),
+            patch("app.api.instruments._fetch_valuation_market_cap", return_value=cap),
+            patch("app.api.instruments._fetch_valuation_ratios", return_value={}),
+        ):
+            resp = client.get("/instruments/SPLT/summary")
+    finally:
+        _clear_conn()
+
+    assert resp.status_code == 200, resp.text
+    identity = resp.json()["identity"]
+    assert identity["market_cap"] == "5000000000"
+    assert identity["market_cap_as_of"] == "2026-10-20"
+    assert identity["market_cap_reason"] is None
+
+
+def test_summary_market_cap_surfaces_pit_refusal(client: TestClient) -> None:
+    """A valuation-view refusal remains visible instead of falling back to a raw product."""
+    from app.api.instruments import ValuationMarketCap
+
+    row = {
+        "instrument_id": 1234,
+        "symbol": "REFUSED",
+        "company_name": "Refused Co",
+        "exchange": "NYSE",
+        "exchange_name": "NYSE",
+        "currency": "USD",
+        "sector": None,
+        "sector_name": None,
+        "industry": None,
+        "country": "United States",
+        "is_tradable": True,
+        "session_profile": "us_equity",
+        "coverage_tier": 2,
+        "bid": Decimal("100"),
+        "ask": Decimal("100.10"),
+        "last": Decimal("100.05"),
+    }
+    conn = _make_conn(row=row)
+    _install_conn(conn)
+    try:
+        with (
+            patch("app.api.instruments._has_sec_cik", return_value=True),
+            patch(
+                "app.api.instruments._fetch_valuation_market_cap",
+                return_value=ValuationMarketCap(value=None, session=None, reason="basis_stale"),
+            ),
+            patch("app.api.instruments._fetch_valuation_ratios", return_value={}),
+        ):
+            resp = client.get("/instruments/REFUSED/summary")
+    finally:
+        _clear_conn()
+
+    assert resp.status_code == 200, resp.text
+    identity = resp.json()["identity"]
+    assert identity["market_cap"] is None
+    assert identity["market_cap_as_of"] is None
+    assert identity["market_cap_reason"] == "basis_stale"
+
+
+@pytest.mark.parametrize(
+    ("has_sec_cik", "valuation_market_cap", "expected_reason"),
+    [
+        (False, None, "no_sec_cik"),
+        (True, None, "no_valuation_row"),
+    ],
+)
+def test_summary_market_cap_marks_uncovered_basis(
+    client: TestClient,
+    has_sec_cik: bool,
+    valuation_market_cap: object,
+    expected_reason: str,
+) -> None:
+    """A missing view basis is explicit; the summary never rebuilds a raw cap."""
+    row = {
+        "instrument_id": 1234,
+        "symbol": "UNAVAILABLE",
+        "company_name": "Unavailable Co",
+        "exchange": "NYSE",
+        "exchange_name": "NYSE",
+        "currency": "USD",
+        "sector": None,
+        "sector_name": None,
+        "industry": None,
+        "country": "United States",
+        "is_tradable": True,
+        "session_profile": "us_equity",
+        "coverage_tier": 2,
+        "bid": Decimal("100"),
+        "ask": Decimal("100.10"),
+        "last": Decimal("100.05"),
+    }
+    conn = _make_conn(row=row)
+    _install_conn(conn)
+    try:
+        with (
+            patch("app.api.instruments._has_sec_cik", return_value=has_sec_cik),
+            patch("app.api.instruments._fetch_valuation_market_cap", return_value=valuation_market_cap),
+            patch("app.api.instruments._fetch_valuation_ratios", return_value={}),
+        ):
+            resp = client.get("/instruments/UNAVAILABLE/summary")
+    finally:
+        _clear_conn()
+
+    assert resp.status_code == 200, resp.text
+    identity = resp.json()["identity"]
+    assert identity["market_cap"] is None
+    assert identity["market_cap_as_of"] is None
+    assert identity["market_cap_reason"] == expected_reason
+
+
+def test_summary_keeps_class_market_value_alongside_pit_cap(client: TestClient) -> None:
+    """The per-class value remains available without replacing the PIT cap."""
+    from datetime import date
+
+    from app.api.instruments import ValuationMarketCap
+    from app.services.xbrl_derived_stats import MarketCapResolution
+
+    row = {
+        "instrument_id": 1234,
+        "symbol": "CLASS",
+        "company_name": "Class Co",
+        "exchange": "NYSE",
+        "exchange_name": "NYSE",
+        "currency": "USD",
+        "sector": None,
+        "sector_name": None,
+        "industry": None,
+        "country": "United States",
+        "is_tradable": True,
+        "session_profile": "us_equity",
+        "coverage_tier": 2,
+        "bid": Decimal("100"),
+        "ask": Decimal("100.10"),
+        "last": Decimal("100.05"),
+    }
+    conn = _make_conn(row=row)
+    _install_conn(conn)
+    try:
+        with (
+            patch("app.api.instruments._has_sec_cik", return_value=True),
+            patch(
+                "app.api.instruments._fetch_valuation_market_cap",
+                return_value=ValuationMarketCap(Decimal("5000000000"), date(2026, 10, 20), None),
+            ),
+            patch("app.api.instruments._fetch_valuation_ratios", return_value={}),
+            patch(
+                "app.services.xbrl_derived_stats.resolve_market_cap_basis",
+                return_value=MarketCapResolution(
+                    basis="total_company",
+                    class_market_value=Decimal("2000000000"),
+                ),
+            ),
+        ):
+            resp = client.get("/instruments/CLASS/summary")
+    finally:
+        _clear_conn()
+
+    assert resp.status_code == 200, resp.text
+    identity = resp.json()["identity"]
+    assert identity["market_cap"] == "5000000000"
+    assert identity["class_market_value"] == "2000000000"
+
+
 def test_refused_view_ratio_stays_null() -> None:
     """#3942/#3943: a ratio the view refuses (NULL: a refused PIT cap, stale
     equity, no complete TTM) is ``unavailable`` here too — the summary

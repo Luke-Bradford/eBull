@@ -208,6 +208,15 @@ class MarketDataProvider(ABC):
     def get_tradable_instruments(self) -> list[InstrumentRecord]:
         """Return the full list of currently tradable instruments."""
 
+    def get_delisted_instrument_ids(self) -> list[int]:
+        """Return provider ids of instruments the provider marks delisted (#287).
+
+        Thin counterpart to ``get_tradable_instruments`` for the daily pass
+        between weekly universe syncs. Not abstract: only providers that
+        expose a delisted filter implement it.
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def get_daily_candles(
         self,

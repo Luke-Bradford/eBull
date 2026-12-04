@@ -27,6 +27,7 @@ import logging
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Final, Literal, LiteralString, get_args
@@ -337,6 +338,11 @@ class InstrumentIdentity(BaseModel):
     country: str | None
     currency: str | None
     market_cap: Decimal | None
+    # #3904: the valuation view owns the effective-count market cap. Its session
+    # makes the close date explicit; its refusal reason prevents a page reader
+    # from mistaking an unavailable cap for a zero or silently rebuilding it.
+    market_cap_as_of: date | None
+    market_cap_reason: str | None
     # #1665: per-class FLOAT value of THIS instrument's own share class — its
     # FSDS shares × its price (GOOGL Class A ≈ $2.15T), a SEPARATE stat from
     # ``market_cap`` (the whole company, ≈ $4.45T, identical across siblings).
@@ -3982,6 +3988,51 @@ def _fetch_valuation_ratios(
     return dict(row) if row is not None else {}  # type: ignore[arg-type]
 
 
+@dataclass(frozen=True)
+class ValuationMarketCap:
+    """The valuation view's PIT-owned cap and the status of that read."""
+
+    value: Decimal | None
+    session: date | None
+    reason: str | None
+
+
+def _fetch_valuation_market_cap(
+    conn: psycopg.Connection[object],
+    instrument_id: int,
+) -> ValuationMarketCap | None:
+    """Read the effective-count cap without reconstructing price times shares."""
+    try:
+        # A nested transaction is a savepoint when the request already owns a
+        # transaction. It rolls a failed view read back before the caller
+        # continues to assemble the rest of the summary.
+        with conn.transaction():
+            with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT market_cap_live, session, market_cap_reason
+                    FROM instrument_valuation
+                    WHERE instrument_id = %(iid)s
+                    """,
+                    {"iid": instrument_id},
+                )
+                row = cur.fetchone()
+    except psycopg.Error:
+        logger.warning(
+            "_fetch_valuation_market_cap: DB query failed for instrument_id=%d",
+            instrument_id,
+            exc_info=True,
+        )
+        return ValuationMarketCap(value=None, session=None, reason="valuation_query_failed")
+    if row is None:
+        return None
+    return ValuationMarketCap(
+        value=row["market_cap_live"],  # type: ignore[arg-type]
+        session=row["session"],  # type: ignore[arg-type]
+        reason=row["market_cap_reason"],  # type: ignore[arg-type]
+    )
+
+
 def _build_local_stats(
     valuation: Mapping[str, Decimal | None],
 ) -> InstrumentKeyStats | None:
@@ -4146,6 +4197,8 @@ def get_instrument_summary(
         country=row["country"],  # type: ignore[arg-type]
         currency=row["currency"],  # type: ignore[arg-type]
         market_cap=None,
+        market_cap_as_of=None,
+        market_cap_reason=None,
         class_market_value=None,
         canonical_symbol=row.get("canonical_symbol"),  # type: ignore[arg-type]
     )
@@ -4218,52 +4271,45 @@ def get_instrument_summary(
     )
 
     valuation_ratios: dict[str, Decimal | None] = {}
+    valuation_market_cap: ValuationMarketCap | None = None
     use_local_sec = _has_sec_cik(conn, instrument_id_int)
     if use_local_sec:
         valuation_ratios = _fetch_valuation_ratios(conn, instrument_id_int)
+        valuation_market_cap = _fetch_valuation_market_cap(conn, instrument_id_int)
 
-    # Market cap. For a CURATED multi-class issuer (GOOG/GOOGL, …) the combined-shares
-    # × this-class-price product is structurally wrong (one company → two different
-    # "caps"), so use the total-company cap Σ(class shares × class price) from the
-    # #1623 per-class FSDS table. `resolve_market_cap_basis` returns:
-    #   - total_company → use the total
-    #   - multiclass_unavailable → fail closed (null), never publish the broken
-    #     combined×price for a known dual-class issuer
-    #   - not_multiclass → legacy single-class product (exact; also the better total
-    #     when only one class of a multi-class issuer is in our universe)
-    # Returns None for instruments without SEC coverage; market cap then stays null
-    # on the identity rather than reaching for a non-canonical source.
-    try:
-        from app.services.xbrl_derived_stats import compute_market_cap, resolve_market_cap_basis
+    # #3904: for ordinary issuers, the view's PIT row is the only cap reader.
+    # Curated multi-class issuers are intentionally outside #3850: their total
+    # company cap still needs the established per-class resolution, never a
+    # combined-share product for the viewed class.
+    if valuation_market_cap is None:
+        valuation_market_cap = ValuationMarketCap(
+            value=None,
+            session=None,
+            reason="no_valuation_row" if use_local_sec else "no_sec_cik",
+        )
+    identity_update: dict[str, Decimal | date | str | None] = {
+        "market_cap": valuation_market_cap.value,
+        "market_cap_as_of": valuation_market_cap.session,
+        "market_cap_reason": valuation_market_cap.reason,
+    }
+    if use_local_sec:
+        try:
+            from app.services.xbrl_derived_stats import resolve_market_cap_basis
 
-        cap_resolution = resolve_market_cap_basis(conn, instrument_id=instrument_id_int)
-        if cap_resolution.basis == "total_company" and cap_resolution.total is not None:
-            computed_cap_value: Decimal | None = cap_resolution.total.value
-        elif cap_resolution.basis == "fpi_adr_ratio":
-            # #2117: ADR/ADS with a curated ADS ratio — ordinary×ADS-price÷ratio
-            # is the corrected cap (None if a price/share input is missing).
-            computed_cap_value = cap_resolution.value
-        elif cap_resolution.basis in ("multiclass_unavailable", "fpi_adr_unavailable"):
-            # fail closed: known dual-class with no clean total, or an FPI
-            # ADR/ADS with NO curated ratio, whose ordinary-shares × per-ADS-price
-            # product is wrong by the un-ingested ADS ratio (#1939).
-            computed_cap_value = None
-        else:
-            single_cap = compute_market_cap(conn, instrument_id=instrument_id_int)
-            computed_cap_value = single_cap.value if single_cap is not None else None
-        # #1665: per-class float value of THIS instrument's own share class.
-        # Travels on the same resolution (no extra query); set only on the
-        # total_company basis, so it is null for single-class issuers.
-        class_market_value: Decimal | None = cap_resolution.class_market_value
-    except Exception:
-        logger.warning("compute_market_cap failed", exc_info=True)
-        computed_cap_value = None
-        class_market_value = None
-    identity_update: dict[str, Decimal | None] = {}
-    if computed_cap_value is not None:
-        identity_update["market_cap"] = computed_cap_value
-    if class_market_value is not None:
-        identity_update["class_market_value"] = class_market_value
+            cap_resolution = resolve_market_cap_basis(conn, instrument_id=instrument_id_int)
+            # The per-class figure is a separate display stat. Keep it even
+            # when the valuation view owns a valid PIT cap for the issuer.
+            if cap_resolution.class_market_value is not None:
+                identity_update["class_market_value"] = cap_resolution.class_market_value
+            if (
+                valuation_market_cap.reason == "dual_class"
+                and cap_resolution.basis == "total_company"
+                and cap_resolution.total is not None
+            ):
+                identity_update["market_cap"] = cap_resolution.total.value
+                identity_update["market_cap_reason"] = None
+        except Exception:
+            logger.warning("resolve_market_cap_basis failed", exc_info=True)
     if identity_update:
         identity = identity.model_copy(update=identity_update)
 

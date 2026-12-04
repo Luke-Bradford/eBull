@@ -39,6 +39,8 @@ function summary(
       country: "United States",
       currency: "USD",
       market_cap: "3000000000000",
+      market_cap_as_of: "2026-04-08",
+      market_cap_reason: null,
       class_market_value: null,
       canonical_symbol: null,
     },
