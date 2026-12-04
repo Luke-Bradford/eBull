@@ -173,6 +173,22 @@ def test_shard_refuses_a_fallback_accession_that_is_not_end_of_day() -> None:
         pf.validate_shard(shard, cik10=CIK, expected_events=0)
 
 
+@pytest.mark.parametrize(
+    "accession",
+    [
+        "not-a-dict",
+        {"accn": "a1", "form": "10-K", "acceptance": "2020-02-10T21:00:00.000Z"},
+        {"accn": "a1", "form": "10-K", "acceptance": "2020-02-10T21:00:00.000Z", "clock": ["x"]},
+        {"accn": "a1", "form": "10-K", "acceptance": None, "clock": "filing_date"},
+        {"accn": "a1", "form": "10-K", "acceptance": "garbage", "clock": "filing_date"},
+    ],
+)
+def test_shard_malformed_accession_is_a_domain_error(accession: object) -> None:
+    shard = {"schema": pf.SHARD_SCHEMA, "cik": CIK, "events": [], "rejections": [], "accessions": [accession]}
+    with pytest.raises(pf.PitFundamentalsError):
+        pf.validate_shard(shard, cik10=CIK, expected_events=0)
+
+
 def test_cli_reaches_the_legacy_mode_without_the_clock_flag() -> None:
     from scripts.build_3360_pit_fundamentals import build_parser
 
