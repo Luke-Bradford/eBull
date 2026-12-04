@@ -57,7 +57,7 @@ class TestQuoteDistribution:
 
         await distribution.deliver_subscription(distribution.encode_subscription("subscribe", [123, 456]))
 
-        add_instruments.assert_awaited_once_with([123, 456])
+        assert add_instruments.await_args_list == [call([123]), call([456])]
 
     async def test_duplicate_remote_unsubscribe_does_not_release_another_workers_topic(self) -> None:
         """One remote worker cannot remove a topic still owned by another."""
@@ -207,6 +207,57 @@ class TestQuoteDistribution:
         add_instruments.assert_awaited_once_with([456])
         remove_instruments.assert_awaited_once_with([123])
         assert distribution._remote_topic_refs == {"worker-a": {123: 1, 456: 1}}
+
+    async def test_keepalive_without_a_handler_does_not_refresh_liveness(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        distribution._remote_topic_refs = {"worker-a": {123: 1}}
+        distribution._remote_topic_last_seen = {"worker-a": 200.0}
+        distribution._remove_instruments = AsyncMock()
+        keepalive = json.dumps(
+            {"kind": "subscription", "origin": "worker-a", "operation": "keepalive", "instrument_ids": [123, 456]}
+        )
+
+        with patch("app.services.quote_stream.time.monotonic", return_value=201.0):
+            await distribution.deliver_subscription(keepalive)
+
+        assert distribution._remote_topic_last_seen == {"worker-a": 200.0}
+
+    async def test_subscribe_retains_only_topics_added_before_a_partial_failure(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock(side_effect=[None, RuntimeError("WS unavailable")])
+        distribution.set_subscription_handler(add_instruments, AsyncMock())
+
+        with pytest.raises(RuntimeError, match="WS unavailable"):
+            await distribution.deliver_subscription(
+                json.dumps(
+                    {
+                        "kind": "subscription",
+                        "origin": "worker-a",
+                        "operation": "subscribe",
+                        "instrument_ids": [123, 456],
+                    }
+                )
+            )
+
+        assert add_instruments.await_args_list == [call([123]), call([456])]
+        assert distribution._remote_topic_refs == {"worker-a": {123: 1}}
+
+    async def test_expiry_failure_for_another_origin_does_not_abort_a_subscription(self) -> None:
+        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
+        add_instruments = AsyncMock()
+        remove_instruments = AsyncMock(side_effect=RuntimeError("WS unavailable"))
+        distribution.set_subscription_handler(add_instruments, remove_instruments)
+        distribution._remote_topic_refs = {"dead-worker": {123: 1}}
+        distribution._remote_topic_last_seen = {"dead-worker": 0.0}
+
+        await distribution.deliver_subscription(
+            json.dumps(
+                {"kind": "subscription", "origin": "worker-a", "operation": "subscribe", "instrument_ids": [456]}
+            )
+        )
+
+        add_instruments.assert_awaited_once_with([456])
+        assert distribution._remote_topic_refs["worker-a"] == {456: 1}
 
     async def test_concurrent_origin_deliveries_leave_refs_matching_upstream(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())

@@ -37,7 +37,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import psycopg
 from psycopg import sql
@@ -328,12 +328,14 @@ class QuoteDistribution:
 
     async def _deliver_remote_subscription(self, origin: str, operation: str, instrument_ids: list[int]) -> None:
         """Apply one already-validated remote subscription while holding the lock."""
-        await self._expire_remote_subscriptions()
+        try:
+            await self._expire_remote_subscriptions()
+        except Exception:
+            logger.warning("quote distribution expiry failed before subscription delivery", exc_info=True)
         if origin in self._expired_remote_origins:
             if operation != "subscribe":
                 return
         if operation == "keepalive":
-            self._remote_topic_last_seen[origin] = time.monotonic()
             current_refs = dict(Counter(instrument_ids))
             previous_refs = self._remote_topic_refs.get(origin, {})
             additions = [
@@ -347,18 +349,25 @@ class QuoteDistribution:
                 for _ in range(ref_count - current_refs.get(instrument_id, 0))
             ]
             origin_refs = previous_refs.copy()
+            add_instruments = self._add_instruments
+            remove_instruments = self._remove_instruments
             if additions:
-                if (add_instruments := self._add_instruments) is None:
+                if add_instruments is None:
                     return
+            if removals:
+                if remove_instruments is None:
+                    return
+            self._remote_topic_last_seen[origin] = time.monotonic()
+            if additions:
+                confirmed_add_instruments = cast(Callable[[list[int]], Awaitable[None]], add_instruments)
                 for instrument_id in additions:
-                    await add_instruments([instrument_id])
+                    await confirmed_add_instruments([instrument_id])
                     origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
                     self._remote_topic_refs[origin] = origin_refs
             if removals:
-                if (remove_instruments := self._remove_instruments) is None:
-                    return
+                confirmed_remove_instruments = cast(Callable[[list[int]], Awaitable[None]], remove_instruments)
                 for instrument_id in removals:
-                    await remove_instruments([instrument_id])
+                    await confirmed_remove_instruments([instrument_id])
                     if origin_refs[instrument_id] == 1:
                         del origin_refs[instrument_id]
                     else:
@@ -371,12 +380,12 @@ class QuoteDistribution:
                 return
             self._remote_topic_last_seen.pop(origin, None)
         elif operation == "subscribe" and self._add_instruments is not None:
-            await self._add_instruments(instrument_ids)
-            self._expired_remote_origins.pop(origin, None)
-            origin_refs = self._remote_topic_refs.setdefault(origin, {})
             for instrument_id in instrument_ids:
+                await self._add_instruments([instrument_id])
+                self._expired_remote_origins.pop(origin, None)
+                origin_refs = self._remote_topic_refs.setdefault(origin, {})
                 origin_refs[instrument_id] = origin_refs.get(instrument_id, 0) + 1
-            self._remote_topic_last_seen[origin] = time.monotonic()
+                self._remote_topic_last_seen[origin] = time.monotonic()
         elif operation == "unsubscribe" and self._remove_instruments is not None:
             origin_refs = self._remote_topic_refs.get(origin)
             if origin_refs is None:
