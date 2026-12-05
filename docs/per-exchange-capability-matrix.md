@@ -449,161 +449,169 @@ Source candidates: HKEX disclosure, TDnet/EDINET (Japan), ASX announcements (AU)
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["tdnet", "edinet"]` — TDnet timely disclosure list (HTML, free, no key; fixture `56_tdnet_2138.json`) + EDINET API v2 for securities reports (free key required). |
+| fundamentals | `["edinet"]` — EDINET XBRL in securities/quarterly reports. TDnet 決算短信 XBRL is a secondary source. Key required; not fetched here. |
+| dividends | `["tdnet"]` — Dividend forecast/decision notices published on TDnet. |
+| insider | `[]` — No free structured director-dealing feed; EDINET covers large holders, not officer trades. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `["edinet"]` — Large-shareholding reports (大量保有報告書) via EDINET. |
+| corporate_events | `["tdnet"]` — TDnet notices (M&A, buybacks, earnings, revisions). |
+| business_summary | `["edinet"]` — 有価証券報告書 "business description" section. |
+| officers | `["edinet"]` — 有価証券報告書 "officers" section. |
 
 ### `21` — Hong Kong Exchanges
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["hkex"]` — HKEXnews title search (free). Landing page reachable; search is form-driven so no fixture captured. |
+| fundamentals | `[]` — Financial statements are PDF only; no free structured feed. |
+| dividends | `["hkex"]` — Dividend announcements on HKEXnews. |
+| insider | `["hkex"]` — Disclosure of Interests (SFO Part XV) director/CEO dealings on HKEXnews. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — ESG reports are PDF only; no structured feed. |
+| ownership | `["hkex"]` — Substantial shareholder DI filings on HKEXnews. |
+| corporate_events | `["hkex"]` — Announcements and circulars on HKEXnews. |
+| business_summary | `[]` — Only inside annual-report PDFs. |
+| officers | `[]` — Only inside announcements and annual-report PDFs. |
 
 ### `31` — Sydney
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["asx"]` — ASX announcements API (free, no key; fixture `31_asx_CBA.json`). |
+| fundamentals | `[]` — Appendix 4C/4E are PDF only; no free structured feed. |
+| dividends | `["asx"]` — Dividend announcements (Appendix 3A.1) via the same feed. |
+| insider | `["asx"]` — Appendix 3Y director interest changes via the same feed. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `["asx"]` — Substantial holder notices (form 603/604/605) via the same feed (visible in fixture). |
+| corporate_events | `["asx"]` — Announcements filtered by `announcementType`. |
+| business_summary | `[]` — Only inside annual-report PDFs. |
+| officers | `[]` — Appendix 3X/3Z give changes, not a roster; PDF only. |
 
 ### `45` — Shenzhen
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["szse"]` — SZSE announcement search. Probe: szse.cn was unreachable from the research sandbox, so unverified. |
+| fundamentals | `[]` — No free structured filing feed; PDF reports only. |
+| dividends | `["szse"]` — Dividend notices in SZSE announcements. Probe: szse.cn was unreachable from the research sandbox, so unverified. |
+| insider | `[]` — Director dealing reports are PDF announcements only. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `[]` — Shareholder change notices are PDF announcements only. |
+| corporate_events | `["szse"]` — SZSE announcements. Probe: szse.cn was unreachable from the research sandbox, so unverified. |
+| business_summary | `[]` — Only inside annual-report PDFs. |
+| officers | `[]` — Only inside annual-report PDFs. |
 
 ### `46` — Shanghai
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["sse"]` — SSE announcement search. Probe: query.sse.com.cn answered 200 but the bulletin query returned an empty result without the site session, so no fixture was saved. |
+| fundamentals | `[]` — No free structured filing feed; PDF reports only. |
+| dividends | `["sse"]` — Dividend notices in SSE announcements. Probe: query.sse.com.cn answered 200 but the bulletin query returned an empty result without the site session, so no fixture was saved. |
+| insider | `[]` — Director dealing reports are PDF announcements only. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `[]` — Shareholder change notices are PDF announcements only. |
+| corporate_events | `["sse"]` — SSE announcements. Probe: query.sse.com.cn answered 200 but the bulletin query returned an empty result without the site session, so no fixture was saved. |
+| business_summary | `[]` — Only inside annual-report PDFs. |
+| officers | `[]` — Only inside annual-report PDFs. |
 
 ### `47` — NSE India
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["nse"]` — NSE corporate announcements API. Probe returned 403 to a non-browser client, so access is unverified and may need a session cookie. |
+| fundamentals | `[]` — Results are XBRL/PDF on NSE/BSE, but both sites returned 403; no verified free feed. |
+| dividends | `["nse"]` — NSE corporate actions. Unverified (403). |
+| insider | `["nse"]` — SEBI PIT insider trading disclosures on NSE. Unverified (403). |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — BRSR reports are PDF/XBRL on NSE, but unreachable here; no verified feed. |
+| ownership | `["nse"]` — Quarterly shareholding patterns and SAST disclosures on NSE. Unverified (403). |
+| corporate_events | `["nse"]` — NSE announcements. BSE (also 403) is a fallback. Unverified. |
+| business_summary | `[]` — Only inside annual-report PDFs. |
+| officers | `[]` — Only inside annual-report PDFs. |
 
 ### `49` — Singapore
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["sgx"]` — SGXNet announcements. Probe: sgx.com and api.sgx.com were unreachable from the research sandbox, so unverified. |
+| fundamentals | `[]` — No verified free structured feed. |
+| dividends | `["sgx"]` — Dividend notices on SGXNet. Unverified. |
+| insider | `["sgx"]` — Director/CEO interest notices on SGXNet. Unverified. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — Sustainability reports are PDF only. |
+| ownership | `["sgx"]` — Substantial shareholder notices on SGXNet. Unverified. |
+| corporate_events | `["sgx"]` — SGXNet announcements. Unverified. |
+| business_summary | `[]` — Only inside annual-report PDFs. |
+| officers | `[]` — Only inside annual-report PDFs. |
 
 ### `54` — Korea Exchange
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["dart"]` — OpenDART list API (free, key required; unauthenticated call redirected, so no fixture). KIND (kind.krx.co.kr, reachable) is the HTML fallback. |
+| fundamentals | `["dart"]` — OpenDART financial statement API (XBRL-derived). Key required. |
+| dividends | `["dart"]` — OpenDART dividend detail endpoint. Key required. |
+| insider | `["dart"]` — OpenDART executive/major-holder stock ownership report. Key required. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `["dart"]` — OpenDART major shareholder report. Key required. |
+| corporate_events | `["dart"]` — OpenDART disclosure list by report type. Key required. |
+| business_summary | `["dart"]` — Business report "business content" section via OpenDART document download. Key required. |
+| officers | `["dart"]` — OpenDART executive status endpoint. Key required. |
 
 ### `55` — Taiwan SE
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["mops"]` — MOPS filings. Probe: mops.twse.com.tw redirected (session-based); no fixture. |
+| fundamentals | `["twse_openapi"]` — TWSE OpenAPI financial-statement datasets (free, no key). |
+| dividends | `["twse_openapi"]` — TWSE OpenAPI dividend resolutions (free; fixture `55_twse_dividend_2101.json`). |
+| insider | `["mops"]` — MOPS insider shareholding declarations. Unverified. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `["mops"]` — MOPS major-shareholder and insider holdings. Unverified. |
+| corporate_events | `["twse_openapi"]` — TWSE OpenAPI material-information announcements. |
+| business_summary | `["twse_openapi"]` — TWSE OpenAPI company basic information (fixture `55_twse_2330.json`, TSMC). |
+| officers | `["twse_openapi"]` — Chairman and general manager in the basic-information dataset (fixture `55_twse_2330.json`); the full board is on MOPS. |
 
 ### `56` — Tokyo Stock Exchange
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #518_ |
-| fundamentals | _pending #518_ |
-| dividends | _pending #518_ |
-| insider | _pending #518_ |
-| analyst | _pending #518_ |
-| ratings | _pending #518_ |
-| esg | _pending #518_ |
-| ownership | _pending #518_ |
-| corporate_events | _pending #518_ |
-| business_summary | _pending #518_ |
-| officers | _pending #518_ |
+| filings | `["tdnet", "edinet"]` — TDnet timely disclosure list (HTML, free, no key; fixture `56_tdnet_2138.json`) + EDINET API v2 for securities reports (free key required). |
+| fundamentals | `["edinet"]` — EDINET XBRL in securities/quarterly reports. TDnet 決算短信 XBRL is a secondary source. Key required; not fetched here. |
+| dividends | `["tdnet"]` — Dividend forecast/decision notices published on TDnet. |
+| insider | `[]` — No free structured director-dealing feed; EDINET covers large holders, not officer trades. |
+| analyst | `[]` — No free regulated source. |
+| ratings | `[]` — No free regulated source. |
+| esg | `[]` — No free regulated source. |
+| ownership | `["edinet"]` — Large-shareholding reports (大量保有報告書) via EDINET. |
+| corporate_events | `["tdnet"]` — TDnet notices (M&A, buybacks, earnings, revisions). |
+| business_summary | `["edinet"]` — 有価証券報告書 "business description" section. |
+| officers | `["edinet"]` — 有価証券報告書 "officers" section. |
+
+Notes:
+
+- Cell format: `["provider"]` then rationale. Empty `[]` means no free regulated source was found or none is worth wiring now (free regulated-source-only posture per #532).
+- Verified means a response was fetched and saved under `docs/research/per-exchange-samples/`: TDnet (`56_tdnet_2138.json`), ASX (`31_asx_CBA.json`), TWSE OpenAPI (`55_twse_2330.json`, `55_twse_dividend_2101.json`). Every other provider cell is from documentation and is marked unverified or key-required where the probe failed.
+- Probe results (2026-12-05): TDnet 200, ASX 200, TWSE OpenAPI 200, KIND 200, EDINET API 200 (key needed for data), HKEXnews 200, SSE 200 (empty without session), NSE/BSE 403, OpenDART redirect (key), MOPS redirect, SGX and SZSE unreachable.
+- Exchange ids `13` and `56` are both Tokyo and share the same Japanese sources; fixtures use the `56` prefix, and `13` reuses them.
+- Follow-up: Taiwan TPEx-listed names, China A-share structured data and the India/Singapore/Hong Kong feeds need a re-probe from an unrestricted network before wiring.
 
 ## MENA — investigation ticket #519
 
