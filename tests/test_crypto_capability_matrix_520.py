@@ -3,7 +3,6 @@
 import re
 from pathlib import Path
 
-
 ROOT = Path(__file__).parent.parent
 MATRIX = ROOT / "docs" / "per-exchange-capability-matrix.md"
 RESEARCH = ROOT / "docs" / "research" / "2026-12-05-520-crypto-capability-matrix.md"
