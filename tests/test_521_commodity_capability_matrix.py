@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 MATRIX = Path("docs/per-exchange-capability-matrix.md")
+RESEARCH = Path("docs/research/2026-12-05-521-commodity-capability-matrix.md")
 FIXTURES = Path("docs/research/per-exchange-samples")
 COMMODITY_CAPABILITIES = (
     "filings",
@@ -32,3 +33,6 @@ def test_commodity_rows_are_complete_and_have_source_samples() -> None:
 
     assert (FIXTURES / "2_lme_CA.json").is_file()
     assert (FIXTURES / "40_cme_CL.json").is_file()
+    research = RESEARCH.read_text()
+    assert "| Capability | `2` Commodity | `40` CME |" in research
+    assert "_pending #521_" not in research
