@@ -282,12 +282,15 @@ _TARGETS_SQL: Final = (
     "WITH"
     + _SCOPE_CTE
     + """,
+    -- ``url`` may be NULL (manifest row absent or URL unset): fetch_primary_document
+    -- turns a NULL url into a retryable ``no_url`` outcome, so no NULL reaches a parser.
     ev AS (
         SELECT fe.instrument_id, fe.provider_filing_id AS acc, min(fe.filing_type) AS form,
                min(fe.filing_date) AS filing_date, min(fe.report_date) AS report_date,
-               min(fe.primary_document_url) AS url, count(*) AS n
+               min(m.primary_document_url) AS url, count(*) AS n
           FROM filing_events fe
           JOIN scope USING (instrument_id)
+          LEFT JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
          WHERE fe.filing_type = ANY(%(forms)s) AND fe.created_at <= %(as_of)s
          GROUP BY 1, 2
     )

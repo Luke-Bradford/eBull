@@ -40,6 +40,7 @@ from app.services.insider_transactions import (
     list_insider_transactions,
     upsert_filing,
 )
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.integration
 
@@ -91,6 +92,7 @@ def _seed_form_4(
             """,
             (instrument_id, filing_date, filing_type, accession, url),
         )
+    mirror_filing_events_manifest(conn)
     conn.commit()
 
 

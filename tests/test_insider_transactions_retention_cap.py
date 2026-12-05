@@ -56,6 +56,7 @@ from app.services.ownership_observations import refresh_insiders_current
 from app.services.sec_insider_dataset_ingest import ingest_insider_dataset_archive
 from app.services.sec_manifest import record_manifest_entry
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 # ---------------------------------------------------------------------------
 # Pure helper contracts
@@ -213,6 +214,7 @@ def _seed_form_4(
             """,
             (instrument_id, filing_date, filing_type, accession, url),
         )
+    mirror_filing_events_manifest(conn)
     conn.commit()
 
 

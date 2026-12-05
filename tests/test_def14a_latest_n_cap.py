@@ -48,6 +48,7 @@ from app.services.def14a_ingest import (
 )
 from app.services.sec_manifest import record_manifest_entry
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 # ---------------------------------------------------------------------------
 # Pure-constant contracts
@@ -117,6 +118,7 @@ def _seed_filing_event(
         """,
         (instrument_id, filing_date, filing_type, accession, primary_document_url),
     )
+    mirror_filing_events_manifest(conn)
 
 
 def _log_ingest_attempt(conn: psycopg.Connection[tuple], *, accession: str, cik: str) -> None:
@@ -154,6 +156,7 @@ class TestDef14aWithinCap:
                 accession=f"0000778001-25-{i:06d}",
                 filing_date=fdate,
             )
+        mirror_filing_events_manifest(conn)
         conn.commit()
 
         # Latest two (2026, 2025) pass; 2024/2023/2022 fail.

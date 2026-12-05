@@ -29,6 +29,7 @@ from app.services.def14a_ingest import (
     ingest_def14a,
 )
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.integration
 
@@ -123,6 +124,7 @@ def _seed_filing_event(
         """,
         (instrument_id, filing_date, filing_type, accession, primary_document_url),
     )
+    mirror_filing_events_manifest(conn)
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +170,7 @@ class TestDiscoverPendingDef14a:
             primary_document_url="https://www.sec.gov/test/proxy-additional.htm",
             filing_type="DEFA14A",
         )
+        mirror_filing_events_manifest(conn)
         conn.commit()
 
         result = discover_pending_def14a(conn)
@@ -194,6 +197,7 @@ class TestDiscoverPendingDef14a:
             """,
             (769_002, date(2026, 3, 15), "DEF 14A", "0001234567-25-000010"),
         )
+        mirror_filing_events_manifest(conn)
         conn.commit()
 
         result = discover_pending_def14a(conn)

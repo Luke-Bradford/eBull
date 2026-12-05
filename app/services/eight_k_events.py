@@ -1059,15 +1059,16 @@ def ingest_8k_events(
             WITH per_accession AS (
                 SELECT DISTINCT ON (fe.provider_filing_id)
                     fe.instrument_id, fe.provider_filing_id,
-                    fe.primary_document_url, fe.items, fe.filing_date,
+                    m.primary_document_url, fe.items, fe.filing_date,
                     fe.filing_type, fe.report_date,
                     fe.filing_event_id
                 FROM filing_events fe
+                JOIN sec_filing_manifest m ON m.accession_number = fe.provider_filing_id
                 LEFT JOIN eight_k_filings ekf
                     ON ekf.accession_number = fe.provider_filing_id
                 WHERE fe.provider = 'sec'
                   AND fe.filing_type IN ('8-K', '8-K/A')
-                  AND fe.primary_document_url IS NOT NULL
+                  AND m.primary_document_url IS NOT NULL
                   AND ekf.accession_number IS NULL
                   AND (%(min_filing_date)s::date IS NULL
                        OR fe.filing_date >= %(min_filing_date)s)

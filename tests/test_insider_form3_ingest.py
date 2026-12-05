@@ -24,6 +24,7 @@ from app.services.insider_form3_ingest import (
     ingest_form_3_filings_for_instrument,
     list_baseline_only_insider_holdings,
 )
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.integration
 
@@ -75,6 +76,7 @@ def _seed_filing(
             """,
             (instrument_id, filing_date, filing_type, accession, url),
         )
+    mirror_filing_events_manifest(conn)
     conn.commit()
 
 

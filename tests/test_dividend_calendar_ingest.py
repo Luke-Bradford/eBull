@@ -21,6 +21,7 @@ from app.services.dividend_calendar import (
     ingest_dividend_events,
     upsert_dividend_event,
 )
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 pytestmark = pytest.mark.integration
 
@@ -77,6 +78,7 @@ def _seed_filing(
             """,
             (instrument_id, accession, url, items),
         )
+    mirror_filing_events_manifest(conn)
     conn.commit()
 
 
@@ -226,6 +228,7 @@ class TestIngestDividendEvents:
                 """,
                 (inst_id,),
             )
+        mirror_filing_events_manifest(ebull_test_conn)
         ebull_test_conn.commit()
         fetcher = _StubFetcher({})
 

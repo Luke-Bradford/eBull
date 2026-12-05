@@ -28,6 +28,7 @@ from app.services.filings import (
     bootstrap_filings_recency_floor,
 )
 from tests.fixtures.ebull_test_db import ebull_test_conn  # noqa: F401 — fixture re-export
+from tests.fixtures.manifest_mirror import mirror_filing_events_manifest
 
 # ---------------------------------------------------------------------------
 # Pure helper — no DB
@@ -100,6 +101,7 @@ def _seed_filing_event(
         """,
         (instrument_id, filing_date, filing_type, accession),
     )
+    mirror_filing_events_manifest(conn)
 
 
 _FLOOR = date(2025, 1, 1)
@@ -119,6 +121,7 @@ class TestDef14aDiscoverRecencyBound:
         _seed_profile(conn, instrument_id=iid, cik="0001347001")
         _seed_filing_event(conn, instrument_id=iid, accession="REC-PRE", filing_date=date(2024, 1, 1))
         _seed_filing_event(conn, instrument_id=iid, accession="REC-POST", filing_date=date(2026, 1, 1))
+        mirror_filing_events_manifest(conn)
         conn.commit()
 
         ours = {"REC-PRE", "REC-POST"}
@@ -181,6 +184,7 @@ class TestBusinessSummaryRecencyBound:
             """,
             (instrument_id, filing_date, accession),
         )
+        mirror_filing_events_manifest(conn)
 
     def test_stale_latest_10k_excluded_by_floor(
         self,
@@ -190,6 +194,7 @@ class TestBusinessSummaryRecencyBound:
         iid = 1_347_010
         _seed_instrument(conn, iid=iid, symbol="BSA")
         self._seed_10k(conn, instrument_id=iid, accession="BSA-STALE", filing_date=date(2023, 1, 1))
+        mirror_filing_events_manifest(conn)
         conn.commit()
 
         result = ingest_business_summaries(
