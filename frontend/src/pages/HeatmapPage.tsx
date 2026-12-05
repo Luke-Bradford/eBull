@@ -35,6 +35,8 @@ const LENSES: ReadonlyArray<{ key: ColorBy; label: string; low: string; high: st
   { key: "completeness", label: "Completeness", low: "0", high: "1" },
 ];
 
+const DEFAULT_LENS = { key: "day_change", label: "Day change", low: "−3%", high: "+3%" } as const;
+
 const MAP_HEIGHT = 640;
 // Used before the container is measured (and under jsdom, which has no layout).
 const FALLBACK_WIDTH = 1000;
@@ -117,8 +119,8 @@ function HeatTooltip({ active, payload }: { active?: boolean; payload?: Readonly
   );
 }
 
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement | null>(null);
+function useWidth(): [React.RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(FALLBACK_WIDTH);
   useEffect(() => {
     const el = ref.current;
@@ -155,7 +157,7 @@ export function HeatmapPage(): JSX.Element {
 
   const tree = useMemo(() => (heat.data ? buildTreemap(heat.data.items, by) : []), [heat.data, by]);
   const onOpen = useCallback((symbol: string) => navigate(`/instrument/${encodeURIComponent(symbol)}`), [navigate]);
-  const lens = LENSES.find((l) => l.key === by) ?? LENSES[0];
+  const lens = LENSES.find((l) => l.key === by) ?? DEFAULT_LENS;
 
   return (
     <div className="mx-auto max-w-screen-2xl space-y-3 p-4">
@@ -226,7 +228,6 @@ export function HeatmapPage(): JSX.Element {
               height={MAP_HEIGHT}
               data={tree}
               dataKey="size"
-              nestedKey="children"
               isAnimationActive={false}
               content={<Cell onOpen={onOpen} />}
             >

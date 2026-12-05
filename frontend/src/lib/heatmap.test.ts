@@ -37,7 +37,7 @@ describe("buildTreemap", () => {
       "day_change",
     );
     expect(tree.map((s) => s.name)).toEqual(["Energy", "Financials"]);
-    expect(tree[1].children.map((c) => [c.name, c.size])).toEqual([
+    expect(tree[1]?.children.map((c) => [c.name, c.size])).toEqual([
       ["A", 10],
       ["C", 20],
     ]);
@@ -45,7 +45,7 @@ describe("buildTreemap", () => {
 
   it("puts an unmapped sector under Unclassified", () => {
     const tree = buildTreemap([item({ gics_sector: null })], "day_change");
-    expect(tree[0].name).toBe(NO_SECTOR_LABEL);
+    expect(tree[0]?.name).toBe(NO_SECTOR_LABEL);
   });
 
   it("draws a cell with no market cap at the smallest real cap so it stays visible", () => {
@@ -53,7 +53,7 @@ describe("buildTreemap", () => {
       [item({ symbol: "A", market_cap: 40 }), item({ symbol: "N", market_cap: null })],
       "completeness",
     );
-    const sizes = Object.fromEntries(tree[0].children.map((c) => [c.name, c.size]));
+    const sizes = Object.fromEntries((tree[0]?.children ?? []).map((c) => [c.name, c.size]));
     expect(sizes).toEqual({ A: 40, N: 40 });
   });
 });

@@ -21,8 +21,8 @@ const MID: [number, number, number] = [243, 244, 246];
 const GREEN: [number, number, number] = [21, 128, 61];
 
 function mix(a: [number, number, number], b: [number, number, number], t: number): string {
-  const c = a.map((v, i) => Math.round(v + (b[i] - v) * t));
-  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+  const [r, g, bl] = a.map((v, i) => Math.round(v + ((b[i] ?? v) - v) * t));
+  return `rgb(${r}, ${g}, ${bl})`;
 }
 
 /** Red (-1) through pale neutral (0) to green (+1). */
