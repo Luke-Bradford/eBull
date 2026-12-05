@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 MATRIX = Path("docs/per-exchange-capability-matrix.md")
 FIXTURES = Path("docs/research/per-exchange-samples")
 COMMODITY_CAPABILITIES = (
