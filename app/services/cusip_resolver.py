@@ -1121,10 +1121,47 @@ def _select_resolvable_via_extid(
         return list(cur.fetchall())
 
 
+def _select_resolvable_via_option_class(
+    conn: psycopg.Connection[tuple],
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Pending LEGACY rows whose CUSIP is a usable option class (#2419): the class's derived underlying maps to an
+    instrument. Same row shape as :func:`_select_resolvable_via_extid`; the class is never itself mapped."""
+    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+        cur.execute(
+            """
+            SELECT u.cusip,
+                   u.last_accession_number,
+                   ei.instrument_id
+            FROM unresolved_13f_cusips u
+            JOIN option_class_underlyings o ON o.option_cusip = u.cusip AND NOT o.disputed
+            JOIN LATERAL (
+                SELECT e.instrument_id
+                  FROM external_identifiers e
+                 WHERE e.identifier_value = o.underlying_cusip
+                   AND e.identifier_type = 'cusip'
+                   AND e.provider IN ('sec', 'openfigi')
+                 ORDER BY CASE e.provider WHEN 'sec' THEN 0 ELSE 1 END,
+                          e.is_primary DESC,
+                          e.external_identifier_id ASC
+                 LIMIT 1
+            ) ei ON TRUE
+            WHERE u.resolution_status IS NULL
+              AND u.source IS NULL
+            ORDER BY u.observation_count DESC, u.last_observed_at DESC
+            LIMIT %(limit)s
+            """,
+            {"limit": limit},
+        )
+        return list(cur.fetchall())
+
+
 def sweep_resolvable_unresolved_cusips(
     conn: psycopg.Connection[tuple],
     *,
     limit: int = 1000,
+    via_option_class: bool = False,
 ) -> SweepReport:
     """Sweep ``unresolved_13f_cusips`` for rows whose CUSIP already
     matches an ``external_identifiers`` mapping (#788 / #836).
@@ -1167,8 +1204,17 @@ def sweep_resolvable_unresolved_cusips(
     audit found ~119 stranded names today — even a single full pass
     drains the backlog. Subsequent runs only see new race-loss
     arrivals.
+
+    ``via_option_class`` (#2419) sweeps the rows that carry an Official-List option-CLASS identifier instead: the
+    underlying's mapping makes the row recoverable, the rewash then lands it through ``_resolve_holding`` with the
+    class's PUT/CALL, and the verdict is ``resolved_via_option_class`` rather than ``resolved_via_extid``.
     """
-    pending = _select_resolvable_via_extid(conn, limit=limit)
+    status = "resolved_via_option_class" if via_option_class else "resolved_via_extid"
+    pending = (
+        _select_resolvable_via_option_class(conn, limit=limit)
+        if via_option_class
+        else _select_resolvable_via_extid(conn, limit=limit)
+    )
     if not pending:
         return SweepReport(
             candidates_seen=0,
@@ -1208,13 +1254,13 @@ def sweep_resolvable_unresolved_cusips(
                 cur.execute(
                     """
                     UPDATE unresolved_13f_cusips
-                    SET resolution_status = 'resolved_via_extid',
+                    SET resolution_status = %s,
                         last_observed_at = NOW()
                     WHERE cusip = %s
                       AND resolution_status IS NULL
                       AND source IS NULL
                     """,
-                    (cusip,),
+                    (status, cusip),
                 )
                 rowcount = cur.rowcount
         if rowcount == 0:

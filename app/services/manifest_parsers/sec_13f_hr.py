@@ -66,7 +66,7 @@ from app.services.institutional_holdings import (
     _record_13f_observations_for_filing,
     _record_ingest_attempt,
     _record_unresolved_cusip,
-    _resolve_cusip_to_instrument_id,
+    _resolve_holding,
     _upsert_filer,
     _upsert_holding,
     acquire_13f_accession_write_lock,
@@ -491,8 +491,8 @@ def _parse_13f_hr(
             normalised = normalise_13f_holdings(holdings, filed_at=filed_at)
             resolved: list[tuple[int, ThirteenFHolding]] = []
             for holding in normalised:
-                instrument_id = _resolve_cusip_to_instrument_id(conn, holding.cusip)
-                if instrument_id is None:
+                hit = _resolve_holding(conn, holding)
+                if hit is None:
                     skipped_no_cusip += 1
                     _record_unresolved_cusip(
                         conn,
@@ -501,7 +501,7 @@ def _parse_13f_hr(
                         accession_number=accession,
                     )
                     continue
-                resolved.append((instrument_id, holding))
+                resolved.append(hit)
 
             resolved_holdings: list[tuple[int, ThirteenFHolding]] = merge_resolved_by_instrument(resolved)
             for instrument_id, holding in resolved_holdings:

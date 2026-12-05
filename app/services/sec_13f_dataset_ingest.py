@@ -59,6 +59,7 @@ from app.services.cusip_resolver import (
     load_bulk_cusip_map,
 )
 from app.services.institutional_holdings import thirteen_f_retention_cutoff
+from app.services.option_class_underlying import contradicts_class, load_option_class_map
 from app.services.ownership_observations import period_end_within_bounds
 from app.services.thirteen_f_capture import (
     SEGMENTS_ON_CONFLICT_SQL,
@@ -776,6 +777,8 @@ def ingest_13f_dataset_archive(
     # otherwise dominate cost on multi-million-row INFOTABLE.tsv
     # (Codex sweep BLOCKING).
     cusip_map = load_bulk_cusip_map(conn)
+    # #2419 — option-CLASS identifiers a filer put in Column 3, resolved to the underlying with the class's PUT/CALL.
+    option_map = load_option_class_map(conn)
 
     # PR6 #1233 §4.5 — archive-level retention cutoff. Resolve once
     # OUTSIDE the per-row INFOTABLE loop so a multi-million-row drain
@@ -884,6 +887,11 @@ def ingest_13f_dataset_archive(
                     filed_at = _parse_filing_date(sub.get("FILING_DATE") or sub.get("DATE_FILED"))
 
                     instrument_id = cusip_map.get(cusip)
+                    class_put_call: str | None = None
+                    if instrument_id is None:
+                        class_hit = option_map.get(cusip)
+                        if class_hit is not None and not contradicts_class(class_hit[1], row.get("PUTCALL")):
+                            instrument_id, class_put_call = class_hit
                     if instrument_id is None:
                         result.rows_skipped_unresolved_cusip += 1
                         if capture_only:
@@ -906,7 +914,8 @@ def ingest_13f_dataset_archive(
                     # below: the FIGI<->instrument identity holds regardless of
                     # whether THIS holding row is a valid current position.
                     figi = (row.get("FIGI") or "").strip().upper()
-                    if figi and _FIGI_RE.match(figi):
+                    # ⚠ Not for a recovered option class: its FIGI names the OPTION, not the underlying.
+                    if figi and _FIGI_RE.match(figi) and class_put_call is None:
                         figi_to_instrument.setdefault(figi, instrument_id)
 
                     filer_name = (cover.get("FILINGMANAGER_NAME") or "").strip()
@@ -965,7 +974,7 @@ def ingest_13f_dataset_archive(
                         market_value_usd = value_raw * Decimal("1000")
 
                     voting_sole, voting_shared, voting_none = _read_voting_components(row)
-                    exposure_kind = _map_putcall(row.get("PUTCALL"))
+                    exposure_kind = class_put_call or _map_putcall(row.get("PUTCALL"))
 
                     other_managers = parse_column7(row.get("OTHERMANAGER"))
                     if other_managers is None:
