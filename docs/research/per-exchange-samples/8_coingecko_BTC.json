@@ -1,0 +1,10 @@
+{
+  "id": "bitcoin",
+  "symbol": "btc",
+  "name": "Bitcoin",
+  "description": {
+    "en": "Bitcoin is a peer-to-peer electronic cash system."
+  },
+  "market_cap_rank": 1,
+  "tickers": []
+}

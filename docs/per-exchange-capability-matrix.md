@@ -671,15 +671,15 @@ Source candidates: CoinGecko (market cap, exchange listings, on-chain summary), 
 | fundamentals | `[]` (no IS/BS/CF for crypto) |
 | dividends | `[]` (n/a — staking yields are a separate primitive) |
 | insider | `[]` (no Form-4 equivalent) |
-| analyst | _pending #520_ |
-| ratings | _pending #520_ |
-| esg | _pending #520_ |
-| ownership | _pending #520_ (large-holder concentration via on-chain — distinct from SEC-style 13F) |
-| corporate_events | _pending #520_ (token-level events: forks, halvings, governance proposals) |
-| business_summary | _pending #520_ (project description from CoinGecko) |
+| analyst | `[]` (CoinGecko community/developer fields and Glassnode metrics are not analyst recommendations or target prices) |
+| ratings | `[]` (neither source provides a decision-grade credit or quality rating) |
+| esg | `[]` (neither source provides a maintained ESG score or controversy record) |
+| ownership | `[]` (Glassnode reports address-level on-chain metrics, not beneficial or institutional ownership; do not mislabel wallet concentration as the v1 ownership capability) |
+| corporate_events | `[]` (CoinGecko has no complete structured token-event calendar; forks, halvings and governance remain separate primitives) |
+| business_summary | `["coingecko"]` (free coin detail description is a token-level project narrative; provider-native ID such as `bitcoin`, daily refresh) |
 | officers | `[]` (n/a) |
 
-Pre-decided empties reflect "no SEC-style equivalent on this venue, no plan to ingest". Pending cells need operator decision per #520 investigation.
+Research record and fixtures: [`docs/research/2026-12-05-520-crypto-capability-matrix.md`](research/2026-12-05-520-crypto-capability-matrix.md). Empty cells are deliberate: neither candidate maps faithfully to the equity-shaped v1 capability without changing its meaning. CoinGecko's market-cap, exchange-listing and on-chain-summary fields are outside this 11-capability surface; Glassnode's free access is on-chain metrics, not a beneficial-owner register.
 
 ## Commodity — investigation ticket #521
 
