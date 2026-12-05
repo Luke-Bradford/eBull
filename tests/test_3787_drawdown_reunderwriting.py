@@ -48,7 +48,9 @@ def test_forward_return_compounds_and_reports_a_cash_out() -> None:
     ret = {M[1]: 0.10, M[2]: -0.50, M[3]: 0.20}
     assert dr.forward_return(ret, M, M[0], 2) == (pytest.approx(1.1 * 0.5 - 1), False)
     # the name has no bar after M[3]: it earns its last available return, then sits in cash
-    r, cashed = dr.forward_return(ret, M, M[0], 6)
+    got = dr.forward_return(ret, M, M[0], 6)
+    assert got is not None
+    r, cashed = got
     assert r == pytest.approx(1.1 * 0.5 * 1.2 - 1)
     assert cashed is True
 

@@ -424,7 +424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from app.config import settings
 
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description="Drawdown re-underwriting research (#3787)")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     base = Path(user_data_dir("eBull"))
