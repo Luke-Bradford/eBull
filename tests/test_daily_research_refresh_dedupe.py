@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from app.services import companies_house_seed as ch_seed
 from app.workers import scheduler
 
 
@@ -126,6 +127,8 @@ def test_flag_true_leaves_ch_filings_path_available(monkeypatch) -> None:
     ch_cm.__enter__.return_value = MagicMock()
     ch_cm.__exit__.return_value = False
     monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=ch_cm))
+    # #509: the seed has its own tests; stub it here.
+    monkeypatch.setattr(ch_seed, "seed_company_numbers", MagicMock())
 
     scheduler.daily_research_refresh()
 

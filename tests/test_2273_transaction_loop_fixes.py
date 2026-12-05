@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.services import companies_house_seed as ch_seed
 from app.services import filings as filings_mod
 from app.services import sec_13f_securities_list as cusip_list
 from app.services import sec_submissions_files_walk as files_walk
@@ -76,6 +77,8 @@ def test_daily_research_refresh_walks_filings_on_autocommit_connections(monkeypa
     monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
     monkeypatch.setattr(scheduler, "SecFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
     monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
+    # #509: the seed has its own tests; this one only checks connection mode.
+    monkeypatch.setattr(ch_seed, "seed_company_numbers", MagicMock())
     received: list[bool] = []
 
     def _refresh(**kwargs: Any) -> MagicMock:
