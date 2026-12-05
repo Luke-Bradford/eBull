@@ -834,7 +834,13 @@ def fetch_watched_instrument_ids(conn: psycopg.Connection[Any]) -> list[int]:
     ``instrument:<id>`` topic expects is what's already on the
     parent + child tables — no JOIN to ``external_identifiers``
     needed.
+
+    Also the eToro FX pairs the live display conversion needs (#281,
+    ``fx_live.REQUIRED_FX_SYMBOLS``); this selector feeds every
+    (re)connect, so they are re-subscribed after a drop.
     """
+    from app.services.fx_live import REQUIRED_FX_SYMBOLS
+
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -842,8 +848,13 @@ def fetch_watched_instrument_ids(conn: psycopg.Connection[Any]) -> list[int]:
                 SELECT instrument_id FROM broker_positions
                 UNION
                 SELECT instrument_id FROM watchlist
+                UNION
+                SELECT i.instrument_id FROM instruments i
+                JOIN exchanges e ON e.exchange_id = i.exchange
+                WHERE e.asset_class = 'fx' AND i.is_tradable AND i.symbol = ANY(%(fx_symbols)s)
             ) AS u
             """,
+            {"fx_symbols": list(REQUIRED_FX_SYMBOLS)},
         )
         return [int(row[0]) for row in cur.fetchall() if row[0] is not None]
 
@@ -995,7 +1006,14 @@ class EtoroWebSocketSubscriber:
         self._private_writes: set[asyncio.Task[None]] = set()
 
     def _default_watched_ids(self) -> list[int]:
+        from app.services.fx_live import missing_required_symbols
+
         with self._pool.connection() as conn:
+            missing = missing_required_symbols(conn)
+            if missing:
+                # #281: a required FX pair that is not a tradable eToro instrument
+                # cannot be subscribed; display falls back to Frankfurter for it.
+                logger.warning("eToro FX pairs not subscribable (not in instruments): %s", ", ".join(missing))
             return fetch_watched_instrument_ids(conn)
 
     def _record_auth_outcome(self, *, success: bool, error_detail: str | None) -> None:
