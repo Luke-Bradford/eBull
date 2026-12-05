@@ -733,17 +733,19 @@ Source candidates: TMX Group reference data (TSX + TSX Venture), SEDAR+ (Canadia
 
 | Capability | `18` Toronto | `48` TSX Venture |
 |------------|--------------|------------------|
-| filings | _pending #523_ | _pending #523_ |
-| fundamentals | _pending #523_ | _pending #523_ |
-| dividends | _pending #523_ | _pending #523_ |
-| insider | _pending #523_ | _pending #523_ |
-| analyst | _pending #523_ | _pending #523_ |
-| ratings | _pending #523_ | _pending #523_ |
-| esg | _pending #523_ | _pending #523_ |
-| ownership | _pending #523_ | _pending #523_ |
-| corporate_events | _pending #523_ | _pending #523_ |
-| business_summary | _pending #523_ | _pending #523_ |
-| officers | _pending #523_ | _pending #523_ |
+| filings | `["sec_edgar_40f"]` | `[]` |
+| fundamentals | `[]` | `[]` |
+| dividends | `[]` | `[]` |
+| insider | `[]` | `[]` |
+| analyst | `[]` | `[]` |
+| ratings | `[]` | `[]` |
+| esg | `[]` | `[]` |
+| ownership | `[]` | `[]` |
+| corporate_events | `[]` | `[]` |
+| business_summary | `["tmx_issuer_list"]` | `["tmx_issuer_list"]` |
+| officers | `[]` | `[]` |
+
+Investigation landed: [`docs/research/2026-12-05-523-canada-data-sources.md`](research/2026-12-05-523-canada-data-sources.md). SEDAR+ and SEDI have no free automated access (licensed CSA Data Distribution Services only), so the regulator-backed capabilities stay empty. `filings` on `18` is the SEC EDGAR route for the cross-listed minority only (about 7.6% of TSX issuers); TSXV is 0.9%. Fixtures: `docs/research/per-exchange-samples/18_*` and `48_*`.
 
 Note: Canada also pending an `asset_class` vocabulary extension (currently rows stay `unknown` per #514; #523 may propose `na_equity` or similar).
 
