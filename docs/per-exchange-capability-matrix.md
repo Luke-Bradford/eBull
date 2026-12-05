@@ -705,25 +705,27 @@ Most cells legitimately empty — commodities don't carry equity-style data. Pen
 
 ## FX — investigation ticket #522
 
-Venues: `1` FX.
-
-Source candidates: ECB Frankfurter (already wired #275 for daily rates), Fed (DXY + USD pairs), BoE (GBP pairs).
+Venues: `1` FX. Full findings: [`docs/research/2026-12-05-522-fx-data-sources.md`](research/2026-12-05-522-fx-data-sources.md). Fixtures: [`docs/research/per-exchange-samples/`](research/per-exchange-samples/) (`1_frankfurter_USD.json`, `1_fed_h10_JRXWTFB_N.csv`, `1_boe_XUDLUSS.json`).
 
 | Capability | `1` FX |
 |------------|--------|
-| filings | `[]` |
-| fundamentals | `[]` |
-| dividends | `[]` |
-| insider | `[]` |
-| analyst | _pending #522_ (rate-direction sell-side?) |
-| ratings | `[]` |
-| esg | `[]` |
-| ownership | `[]` |
-| corporate_events | _pending #522_ (central bank meeting calendar) |
-| business_summary | `[]` (n/a — pairs, not entities) |
-| officers | `[]` |
+| filings | `[]` (currency pairs file nothing) |
+| fundamentals | `[]` (no IS/BS/CF for a pair) |
+| dividends | `[]` (n/a; carry/interest differential is not a dividend) |
+| insider | `[]` (no insiders) |
+| analyst | `[]` (no free regulated source: bank FX forecasts are paid sell-side; defer) |
+| ratings | `[]` (n/a) |
+| esg | `[]` (n/a) |
+| ownership | `[]` (n/a; CFTC COT positioning is a separate primitive, defer) |
+| corporate_events | `[]` (central-bank meeting calendars exist on federalreserve.gov / bankofengland.co.uk but are HTML-only and not decision-relevant for pair display; defer) |
+| business_summary | `[]` (n/a: pairs, not entities) |
+| officers | `[]` (n/a) |
 
-FX is heavily "no-source" by nature. Document existing #275 coverage in #522 and identify the few rate-meta cells worth filling.
+All 11 cells are empty by decision: FX has no filer, so none of the 11 v1 capabilities maps to a source. The FX sources that matter feed the price/rate layer, not these capabilities:
+
+- ECB via Frankfurter: wired (#275 live `fx_rates_refresh`, #1594 dated `fx_rates_daily`). Covers only USD to GBP/EUR (`SUPPORTED_CURRENCIES`).
+- BoE `XUDLUSS`: wired for tax FX only (#3616 slice 3b). Its data is excluded from the OGL, so no body is committed.
+- Fed H.10 (broad dollar index `JRXWTFB_N.B`, USD pairs): reachable and free (US-government work) but not wired. Gap, not a capability cell.
 
 ## Canada — investigation ticket #523
 
