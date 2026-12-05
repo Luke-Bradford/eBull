@@ -1,0 +1,6 @@
+{
+  "productCode": "CL",
+  "productName": "Crude Oil Futures",
+  "productUrl": "https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.contractSpecs.html",
+  "calendarUrl": "https://www.cmegroup.com/CmeWS/mvc/ProductCalendar/Future/425"
+}
