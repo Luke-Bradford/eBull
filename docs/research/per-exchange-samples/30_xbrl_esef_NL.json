@@ -1,0 +1,51 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "37",
+   "attributes": {
+    "period_end": "2021-12-31",
+    "country": "NL",
+    "fxo_id": "21380092Z2CWL9KOOM34-2021-12-31-ESEF-NL-0",
+    "date_added": "2022-05-11 00:00:00",
+    "processed": "2023-01-18 11:02:07.072136",
+    "published": null,
+    "sha256": "61829951e42e7120515f5a79391e0b3fe205ba369a6150db16d86ccbd5595738",
+    "viewer_url": null,
+    "package_url": "/21380092Z2CWL9KOOM34/2021-12-31/ESEF/NL/0/21380092Z2CWL9KOOM34-2021-12-31-en.zip",
+    "report_url": null,
+    "json_url": null,
+    "error_count": 0,
+    "warning_count": 0,
+    "inconsistency_count": 0
+   },
+   "relationships": {
+    "entity": {
+     "links": {
+      "related": "/api/entities/21380092Z2CWL9KOOM34"
+     }
+    },
+    "validation_messages": {
+     "links": {
+      "related": "/api/filings/37/validation_messages"
+     }
+    }
+   },
+   "links": {
+    "self": "/api/filings/37"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=NL&page%5Bsize%5D=2",
+  "first": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=NL&page%5Bsize%5D=2",
+  "last": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=NL&page%5Bsize%5D=2&page%5Bnumber%5D=329",
+  "next": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=NL&page%5Bsize%5D=2&page%5Bnumber%5D=2"
+ },
+ "meta": {
+  "count": 658
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}

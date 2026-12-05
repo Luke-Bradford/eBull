@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":359,
+    "params":{
+      "q":"isin:NL0010273215 AND mic:XAMS",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"NL0010273215",
+        "mic":"XAMS",
+        "upcoming_rca":"NL",
+        "valid_from_date":"2025-11-18T00:00:00Z",
+        "gnr_full_name":"ASML HOLDING",
+        "gnr_cfi_code":"ESVUFN"}]
+  }}

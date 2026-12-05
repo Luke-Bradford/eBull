@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":151,
+    "params":{
+      "q":"isin:CZ0005112300 AND mic:XPRA",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"CZ0005112300",
+        "mic":"XPRA",
+        "upcoming_rca":"CZ",
+        "valid_from_date":"2025-02-21T00:00:00Z",
+        "gnr_full_name":"ČEZ, a. s.",
+        "gnr_cfi_code":"ESVUFB"}]
+  }}

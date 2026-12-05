@@ -1,0 +1,51 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "796",
+   "attributes": {
+    "period_end": "2021-12-31",
+    "country": "LT",
+    "fxo_id": "529900RB20XIQK6NOQ50-2021-12-31-ESEF-LT-0",
+    "date_added": "2022-06-01 00:00:00",
+    "processed": "2023-01-18 11:02:20.383234",
+    "published": null,
+    "sha256": "faccf49811d82f4074c7e4890a09757a8ad397815226ce4e60a81eed66e8e47a",
+    "viewer_url": "/529900RB20XIQK6NOQ50/2021-12-31/ESEF/LT/0/abkaunoenergija-2021-12-31-en/reports/ixbrlviewer.html",
+    "package_url": "/529900RB20XIQK6NOQ50/2021-12-31/ESEF/LT/0/abkaunoenergija-2021-12-31-en.zip",
+    "report_url": "/529900RB20XIQK6NOQ50/2021-12-31/ESEF/LT/0/abkaunoenergija-2021-12-31-en/reports/abkaunoenergija-2021-12-31-en.xhtml",
+    "json_url": "/529900RB20XIQK6NOQ50/2021-12-31/ESEF/LT/0/abkaunoenergija-2021-12-31-en.json",
+    "error_count": 0,
+    "warning_count": 3,
+    "inconsistency_count": 0
+   },
+   "relationships": {
+    "entity": {
+     "links": {
+      "related": "/api/entities/529900RB20XIQK6NOQ50"
+     }
+    },
+    "validation_messages": {
+     "links": {
+      "related": "/api/filings/796/validation_messages"
+     }
+    }
+   },
+   "links": {
+    "self": "/api/filings/796"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=LT&page%5Bsize%5D=1",
+  "first": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=LT&page%5Bsize%5D=1",
+  "last": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=LT&page%5Bsize%5D=1&page%5Bnumber%5D=192",
+  "next": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=LT&page%5Bsize%5D=1&page%5Bnumber%5D=2"
+ },
+ "meta": {
+  "count": 192
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}
