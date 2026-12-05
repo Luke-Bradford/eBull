@@ -1552,7 +1552,7 @@ def _apply_13f_infotable(
     ``RewashParseError`` on parser failure."""
     from app.providers.implementations.sec_13f import ThirteenFHolding, parse_infotable_with_controls
     from app.services.institutional_holdings import (
-        _resolve_cusip_to_instrument_id,
+        _resolve_holding,
         _upsert_holding,
         thirteen_f_within_retention,
     )
@@ -1707,11 +1707,11 @@ def _apply_13f_infotable(
     skipped_no_cusip = 0
     pre_merge: list[tuple[int, ThirteenFHolding]] = []
     for holding in normalised:
-        instrument_id = _resolve_cusip_to_instrument_id(conn, holding.cusip)
-        if instrument_id is None:
+        hit = _resolve_holding(conn, holding)
+        if hit is None:
             skipped_no_cusip += 1
             continue
-        pre_merge.append((instrument_id, holding))
+        pre_merge.append(hit)
     resolved: list[tuple[int, ThirteenFHolding]] = merge_resolved_by_instrument(pre_merge)
 
     # ANY unresolved CUSIP defers the rewash — neither full replace

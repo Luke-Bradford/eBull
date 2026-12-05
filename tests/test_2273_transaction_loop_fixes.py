@@ -170,7 +170,9 @@ def test_backfill_cusip_coverage_commits_each_sweep_pass(monkeypatch: pytest.Mon
     ]
     commits_before_pass: list[int] = []
 
-    def _sweep(c: Any) -> SweepReport:
+    def _sweep(c: Any, *, via_option_class: bool = False) -> SweepReport:
+        if via_option_class:  # #2419 — the option-class loop: nothing pending here
+            return SweepReport(candidates_seen=0, promoted=0, rewashed=0, rewash_deferred=0, rewash_failed=0)
         commits_before_pass.append(c.commit.call_count)
         return passes[len(commits_before_pass) - 1]
 

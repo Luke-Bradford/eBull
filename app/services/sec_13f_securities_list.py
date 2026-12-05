@@ -77,6 +77,7 @@ from app.services.cusip_resolver import (
     try_lock_cusip,
 )
 from app.services.institutional_holdings import _calendar_quarter_end
+from app.services.option_class_underlying import store_option_class_underlyings
 from app.services.sec_13f_filer_directory import _last_completed_quarter
 
 logger = logging.getLogger(__name__)
@@ -560,6 +561,49 @@ def _is_put_call(sec: ThirteenFSecurity) -> bool:
     return desc in _PUT_CALL_DESCRIPTIONS
 
 
+@dataclass(frozen=True)
+class OptionClassUnderlying:
+    """One option class and the single underlying the list's own rows place it on (#2419)."""
+
+    option_cusip: str
+    underlying_cusip: str
+    put_call: str  # 'CALL' | 'PUT'
+
+
+def derive_option_class_underlyings(
+    securities: Iterable[ThirteenFSecurity],
+) -> dict[str, OptionClassUnderlying]:
+    """Place each Official-List CALL/PUT class on its underlying, or on nothing (#2419).
+
+    ⚠ Derived BY CONSTRUCTION from SEC's own list; it is NOT a formulation SEC publishes, and nothing here may be
+    cited to one. A class ``C`` maps to ``U`` iff exactly ONE non-option row has ``U[:6] == C[:6]`` and
+    ``U[8] == C[8]`` (issuer chars 1-6 and the check character). Measured on the 2026q3 list: every class is
+    ``issuer6 + '90'`` (CALL) or ``issuer6 + '95'`` (PUT), 8,486 of 10,196 have exactly one such row, and the
+    derivation is identical on the 2026q1 and q2 lists wherever both derive.
+
+    Issuer chars 1-6 alone are NOT enough — ETF trusts and multi-class issuers share them — and chars 7-8 cannot be
+    inverted (the class's ``90`` stands for any pair). Zero candidates or several is no derivation (fail closed): a
+    wrong share-class attribution inflates that class's institutional holdings and nothing flags it.
+
+    Every non-option row is a candidate, including warrants, rights and ``status='D'`` rows: a warrant that shares
+    the key makes the class ambiguous rather than being quietly ignored. Deleted CALL/PUT rows are still classes.
+    """
+    candidates: dict[tuple[str, str], set[str]] = defaultdict(set)
+    classes: dict[str, str] = {}
+    for sec in securities:
+        if _is_put_call(sec):
+            kind = "PUT" if "PUT" in sec.description.upper() else "CALL"
+            classes[sec.cusip] = kind
+        else:
+            candidates[(sec.cusip[:6], sec.cusip[8])].add(sec.cusip)
+    out: dict[str, OptionClassUnderlying] = {}
+    for option_cusip, kind in classes.items():
+        found = candidates.get((option_cusip[:6], option_cusip[8]), set())
+        if len(found) == 1:
+            out[option_cusip] = OptionClassUnderlying(option_cusip, next(iter(found)), kind)
+    return out
+
+
 def tombstone_option_pseudo_cusips(
     conn: psycopg.Connection[tuple],
     securities: Iterable[ThirteenFSecurity],
@@ -612,6 +656,17 @@ def tombstone_option_pseudo_cusips(
                    last_observed_at  = NOW()
              WHERE resolution_status IS NULL
                AND cusip = ANY(%(cusips)s)
+               AND NOT EXISTS (
+                   -- #2419: a class whose underlying maps to an instrument is recovered, not tombstoned
+                   SELECT 1
+                     FROM option_class_underlyings o
+                     JOIN external_identifiers x
+                       ON x.identifier_value = o.underlying_cusip
+                      AND x.identifier_type = 'cusip'
+                      AND x.provider IN ('sec', 'openfigi')
+                    WHERE o.option_cusip = unresolved_13f_cusips.cusip
+                      AND NOT o.disputed
+               )
             """,
             {"status": STATUS_OPTION_PSEUDO_CUSIP, "cusips": cusips},
         )
@@ -828,6 +883,11 @@ def backfill_cusip_coverage(
     # a pseudo-CUSIP is out of the pending set before anything can try
     # to resolve it. Fed the UNFILTERED parse deliberately (see the
     # helper's docstring): a delisted CALL class is still a CALL class.
+    # #2419 — record each class's underlying FIRST: the tombstone writer leaves a recoverable class pending so the
+    # option-class sweep below can land it on the underlying.
+    store_option_class_underlyings(
+        conn, derive_option_class_underlyings(raw_securities).values(), year=year, quarter=quarter
+    )
     option_tombstoned = tombstone_option_pseudo_cusips(conn, raw_securities)
     if option_tombstoned:
         logger.info(
@@ -899,6 +959,20 @@ def backfill_cusip_coverage(
         # nothing: every pass's per-row savepoints ride ONE transaction that
         # lasts the whole backlog drain. The first commit also lands the
         # mappings inserted above, which the final commit would land anyway.
+        conn.commit()
+        sweep = SweepReport(
+            candidates_seen=sweep.candidates_seen + pass_report.candidates_seen,
+            promoted=sweep.promoted + pass_report.promoted,
+            rewashed=sweep.rewashed + pass_report.rewashed,
+            rewash_deferred=sweep.rewash_deferred + pass_report.rewash_deferred,
+            rewash_failed=sweep.rewash_failed + pass_report.rewash_failed,
+        )
+        if pass_report.candidates_seen == 0 or pass_report.promoted == 0:
+            break
+
+    # #2419 — land the rows that carry an option-CLASS identifier on the underlying (same loop, same bounds).
+    while True:
+        pass_report = sweep_resolvable_unresolved_cusips(conn, via_option_class=True)
         conn.commit()
         sweep = SweepReport(
             candidates_seen=sweep.candidates_seen + pass_report.candidates_seen,
