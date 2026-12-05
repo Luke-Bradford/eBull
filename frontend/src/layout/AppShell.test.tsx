@@ -8,6 +8,7 @@ import { AppShell } from "./AppShell";
 // banners, all of which fetch. None of that is under test here -- the subject is
 // the <main> element's CSS contract -- so they are stubbed to nothing.
 vi.mock("@/layout/Sidebar", () => ({ Sidebar: () => <aside data-testid="sidebar" /> }));
+vi.mock("@/layout/StatusBar", () => ({ StatusBar: () => <footer data-testid="status-bar" /> }));
 vi.mock("@/layout/Header", () => ({ Header: () => <header /> }));
 vi.mock("@/components/dashboard/BootstrapNudgeBanner", () => ({ BootstrapNudgeBanner: () => null }));
 vi.mock("@/components/dashboard/OpenFigiKeyNudgeBanner", () => ({ OpenFigiKeyNudgeBanner: () => null }));
@@ -61,5 +62,17 @@ describe("AppShell", () => {
     expect(shell).not.toBeNull();
     expect(shell!.className).toContain("overflow-hidden");
     expect(shell!.className).toContain("h-screen");
+  });
+
+  it("uses the dense terminal padding and mounts the status bar (#317)", () => {
+    render(
+      <MemoryRouter>
+        <AppShell />
+      </MemoryRouter>,
+    );
+    const main = screen.getByText("routed content").closest("main");
+    expect(main!.className).toContain("px-3");
+    expect(main!.className).not.toContain("px-6");
+    expect(screen.getByTestId("status-bar")).toBeInTheDocument();
   });
 });
