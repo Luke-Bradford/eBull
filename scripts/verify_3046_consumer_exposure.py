@@ -409,6 +409,14 @@ INVENTORY: tuple[Occurrence, ...] = (
         (*_RETURN_COLS, *_TA_TREND_COLS, "rsi_14", "macd_histogram", "atr_14", "volatility_30d"),
     ),
     Occurrence(
+        "app/mcp_server.py",
+        208,
+        "instrument detail technical signals",
+        "DERIVED_COLUMN",
+        (*_RETURN_COLS, *_TA_COLS, "volatility_30d"),
+        "latest raw price row exposed to the conversational reader, including stored return and TA columns",
+    ),
+    Occurrence(
         "app/services/thesis_break_scan.py", 109, "regime metrics", "DERIVED_COLUMN", (*_TA_TREND_COLS, "rsi_14")
     ),
     # --- composed single-bar reads ------------------------------------------
