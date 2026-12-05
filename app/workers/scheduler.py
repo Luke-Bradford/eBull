@@ -5273,6 +5273,11 @@ def daily_research_refresh() -> None:
                 CompaniesHouseFilingsProvider(api_key=settings.companies_house_api_key) as ch,
                 connect_job(autocommit=True) as conn,  # #2273, as above
             ):
+                # #509: resolve company_number for uk_equity instruments first;
+                # unmatched names are logged, never guessed.
+                from app.services.companies_house_seed import seed_company_numbers
+
+                seed_company_numbers(conn, ch)
                 ch_summary: FilingsRefreshSummary = refresh_filings(
                     provider=ch,
                     provider_name="companies_house",
