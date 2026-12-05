@@ -400,6 +400,7 @@ def discover_pending_def14a(
                         WHERE fe.provider = 'sec'
                           AND fe.filing_type = ANY(%(forms)s)
                           AND isp.cik = %(target_cik)s
+                          AND m.primary_document_url IS NOT NULL
                           AND (%(min_filing_date)s::date IS NULL
                                OR fe.filing_date >= %(min_filing_date)s)
                         ORDER BY fe.provider_filing_id, fe.instrument_id
@@ -458,6 +459,7 @@ def discover_pending_def14a(
                         ON isp.instrument_id = fe.instrument_id
                     WHERE fe.provider = 'sec'
                       AND fe.filing_type = ANY(%(forms)s)
+                      AND m.primary_document_url IS NOT NULL
                       AND (%(min_filing_date)s::date IS NULL
                            OR fe.filing_date >= %(min_filing_date)s)
                     ORDER BY fe.provider_filing_id, (isp.cik IS NULL),
