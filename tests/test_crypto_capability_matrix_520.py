@@ -1,7 +1,7 @@
 """Documentation contract for the Digital Currency capability investigation (#520)."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 
 ROOT = Path(__file__).parent.parent
