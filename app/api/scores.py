@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal, cast, get_args
 
 import psycopg
@@ -28,6 +28,7 @@ import psycopg.rows
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from app.api.watchlist import _resolve_operator
 from app.db import get_conn
 
 # Single source of truth for the default model version (#1633: v1.2-balanced). The
@@ -43,6 +44,7 @@ from app.services.scoring import (
     family_weights,
 )
 from app.services.sector_classification import resolve_sector_spdr, sector_spdr_case_sql
+from app.services.universe_heatmap import HeatmapScope, PctSource, load_heatmap
 
 logger = logging.getLogger(__name__)
 
@@ -702,6 +704,72 @@ def list_rankings(
         limit=limit,
         model_version=model_version,
         scored_at=latest_scored_at,  # type: ignore[arg-type]
+    )
+
+
+class HeatmapItem(BaseModel):
+    instrument_id: int
+    symbol: str
+    company_name: str
+    # Real GICS sector from the SEC SIC; null when unmapped (ETFs, non-filers).
+    gics_sector: str | None
+    # Cell size. Null when no market cap is published: the cell is drawn at a floor size.
+    market_cap: float | None
+    # Fraction (-0.015 = -1.5%). Null when no verified change exists: the cell is grey.
+    pct_change: float | None
+    pct_source: PctSource | None
+    # Native price (never FX-converted).
+    price: float | None
+    currency: str | None
+    total_score: float | None
+    data_completeness: float | None
+
+
+class HeatmapResponse(BaseModel):
+    scope: HeatmapScope
+    model_version: str
+    scored_at: datetime | None
+    items: list[HeatmapItem]
+    # Instruments in scope before the `limit` cut; `omitted_count` are the smallest by market cap.
+    total_in_scope: int
+    omitted_count: int
+    # Instruments in scope with no published market cap (left out of `universe`, floor-sized elsewhere).
+    without_market_cap: int
+
+
+# Reader: frontend/src/api/heatmap.ts#fetchHeatmap (the /heatmap page treemap)
+@router.get("/heatmap", response_model=HeatmapResponse)
+def get_heatmap(
+    conn: psycopg.Connection[object] = Depends(get_conn),
+    scope: HeatmapScope = Query(default="universe"),
+    model_version: str = Query(default=_DEFAULT_MODEL_VERSION),
+    top_n: int = Query(default=100, ge=1, le=1000),
+    limit: int = Query(default=2000, ge=1, le=3000),
+) -> HeatmapResponse:
+    """Treemap rows for a scope: size = market cap, colour = day change (live quote, else last two closes).
+
+    ``universe`` lists tradable instruments with a published market cap; ``portfolio`` open broker positions;
+    ``watchlist`` the operator's watchlist; ``top_score`` the ``top_n`` best-ranked of the latest scoring run.
+    The ``limit`` largest by market cap are returned; ``omitted_count`` says how many were cut.
+    """
+    operator_id = _resolve_operator(conn) if scope == "watchlist" else None
+    result = load_heatmap(
+        conn,
+        scope=scope,
+        model_version=model_version,
+        limit=limit,
+        top_n=top_n,
+        operator_id=operator_id,
+        now=datetime.now(UTC),
+    )
+    return HeatmapResponse(
+        scope=scope,
+        model_version=model_version,
+        scored_at=result.scored_at,
+        items=[HeatmapItem(**vars(r)) for r in result.rows],
+        total_in_scope=result.total_in_scope,
+        omitted_count=result.omitted_count,
+        without_market_cap=result.without_market_cap,
     )
 
 
