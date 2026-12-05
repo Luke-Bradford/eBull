@@ -1,0 +1,39 @@
+{
+  "exchange_id": 39,
+  "provider": "dfm",
+  "provider_symbol": "DEWA",
+  "instrument": "Dubai Electricity and Water Authority",
+  "captured": "2026-12-05",
+  "note": "The public disclosures page is server-rendered HTML; the disclosure list itself is fetched client-side from a keyed API (api2.dfm.ae/efsah/v1), which was not called. The only public disclosure artefacts in the page are PDF links on feeds.dfm.ae, probed below (anonymous GET).",
+  "public_pages": [
+    {
+      "url": "https://www.dfm.ae/the-exchange/news-disclosures/disclosures",
+      "http_status": 200,
+      "content_type": "text/html;charset=utf-8",
+      "bytes": "117144",
+      "error": null
+    },
+    {
+      "url": "https://www.dfm.ae/the-exchange/news-disclosures/corporate-actions",
+      "http_status": 200,
+      "content_type": "text/html;charset=utf-8",
+      "bytes": "191571",
+      "error": null
+    },
+    {
+      "url": "https://www.dfm.ae/investing/services/dividends-distribution-summary",
+      "http_status": 200,
+      "content_type": "text/html;charset=utf-8",
+      "bytes": "330330",
+      "error": null
+    }
+  ],
+  "keyed_api_unauthenticated": {
+    "url": "https://api2.dfm.ae/efsah/v1/disclosures",
+    "http_status": 404,
+    "content_type": "application/json",
+    "bytes": "54",
+    "error": null
+  },
+  "pdf_links_in_page": []
+}

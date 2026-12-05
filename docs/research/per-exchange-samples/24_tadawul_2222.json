@@ -1,0 +1,24 @@
+{
+  "exchange_id": 24,
+  "provider": "tadawul",
+  "provider_symbol": "2222",
+  "instrument": "Saudi Arabian Oil Co (Aramco)",
+  "captured": "2026-12-05",
+  "note": "Anonymous GET with a browser User-Agent; Saudi Exchange portal blocks it with an HTTP 403 bot-protection page. No disclosure payload could be captured.",
+  "probes": [
+    {
+      "url": "https://www.saudiexchange.sa/",
+      "http_status": 403,
+      "content_type": "text/html",
+      "bytes": "374",
+      "error": null
+    },
+    {
+      "url": "https://www.saudiexchange.sa/wps/portal/saudiexchange/newsandreports/issuer-news",
+      "http_status": 403,
+      "content_type": "text/html",
+      "bytes": "445",
+      "error": null
+    }
+  ]
+}
