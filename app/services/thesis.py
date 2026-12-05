@@ -25,6 +25,7 @@ Context caps (v2 — settled-decisions "Thesis prompt budget", amended #1987):
                           statused absence (passive evidence, not gating)
   - analytics (#1987):    latest scores.analytics_json, shaped compact, scored_at-stamped
   - ta_state (#1987):     latest price_daily indicators + derived regime signals
+  - market_evidence (#2011): FINRA short interest, Form 4 net flow, and peer medians
 
 LLM provider: resolved from `runtime_config` via
 `app.services.llm_client.make_llm_clients` (#1919 — local-first default;
@@ -281,7 +282,13 @@ _MAX_TOKENS_CRITIC = 2048
 # `valuation.roe` now divide by JKP's book equity be_x (sql/524): the selected
 # parent equity plus deferred taxes and investment tax credit, less preferred
 # stock, not the stored equity alone. _WRITER_SYSTEM states the book equity.
-_PROMPT_VERSION = "v14"
+# v15 (#2011): CONTEXT SHAPE changes. `market_evidence` adds explicit,
+# statused FINRA short-interest figures, 90-day Form 4 open-market net flow
+# (shares and disclosed trade value), and fair-value-band peer-median
+# multiples. These source figures were previously either hidden behind a score
+# or nested in the band audit payload, where the writer could not compare them
+# directly.
+_PROMPT_VERSION = "v15"
 
 # thesis_runs.trigger — matches the table CHECK in sql/218.
 RunTrigger = Literal["manual", "cascade", "scheduled"]
@@ -1029,6 +1036,91 @@ def _shape_analytics_evidence(
     return out
 
 
+def _shape_market_evidence(
+    short_interest: tuple[object, ...] | None,
+    insider: tuple[object, ...] | None,
+    fair_value_band: dict[str, object],
+) -> dict[str, object]:
+    """Compact source evidence that is not fully visible in analytics ranks.
+
+    FINRA's current snapshot is passed through with its settlement date. The
+    Form 4 aggregate is deliberately limited to the same non-derivative P/S
+    population as ``get_insider_summary``; an unavailable value is never
+    replaced with zero. Peer medians come from the persisted fair-value-band
+    basis, whose ``as_of_date`` makes their point in time explicit.
+    """
+    if short_interest is None:
+        short_out: dict[str, object] = {"status": "unavailable", "as_of": None}
+    else:
+        as_of = short_interest[4].isoformat() if isinstance(short_interest[4], (date, datetime)) else None
+        shares = _to_float(short_interest[0])
+        short_out = {
+            "status": "ok" if as_of is not None and shares is not None else "incomplete_snapshot",
+            "as_of": as_of,
+            "shares": shares,
+            "previous_shares": _to_float(short_interest[1]),
+            "days_to_cover": _to_float(short_interest[2]),
+            "change_percent": _to_float(short_interest[3]),
+        }
+
+    if insider is None:
+        insider_out: dict[str, object] = {"status": "unavailable", "as_of": None, "window_days": 90}
+    else:
+        as_of = insider[2].isoformat() if isinstance(insider[2], (date, datetime)) else None
+        net_shares = _to_float(insider[0])
+        net_value = _to_float(insider[1])
+        rows_missing_price = _to_float(insider[3])
+        missing_price_count = int(rows_missing_price) if rows_missing_price is not None else 0
+        if as_of is not None and net_shares is not None:
+            status = (
+                "partial_trade_value"
+                if missing_price_count > 0
+                else "ok"
+                if net_value is not None
+                else "incomplete_trade_value"
+            )
+        elif as_of is None and net_shares == 0 and net_value is None:
+            status = "no_open_market_activity"
+        else:
+            status = "incomplete_trade_value"
+        reported_net_value = None if missing_price_count > 0 else net_value
+        insider_out = {
+            "status": status,
+            "as_of": as_of,
+            "window_days": 90,
+            "net_shares": net_shares,
+            "net_value": reported_net_value,
+            "rows_missing_price": missing_price_count,
+        }
+
+    band_reason = fair_value_band.get("reason")
+    basis = fair_value_band.get("basis")
+    as_of = fair_value_band.get("as_of_date")
+    multiples: dict[str, object] = {}
+    if fair_value_band.get("available") is True and isinstance(basis, dict):
+        raw_multiples = basis.get("multiples")
+        if isinstance(raw_multiples, dict):
+            for name, raw in raw_multiples.items():
+                if isinstance(raw, dict) and isinstance(raw.get("peer"), dict):
+                    p50 = raw["peer"].get("p50")
+                    if isinstance(p50, (int, float)) and not isinstance(p50, bool):
+                        multiples[name] = float(p50)
+    if multiples and isinstance(as_of, str):
+        peer_out: dict[str, object] = {"status": "ok", "as_of": as_of, "multiples": multiples}
+    elif multiples:
+        peer_out = {"status": "incomplete_snapshot", "as_of": None, "multiples": multiples}
+    else:
+        peer_out = {"status": "unavailable", "as_of": as_of, "reason": band_reason or "no_peer_medians"}
+
+    stamps = [stamp for entry in (short_out, insider_out, peer_out) if isinstance(stamp := entry.get("as_of"), str)]
+    return {
+        "as_of": max(stamps) if stamps else None,
+        "short_interest": short_out,
+        "insider_net_90d": insider_out,
+        "peer_median_multiples": peer_out,
+    }
+
+
 def _shape_ta_state(price_row: tuple[object, ...] | None) -> dict[str, object] | None:
     """Block D: latest persisted TA indicators + derived-at-read signals.
 
@@ -1298,6 +1390,47 @@ def _assemble_context(
     ).fetchone()
     fair_value_band = _shape_fair_value_band(band_row)
 
+    # #2011: source figures behind the positioning score and fair-value-band
+    # audit payload. These are evidence-only reads: no scoring or execution
+    # behaviour changes. FINRA's current row is settlement-dated; the Form 4
+    # aggregation mirrors get_insider_summary's P/S, non-derivative, valid-date
+    # and tombstone filters so the displayed net shares cannot diverge from the
+    # existing IAR signal.
+    short_interest_row = conn.execute(
+        """
+        SELECT current_short_interest, previous_short_interest, days_to_cover,
+               change_percent, settlement_date
+        FROM finra_short_interest_current
+        WHERE instrument_id = %(id)s
+        """,
+        {"id": instrument_id},
+    ).fetchone()
+    insider_row = conn.execute(
+        """
+        SELECT COALESCE(SUM(CASE
+                   WHEN it.txn_code = 'P' THEN it.shares
+                   WHEN it.txn_code = 'S' THEN -it.shares
+                   ELSE 0 END), 0) AS net_shares,
+               SUM(CASE
+                   WHEN it.txn_code = 'P' THEN it.shares * it.price
+                   WHEN it.txn_code = 'S' THEN -it.shares * it.price
+                   ELSE 0 END) AS net_value,
+               MAX(it.txn_date) AS latest_txn_date,
+               COUNT(*) FILTER (WHERE it.price IS NULL) AS rows_missing_price
+        FROM insider_transactions it
+        INNER JOIN insider_filings f
+            ON f.accession_number = it.accession_number
+           AND f.is_tombstone = FALSE
+        WHERE it.instrument_id = %(id)s
+          AND it.is_derivative = FALSE
+          AND NOT it.txn_date_invalid
+          AND it.txn_code IN ('P', 'S')
+          AND it.txn_date >= CURRENT_DATE - INTERVAL '90 days'
+        """,
+        {"id": instrument_id},
+    ).fetchone()
+    market_evidence = _shape_market_evidence(short_interest_row, insider_row, fair_value_band)
+
     # #1987 Block C: latest persisted IAR evidence (#1823). Refreshes only
     # on compute_rankings — staleness is allowed and stamped (scored_at),
     # mirroring risk_v1's as_of_date discipline.
@@ -1328,6 +1461,7 @@ def _assemble_context(
         "price_anchor": price_anchor,
         "valuation": valuation,
         "fair_value_band": fair_value_band,
+        "market_evidence": market_evidence,
         "analytics_evidence": analytics_evidence,
         "ta_state": ta_state,
         "earnings_history": [],
@@ -1401,6 +1535,14 @@ You will be given a research context including:
   `available: false` with a `reason` (e.g. `thin_cohort`, `stale_price`,
   `no_multiple`) means the surface is structurally absent for this
   instrument — most of the universe — not a data error.
+- `market_evidence`: source figures that complement score-derived ranks:
+  settlement-dated FINRA short-interest shares, 90-day net open-market Form 4
+  flow (shares and disclosed trade value), and fair-value-band peer-median
+  multiples. Each sub-block carries `status` and `as_of`; do not cite a figure
+  when its status is not `ok`. Under `partial_trade_value`, cite net_shares,
+  not net_value. Insider flow is P/S transactions only, so it excludes grants
+  and option exercises; negative net shares or value means net
+  selling. Peer medians are comparison inputs, not target prices.
 
 Produce a JSON object with EXACTLY these fields:
 

@@ -151,6 +151,25 @@ def test_malformed_analytics_is_unavailable() -> None:
     }
 
 
+def test_partial_insider_trade_value_keeps_valid_shares_available() -> None:
+    ctx = {
+        "market_evidence": {
+            "as_of": "2026-07-14",
+            "short_interest": {"status": "unavailable", "as_of": None},
+            "insider_net_90d": {
+                "status": "partial_trade_value",
+                "as_of": "2026-07-14",
+                "net_shares": 8000.0,
+                "net_value": 120000.5,
+                "rows_missing_price": 2,
+            },
+            "peer_median_multiples": {"status": "unavailable", "as_of": None},
+        }
+    }
+
+    assert _summary_blocks(ctx)["market_evidence"] == {"available": True, "as_of": "2026-07-14"}
+
+
 def test_unsupported_schema_analytics_is_unavailable() -> None:
     ctx = {"analytics_evidence": {"reason": "unsupported_schema", "schema": "iar_v2"}}
     assert _summary_blocks(ctx)["analytics_evidence"] == {

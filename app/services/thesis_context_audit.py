@@ -32,6 +32,7 @@ _DICT_ASOF: dict[str, str] = {
     # price leg (price_as_of) — the band is fundamentals-anchored (Codex ckpt-2).
     "fair_value_band": "as_of_date",
     "analytics_evidence": "as_of",
+    "market_evidence": "as_of",
 }
 # A dict whose keys are ALL markers (no substantive payload) is "absent usable
 # evidence", not present — e.g. a malformed/unsupported analytics wrapper.
@@ -102,6 +103,26 @@ def _block_status(key: str, val: object) -> dict[str, object]:
             out = {"available": True, "metric_version": val.get("metric_version")}
             if stamps:
                 out["as_of"] = max(stamps)
+            return out
+
+        if key == "market_evidence":
+            short_interest = val.get("short_interest")
+            insider = val.get("insider_net_90d")
+            peer_medians = val.get("peer_median_multiples")
+            partial_insider_shares = (
+                isinstance(insider, Mapping)
+                and insider.get("status") == "partial_trade_value"
+                and isinstance(insider.get("net_shares"), (int, float))
+                and not isinstance(insider.get("net_shares"), bool)
+            )
+            evidence = (short_interest, insider, peer_medians)
+            out = {
+                "available": partial_insider_shares
+                or any(isinstance(entry, Mapping) and entry.get("status") == "ok" for entry in evidence)
+            }
+            asof = val.get("as_of")
+            if asof is not None:
+                out["as_of"] = asof
             return out
 
         if "available" in val:
