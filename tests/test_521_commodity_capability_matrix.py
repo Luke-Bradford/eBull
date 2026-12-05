@@ -1,5 +1,7 @@
 """Documentation contract for the commodity rows of the capability matrix."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 
