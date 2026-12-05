@@ -1,29 +1,34 @@
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import cast
 
 from scripts.measure_2838_vol_carry_financing import FinancingPosition, measure, stage_one_verdict
 
 
-def _position(**changes: object) -> FinancingPosition:
-    values: dict[str, object] = {
-        "symbol": "SVXY",
-        "position_id": 10,
-        "initial_investment": Decimal("1000"),
-        "opened_at": datetime(2026, 9, 28, 13, 41, tzinfo=UTC),
-        "closed_at": datetime(2026, 10, 9, 14, 29, tzinfo=UTC),
-        "total_fees": Decimal("0"),
-        "total_external_fees": Decimal("1.50"),
-        "trade_fees": Decimal("0"),
-    }
-    values.update(changes)
-    return FinancingPosition(**values)
+def _position(
+    *,
+    symbol: str = "SVXY",
+    position_id: int = 10,
+    initial_investment: Decimal = Decimal("1000"),
+) -> FinancingPosition:
+    return FinancingPosition(
+        symbol=symbol,
+        position_id=position_id,
+        initial_investment=initial_investment,
+        opened_at=datetime(2026, 9, 28, 13, 41, tzinfo=UTC),
+        closed_at=datetime(2026, 10, 9, 14, 29, tzinfo=UTC),
+        total_fees=Decimal("0"),
+        total_external_fees=Decimal("1.50"),
+        trade_fees=Decimal("0"),
+    )
 
 
 def test_measure_reports_calendar_nights_and_refuses_external_fee_as_financing() -> None:
     result = measure([_position(), _position(symbol="SVOL", position_id=11, initial_investment=Decimal("480.33"))])
 
     assert result["verdict"] == "inconclusive"
-    assert result["products"][0] == {
+    products = cast(list[dict[str, object]], result["products"])
+    assert products[0] == {
         "symbol": "SVOL",
         "calendar_nights": 11,
         "weekday_nights": 9,
