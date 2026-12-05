@@ -282,6 +282,8 @@ _TARGETS_SQL: Final = (
     "WITH"
     + _SCOPE_CTE
     + """,
+    -- ``url`` may be NULL (manifest row absent or URL unset): fetch_primary_document
+    -- turns a NULL url into a retryable ``no_url`` outcome, so no NULL reaches a parser.
     ev AS (
         SELECT fe.instrument_id, fe.provider_filing_id AS acc, min(fe.filing_type) AS form,
                min(fe.filing_date) AS filing_date, min(fe.report_date) AS report_date,

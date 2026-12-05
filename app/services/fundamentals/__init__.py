@@ -4392,6 +4392,9 @@ def execute_refresh(
         # writer) is skipped when ``enable_filings_fetch_dedupe`` is on.
         # Older history is still populated by the bootstrap / first-install
         # filings drain; this only adds the window's own entries.
+        # Safe: _run_cik_upsert uses ``new_filings`` only to call
+        # _upsert_filing_from_master_index (idempotent filing_events upsert);
+        # it fires no event trigger or hook, so no "filing landed" signal.
         for cik in plan.seeds:
             done += 1
             upserted = _run_cik_upsert(
