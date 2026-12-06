@@ -547,6 +547,12 @@ def run_strategy_paper_cycle(
         _reset(conn)
         errors["manage"] += 1
         owned = []
+    # Only passed when wanted: a caller that supplies no quote source records no exit evidence.
+    evidence: dict[str, Any] = (
+        {}
+        if arrival_quote is None
+        else {"exit_evidence": exit_evidence(conn, broker=broker, arrival_quote=arrival_quote, clock=clock)}
+    )
     for trade_id, position_id in owned:
         try:
             outcome = manage_owned_position(
@@ -555,11 +561,7 @@ def run_strategy_paper_cycle(
                 strategy_trade_id=int(trade_id),
                 broker_position_id=int(position_id),
                 now=clock(),
-                **(
-                    {}
-                    if arrival_quote is None
-                    else {"exit_evidence": exit_evidence(conn, broker=broker, arrival_quote=arrival_quote, clock=clock)}
-                ),
+                **evidence,
             )
         except Exception:
             logger.exception("strategy paper cycle: managing trade %s raised; continuing with the batch", trade_id)
