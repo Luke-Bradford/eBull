@@ -1,6 +1,6 @@
 # Digital Currency capability assessment
 
-Date: 2026-12-05  
+Date: 2026-12-06
 Scope: `exchange_id` `8` (Digital Currency)  
 Candidates: `coingecko`, `glassnode`
 
