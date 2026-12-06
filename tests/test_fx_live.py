@@ -7,9 +7,9 @@ and the display-loader overlay are integration-tested against ``ebull_test``.
 from __future__ import annotations
 
 import importlib
-from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg
 import pytest
