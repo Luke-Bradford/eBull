@@ -208,7 +208,7 @@ def load_day(conn: psycopg.Connection[object], day: date, max_age_days: int | No
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description="Trailing-30d staleness-v2 fire rate (#2063)")
     ap.add_argument("--as-of", type=date.fromisoformat, default=None, help="end of the 30d window (default today)")
     today = ap.parse_args().as_of or datetime.now(tz=UTC).date()
     with psycopg.connect(settings.database_url) as conn:
