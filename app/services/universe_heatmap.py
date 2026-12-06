@@ -172,6 +172,7 @@ _SCOPE_WHERE: Final[dict[str, str]] = {
         "EXISTS (SELECT 1 FROM watchlist w WHERE w.instrument_id = i.instrument_id AND w.operator_id = %(op)s)"
     ),
     "top_score": (
+        # coverage.filings_status (sql/036) and scores.rank (sql/007) both exist as migrated columns.
         "i.is_tradable = TRUE AND c.filings_status = 'analysable' AND s.rank IS NOT NULL AND s.rank <= %(top_n)s"
     ),
 }
@@ -188,6 +189,7 @@ def load_heatmap(
     now: datetime,
 ) -> HeatmapResult:
     caps = load_market_caps(conn)
+    # instrument_sec_profile.instrument_id is its PRIMARY KEY (sql/051), so its LEFT JOIN cannot fan out rows.
     sql = f"""
         WITH latest AS (
             SELECT MAX(scored_at) AS scored_at FROM scores WHERE model_version = %(mv)s
@@ -214,6 +216,7 @@ def load_heatmap(
         if scope == "universe":
             cur.execute("SELECT COUNT(*) AS n FROM instruments WHERE is_tradable = TRUE")
             total_tradable = cur.fetchone()["n"]  # type: ignore[index]
+            # Non-tradable ids are removed by the is_tradable filter, so candidates only holds tradable cap ids.
             without_market_cap = max(int(total_tradable) - len(candidates), 0)  # type: ignore[call-overload]
         else:
             without_market_cap = sum(1 for c in candidates if int(c["instrument_id"]) not in caps)  # type: ignore[call-overload]
