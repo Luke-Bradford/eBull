@@ -8,6 +8,12 @@ whose normalised title equals the normalised eToro name. Anything else
 (no hit, several hits, ETFs and other non-companies) is logged and left
 unseeded -- never guessed. ``refresh_filings`` then picks the seeded rows up
 through its normal ``external_identifiers`` resolution.
+
+Raw-payload exemption: the search is a name -> company_number lookup, not
+ingestion; only the accepted identifier is stored. The filings that
+``refresh_filings`` then ingests keep their own raw-payload path. Run on an
+autocommit connection (as ``daily_research_refresh`` does) so one failed write
+cannot leave a transaction aborted for the rest of the loop.
 """
 
 from __future__ import annotations
@@ -27,6 +33,9 @@ PROVIDER = "companies_house"
 IDENTIFIER_TYPE = "company_number"
 
 _ACTIVE_STATUS = "active"
+# Only ordinary companies are seeded; funds, LLPs and overseas entities are left
+# unmatched (logged) rather than guessed.
+_COMPANY_TYPES = frozenset({"plc", "ltd"})
 # Legal-form words that eToro and CH spell differently ("Ltd" / "Limited",
 # "PLC" / "Public Limited Company"); trailing ones are dropped from both sides before comparing.
 _LEGAL_SUFFIXES = frozenset({"PLC", "LTD", "LIMITED", "LLP", "PUBLIC", "COMPANY", "CO"})
@@ -50,7 +59,9 @@ def pick_company_match(company_name: str, hits: list[CompanySearchHit]) -> str |
     numbers = {
         h.company_number
         for h in hits
-        if (h.company_status or "").lower() == _ACTIVE_STATUS and normalise_company_name(h.title) == target
+        if (h.company_status or "").lower() == _ACTIVE_STATUS
+        and (h.company_type or "").lower() in _COMPANY_TYPES
+        and normalise_company_name(h.title) == target
     }
     return next(iter(numbers)) if len(numbers) == 1 else None
 
@@ -64,7 +75,7 @@ class SeedSummary:
     candidates: int
     seeded: int
     unmatched: int
-    already_mapped: int
+    conflicts: int
     errors: int
 
 
@@ -89,7 +100,7 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
         {"provider": PROVIDER, "id_type": IDENTIFIER_TYPE},
     ).fetchall()
 
-    seeded = unmatched = already_mapped = errors = 0
+    seeded = unmatched = conflicts = errors = 0
     for instrument_id, symbol, company_name in rows:
         try:
             number = pick_company_match(company_name, provider.search_companies(company_name))
@@ -119,18 +130,17 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
         if cur.rowcount:
             seeded += 1
         else:
-            # Number already belongs to another instrument (e.g. dual lines); not guessed over.
-            logger.info("CH seed: company_number %s for %s already mapped to another instrument", number, symbol)
-            already_mapped += 1
+            # Nothing written: the number belongs to another instrument (e.g. dual lines) or this
+            # instrument already has a non-primary row. Either way, not guessed over.
+            logger.info("CH seed: company_number %s for %s not written (identifier conflict)", number, symbol)
+            conflicts += 1
 
     logger.info(
-        "CH seed: candidates=%d seeded=%d unmatched=%d already_mapped=%d errors=%d",
+        "CH seed: candidates=%d seeded=%d unmatched=%d conflicts=%d errors=%d",
         len(rows),
         seeded,
         unmatched,
-        already_mapped,
+        conflicts,
         errors,
     )
-    return SeedSummary(
-        candidates=len(rows), seeded=seeded, unmatched=unmatched, already_mapped=already_mapped, errors=errors
-    )
+    return SeedSummary(candidates=len(rows), seeded=seeded, unmatched=unmatched, conflicts=conflicts, errors=errors)

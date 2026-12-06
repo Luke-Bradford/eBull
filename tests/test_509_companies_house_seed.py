@@ -105,8 +105,13 @@ def test_seed_counts_write_error_and_keeps_going() -> None:
     assert (summary.seeded, summary.errors) == (1, 1)
 
 
-def test_seed_counts_already_mapped_separately_from_unmatched() -> None:
+def test_seed_counts_conflicts_separately_from_unmatched() -> None:
     conn = _WriteFailConn([(1, "BP.L", "BP plc")], rowcount=0)
     provider = _FakeProvider({"BP plc": [_hit("1", "BP PLC")]})
     summary = seed_company_numbers(conn, provider)  # type: ignore[arg-type]
-    assert (summary.seeded, summary.unmatched, summary.already_mapped) == (0, 0, 1)
+    assert (summary.seeded, summary.unmatched, summary.conflicts) == (0, 0, 1)
+
+
+def test_pick_match_rejects_non_company_types() -> None:
+    fund = CompanySearchHit(company_number="9", title="FOO", company_status="active", company_type="icvc")
+    assert pick_company_match("Foo plc", [fund]) is None
