@@ -29,7 +29,7 @@ sampled rule, and acting on it would attach an unvalidated intraday decision to 
 4. **Gate.** S-1..S-4 are harness-validation controls (#2443). The writer refuses any strategy whose purpose is not
    `capital_candidate`, so the table is empty until one is registered and has passed the evidence gates. No proximity is
    computed for any current strategy.
-5. **Bounded storage.** `strategy_pretrigger_state` (sql/532) holds the LATEST state per
+5. **Bounded storage.** `strategy_pretrigger_state` (sql/533) holds the LATEST state per
    `(strategy_version, instrument_id, cadence)`, upserted in place; an older bar never overwrites a newer one.
    Routine negatives are never appended. Fired signals stay durable in `strategy_signals`.
 6. **Operator view.** `read_pretrigger_summary` returns aggregate counts per cadence and state plus the next evaluation

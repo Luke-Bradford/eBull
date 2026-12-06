@@ -4,7 +4,7 @@ Run:
     PYTHONPATH=. uv run python scripts/measure_2465_pretrigger_budget.py [--rows 20000]
 
 Creates a transaction-local temp table with the same columns and PK as
-``strategy_pretrigger_state`` (sql/532, minus the instruments FK), fills it with
+``strategy_pretrigger_state`` (sql/533, minus the instruments FK), fills it with
 representative rows (three conjuncts, the shape a capital candidate would write),
 reports bytes per row (heap + PK index), and rolls back.  Nothing persists.
 """
