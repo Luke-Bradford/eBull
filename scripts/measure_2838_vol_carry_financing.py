@@ -48,10 +48,6 @@ def _calendar_nights(opened_at: datetime, closed_at: datetime) -> tuple[int, int
     return len(nights), len(nights) - weekend, weekend
 
 
-def stage_one_verdict(annualised_financing_rate: Decimal) -> str:
-    return "pass" if annualised_financing_rate <= FINANCING_BAR else "fail"
-
-
 def _reconciliation(position: FinancingPosition) -> str:
     return "matched" if position.total_external_fees == position.trade_fees else "mismatch"
 
@@ -97,25 +93,27 @@ def measure(positions: list[FinancingPosition]) -> dict[str, object]:
 
 
 _POSITIONS_SQL = """
-WITH opened AS (
-    SELECT i.symbol, te.position_id, te.executed_at AS opened_at,
-           te.raw_payload->>'initialAmountInDollars' AS initial_investment,
-           te.raw_payload->>'totalFees' AS total_fees,
-           te.raw_payload->>'totalExternalFees' AS total_external_fees
-    FROM trade_events te
-    JOIN instruments i ON i.instrument_id = te.instrument_id
-    WHERE te.event_kind = 'open' AND i.symbol = ANY(%s)
+WITH final_positions AS (
+    SELECT DISTINCT ON (position_id)
+           bpc.position_id, bpc.instrument_id, bpc.initial_amount_in_dollars,
+           bpc.open_date_time, bpc.total_fees,
+           bpc.raw_payload->>'totalExternalFees' AS total_external_fees
+    FROM broker_positions_closed bpc
+    ORDER BY position_id, closed_detected_at DESC
 ), closed AS (
     SELECT position_id, MAX(executed_at) AS closed_at, SUM(fees_usd) AS trade_fees
     FROM trade_events
     WHERE event_kind = 'close'
     GROUP BY position_id
 )
-SELECT opened.symbol, opened.position_id, opened.initial_investment, opened.opened_at,
-       closed.closed_at, opened.total_fees, opened.total_external_fees, closed.trade_fees
-FROM opened
+SELECT i.symbol, final_positions.position_id, final_positions.initial_amount_in_dollars,
+       final_positions.open_date_time, closed.closed_at, final_positions.total_fees,
+       final_positions.total_external_fees, closed.trade_fees
+FROM final_positions
+JOIN instruments i ON i.instrument_id = final_positions.instrument_id
 JOIN closed USING (position_id)
-ORDER BY opened.symbol, opened.position_id
+WHERE i.symbol = ANY(%s)
+ORDER BY i.symbol, final_positions.position_id
 """
 
 
