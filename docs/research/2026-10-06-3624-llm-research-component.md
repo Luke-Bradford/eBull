@@ -38,6 +38,13 @@ with a dependency test that fails if one does; the A/B is separate evidence of e
 or, if v1.5 is still read by any consumer when slice 1 merges, in a standalone removal PR. The memo keeps
 bear/base/bull for display (`llm-research.md` §What our LLM component should produce, item 3).
 
+**Landed (2026-12-06).** `app/services/scoring.py` no longer selects `theses.base_value` / `bear_value` or accepts any
+price target: the value family is P/E and FCF yield only (`_value_score`), and `THESIS_FAMILIES` is `{confidence}`.
+`tests/test_3624_no_absolute_targets_in_scoring.py` fails if a target field reappears in the scorer's signature or in
+any of its SQL or string constants. Not changed here, because they are not scoring inputs: the portfolio EXIT rule
+(`portfolio.py`, `current_price >= base_value`) and the entry-timing take-profit (`entry_timing.py`) still read
+`base_value`; they need their own validation or removal before slice 3 output may touch them.
+
 ## 2. The model-cutoff window
 
 Valid evaluation of LLM output is forward-only after the pinned model's **training data** cutoff
