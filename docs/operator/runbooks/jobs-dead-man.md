@@ -19,6 +19,13 @@ Each pass also runs `scripts/operator_alert_watch.py`, unless `job_runs` was unr
 
 Its de-duplication state is `~/.cache/ebull/operator_alert_watch_status.json`. A notice is recorded only once it is delivered (ntfy 2xx, or the macOS notification when push is off), and events are read back 1 h. Kill drill events and slots are read back to 2026-10-12 and their keys never expire, so a notice missed during an outage is sent late, never twice. Preview with `uv run python -m scripts.operator_alert_watch --dry-run --status-file /tmp/oaw.json`. A failure of the watch is logged to the dead-man log and never changes the dead-man's own verdict.
 
+## Needs-attention push (same LaunchAgent pass, #1515)
+After the refusal-surface watch, `scripts/process_attention_watch.py` reads the same snapshot the admin Processes page renders and pushes (ntfy priority 4 plus a macOS banner) when a row's verdict is **attention**. `self_healing`, `current`, `working`, `paused` and `stale_manual` never push.
+- **Debounce:** a row must read attention for 15 min (`--min-age-s`, three passes) before it is notified; one batched notice per pass; repeated every 6 h (`--renotify-s`) while still attention. A row that leaves attention is forgotten, and its next episode debounces again.
+- A `partial` snapshot (an adapter failed) forgets nothing; an unreadable snapshot skips the pass. A notice is recorded only once delivered, so an undelivered one is retried next pass.
+- State: `~/.cache/ebull/process_attention_watch_status.json`. A failure of this pass is logged to the dead-man log and never changes the dead-man's verdict.
+- Preview: `uv run python -m scripts.process_attention_watch --dry-run --status-file /tmp/paw.json` (run it twice, 15 min apart, or pass `--min-age-s 0`).
+
 ## Push channel
 `app/system/push_channel.py` publishes to one ntfy topic ([publish API](https://docs.ntfy.sh/publish/)). On the public `ntfy.sh` server the topic name is the only thing that grants read access: use a long random one and never commit it. Optional: `EBULL_NTFY_SERVER` (self-hosted server), `EBULL_NTFY_TOKEN` (bearer token for a protected topic).
 

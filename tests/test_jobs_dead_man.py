@@ -16,6 +16,7 @@ from scripts.jobs_dead_man import State, load_state, save_state, settle, step
 _NOW = 1_000_000.0
 # Captured at import, before the autouse stub below replaces it per test.
 _REAL_RUN_ALERT_WATCH = jobs_dead_man.run_alert_watch
+_REAL_RUN_ATTENTION_WATCH = jobs_dead_man.run_attention_watch
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +24,7 @@ def _no_alert_watch(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """``main`` runs the refusal-surface watch, which reads the real DB; stub it."""
     calls: list[str] = []
     monkeypatch.setattr(jobs_dead_man, "run_alert_watch", lambda: calls.append("watch"))
+    monkeypatch.setattr(jobs_dead_man, "run_attention_watch", lambda: None)
     return calls
 
 
@@ -202,3 +204,28 @@ def test_a_failing_alert_watch_is_contained(
     monkeypatch.setattr(operator_alert_watch, "run", _boom)
     _REAL_RUN_ALERT_WATCH()
     assert "operator alert watch failed: RuntimeError('schema drift')" in capsys.readouterr().err
+
+
+def test_main_runs_attention_watch_only_when_job_runs_readable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(jobs_dead_man, "run_attention_watch", lambda: calls.append("attention"))
+    monkeypatch.setattr(jobs_dead_man, "read_last_start", lambda: (jobs_dead_man.time.time(), None))
+    jobs_dead_man.main(["--status-file", str(tmp_path / "a.json")])
+    assert calls == ["attention"]
+    monkeypatch.setattr(jobs_dead_man, "read_last_start", lambda: (None, "db: OperationalError"))
+    monkeypatch.setattr(jobs_dead_man, "local_notify", lambda *_a: True)
+    jobs_dead_man.main(["--status-file", str(tmp_path / "b.json")])
+    assert calls == ["attention"]
+
+
+def test_a_failing_attention_watch_is_contained(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts import process_attention_watch
+
+    def _boom(**_kw: object) -> int:
+        raise RuntimeError("schema drift")
+
+    monkeypatch.setattr(process_attention_watch, "run", _boom)
+    _REAL_RUN_ATTENTION_WATCH()
+    assert "process attention watch failed: RuntimeError('schema drift')" in capsys.readouterr().err
