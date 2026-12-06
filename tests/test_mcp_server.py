@@ -18,6 +18,7 @@ from app.mcp_server import (
     _thesis,
     create_mcp_server,
 )
+from tests.fixtures.ebull_test_db import test_database_url
 
 
 def test_lists_only_v1_read_tools() -> None:
@@ -39,18 +40,16 @@ def test_lists_only_v1_read_tools() -> None:
 
 
 def test_read_connection_is_repeatable_read_and_read_only(
-    ebull_test_conn: psycopg.Connection[tuple],
+    ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The production reader opens a consistent transaction that rejects writes."""
     assert not ebull_test_conn.closed
+    monkeypatch.setattr(mcp_server.settings, "database_url", test_database_url())
     with mcp_server._read_connection() as conn:
         assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
             with conn.transaction():
-                conn.execute(
-                    """INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable)
-                       VALUES (20602, 'READONLY', 'Read only test plc', TRUE)"""
-                )
+                conn.execute("INSERT INTO instruments DEFAULT VALUES")
 
 
 def test_each_read_tool_returns_test_database_data(
