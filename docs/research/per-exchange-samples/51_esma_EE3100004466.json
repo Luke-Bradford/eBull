@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":58,
+    "params":{
+      "q":"isin:EE3100004466 AND mic:XTAL",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"EE3100004466",
+        "mic":"XTAL",
+        "upcoming_rca":"EE",
+        "valid_from_date":"2023-11-21T00:00:00Z",
+        "gnr_full_name":"Tallink Grupp",
+        "gnr_cfi_code":"ESVUFR"}]
+  }}

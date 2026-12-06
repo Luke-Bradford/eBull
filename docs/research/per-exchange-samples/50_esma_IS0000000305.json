@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":109,
+    "params":{
+      "q":"mic:XICE AND gnr_cfi_code:ES*",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":79,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"IS0000000305",
+        "mic":"XICE",
+        "upcoming_rca":"IS",
+        "valid_from_date":"2026-11-03T00:00:00Z",
+        "gnr_full_name":"Hampi?jan hf.",
+        "gnr_cfi_code":"ESVUFR"}]
+  }}

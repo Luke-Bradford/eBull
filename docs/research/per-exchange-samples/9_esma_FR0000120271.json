@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":275,
+    "params":{
+      "q":"isin:FR0000120271 AND mic:XPAR",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"FR0000120271",
+        "mic":"XPAR",
+        "upcoming_rca":"FR",
+        "valid_from_date":"2025-11-18T00:00:00Z",
+        "gnr_full_name":"TOTALENERGIES",
+        "gnr_cfi_code":"ESVUFN"}]
+  }}
