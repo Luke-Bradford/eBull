@@ -1,7 +1,5 @@
 """Regression checks for the Asia-equities filings-source research (#511)."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 
