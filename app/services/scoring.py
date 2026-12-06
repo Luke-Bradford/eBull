@@ -38,7 +38,7 @@ from app.services.instrument_analytics import (
     compute_peer_grades,
 )
 from app.services.sector_classification import resolve_sector_spdr
-from app.services.thesis_subject_identity import QUARANTINE_REASON, is_thesis_usable
+from app.services.thesis_subject_identity import is_thesis_usable
 from app.services.xbrl_derived_stats import (
     MarketCapResolution,
     resolve_market_cap_basis,
@@ -90,6 +90,12 @@ _SHARE_COUNT_SQL = """
 # ADR/ADS basis suppression (sql/237: price-bearing ratios NULLed for Rule
 # 3b-4 fingerprinted instruments, whose ordinary-shares × per-ADS-price
 # inputs v1.4 had un-masked as garbage).
+# #3624 changed the v1.5 value family in place (no thesis bear/base target, no
+# analyst target; P/E and FCF yield only). It was not bumped: v1.5-balanced is
+# the version the registered #1822 ablation and #2842/#3592 ranking-pot trials
+# are pinned to, and a bump would orphan them. Stored rows before the change
+# took the thesis path on only a minority of names and say so in their
+# explanation; the programme replaces v1.5 in #3609 step 2.
 _TA_MOMENTUM_PREFIXES: tuple[str, ...] = ("v1.1", "v1.2", "v1.3", "v1.4", "v1.5")
 _RISK_PENALTY_PREFIXES: tuple[str, ...] = ("v1.2", "v1.3", "v1.4", "v1.5")
 _CALMAR_REWARD_PREFIXES: tuple[str, ...] = ("v1.3", "v1.4", "v1.5")
@@ -399,10 +405,8 @@ FamilyUsability = Literal["usable", "missing", "stale", "quarantined"]
 
 #: The families a thesis can feed. When the thesis was quarantined (#2436) and such a
 #: family had no other input, its default fill is explained by the rejection, not absence.
-#: ⚠ Simplification: the rejected row is dropped before scoring, so whether it carried
-#: per-share targets is not known here. A rejected thesis WITHOUT targets would not have fed
-#: value either, yet value with no fundamentals still reads ``quarantined`` in that case.
-THESIS_FAMILIES: frozenset[str] = frozenset({"value", "confidence"})
+#: #3624: value is not one of them any more; no thesis price target reaches it.
+THESIS_FAMILIES: frozenset[str] = frozenset({"confidence"})
 Maturity = Literal["untested", "under_test", "inconclusive", "failed", "passed_backtest", "passed_forward", "retired"]
 Purpose = Literal["return_signal", "risk_avoid_signal", "eligibility_constraint", "context"]
 
@@ -728,30 +732,26 @@ def _quality_score(
 
 
 def _value_score(
-    base_value: float | None,
-    bear_value: float | None,
     current_price: float | None,
     *,
     pe_ratio: float | None = None,
     fcf_yield: float | None = None,
-    price_target_mean: float | None = None,
     thesis_stance: str | None = None,
 ) -> tuple[float, list[str]]:
     """
-    Thesis valuation upside as the primary value proxy.
+    Fundamentals-derived value score: P/E attractiveness and FCF yield,
+    equally weighted (0.35 each) and re-normalised across the available
+    components.
 
-    Primary path (thesis-based): when base_value is available.
-      upside_to_base  = (base_value - current_price) / current_price
-      downside_to_bear = (current_price - bear_value) / current_price
-
-    Fallback path (fundamentals-derived): when base_value is None.
-      Blends up to three signals — P/E attractiveness (35%), FCF yield (35%),
-      and price-target upside (30%) — re-normalised across available components.
+    #3624 — no absolute price target enters this score. The thesis' bear/base/bull
+    per-share values (and any analyst target) are uninformative in absolute
+    terms (Bradshaw, Brown & Huang 2013; Levy 2024), so they stay in the
+    operator memo and never reach the value family.
 
     ``thesis_stance`` is the latest thesis' stance when one exists (None = no
-    thesis row). A thesis may legitimately decline per-share targets (e.g. an
-    ``avoid`` stance), so the fallback note must not report it as absent
-    (#2005).
+    thesis row). It only words the explanation note: a thesis may legitimately
+    decline per-share targets (e.g. an ``avoid`` stance) and the note must not
+    report that as absent (#2005).
 
     Returns (score, missing_components).
     """
@@ -760,34 +760,6 @@ def _value_score(
     if current_price is None or current_price <= 0:
         notes.append("current_price missing or zero")
 
-    if base_value is not None:
-        # ------------------------------------------------------------------
-        # Primary path: thesis-based
-        # ------------------------------------------------------------------
-        if bear_value is None:
-            notes.append("bear_value missing")
-
-        if current_price is None or current_price <= 0:
-            notes.append(NO_INPUT_NOTE)
-            return 0.5, notes  # neutral-by-absence
-
-        upside_to_base = (base_value - current_price) / current_price
-        upside_score = _clip(upside_to_base / 0.50)  # 50% upside => 1.0
-
-        if bear_value is not None:
-            downside_to_bear = (current_price - bear_value) / current_price
-            downside_penalty = _clip(downside_to_bear / 0.50)
-        else:
-            downside_penalty = 0.5  # unknown downside — assume moderate risk
-            notes.append("bear_value missing; assuming 0.5 downside penalty")
-
-        score = 0.75 * upside_score + 0.25 * (1.0 - downside_penalty)
-        return _clip(score), notes
-
-    # ----------------------------------------------------------------------
-    # Fallback path: fundamentals-derived (no thesis, or thesis without
-    # per-share targets)
-    # ----------------------------------------------------------------------
     fallback_note = (
         "fundamentals fallback (no thesis)"
         if thesis_stance is None
@@ -795,9 +767,6 @@ def _value_score(
         # targets — absence of targets is the fact, intent is not observable.
         else f"fundamentals fallback (thesis without targets, stance: {thesis_stance})"
     )
-    notes.append("base_value missing")
-    if bear_value is None:
-        notes.append("bear_value missing")
 
     if current_price is None or current_price <= 0:
         notes.append(NO_INPUT_NOTE)
@@ -812,11 +781,6 @@ def _value_score(
     if fcf_yield is not None:
         fy_score = _clip(fcf_yield / 0.08)
         components.append((fy_score, 0.35))
-
-    if price_target_mean is not None:
-        pt_upside = (price_target_mean - current_price) / current_price
-        pt_score = _clip(pt_upside / 0.50)
-        components.append((pt_score, 0.30))
 
     if not components:
         notes.append(fallback_note)
@@ -1402,7 +1366,7 @@ def _load_instrument_data(
         # Latest thesis (confidence + valuation bands + stance + created_at)
         cur.execute(
             """
-            SELECT confidence_score, base_value, bear_value, stance, created_at,
+            SELECT confidence_score, stance, created_at,
                    subject_identity_ok, thesis_id, model, prompt_version
             FROM theses
             WHERE instrument_id = %(id)s
@@ -1412,7 +1376,7 @@ def _load_instrument_data(
             {"id": instrument_id},
         )
         thesis_row: dict[str, Any] | None = cur.fetchone()
-        # #2436 — the value family reads base_value/bear_value and the stance;
+        # #2436 — the value family used to read base_value/bear_value and the stance;
         # a memo about a different company supplies all three. Drop the row
         # entirely rather than null the bands: the confidence and the stance
         # are that same memo's, and a half-kept thesis is a mixed record that
@@ -1760,7 +1724,7 @@ def _bulk_load_instrument_data(
         cur.execute(
             """
             SELECT DISTINCT ON (instrument_id)
-                   instrument_id, confidence_score, base_value, bear_value, stance, created_at,
+                   instrument_id, confidence_score, stance, created_at,
                    subject_identity_ok, thesis_id, model, prompt_version
             FROM theses
             WHERE instrument_id = ANY(%(ids)s::bigint[])
@@ -2101,24 +2065,11 @@ def _score_from_data(
     val_row = data.get("valuation_row")
 
     v_score, v_notes = _value_score(
-        base_value=_to_float(thesis_row["base_value"]) if thesis_row else None,
-        bear_value=_to_float(thesis_row["bear_value"]) if thesis_row else None,
         current_price=current_price,
         pe_ratio=_to_float(val_row["pe_ratio"]) if val_row else None,
         fcf_yield=_to_float(val_row["fcf_yield"]) if val_row else None,
-        # #539: analyst price targets sourced from FMP retired; the
-        # value-score branch falls back to thesis base/bear and
-        # multiples when this is None.
-        price_target_mean=None,
         thesis_stance=str(thesis_row["stance"]) if thesis_row and thesis_row["stance"] is not None else None,
     )
-    if data.get("thesis_quarantined"):
-        # #2436 — without this the explanation reads "value: base_value
-        # missing", which is true of the arithmetic and false about the world:
-        # a base_value exists, and we refused it. The fundamentals fallback
-        # that produced this score is a legitimate independent computation,
-        # but the operator has to be able to tell which path ran and why.
-        v_notes = [f"thesis {QUARANTINE_REASON}", *v_notes]
     if v_notes:
         explanation_parts.append("value: " + "; ".join(v_notes))
 
@@ -2172,15 +2123,8 @@ def _score_from_data(
         "confidence": c_notes,
     }
     # Families whose score on this row came from the thesis (a quarantined thesis is
-    # already None here). Value reads the thesis only on its primary path.
-    thesis_fed = frozenset(
-        name
-        for name, fed in (
-            ("value", thesis_row is not None and thesis_row["base_value"] is not None),
-            ("confidence", thesis_confidence is not None),
-        )
-        if fed
-    )
+    # already None here). #3624: value no longer reads the thesis at all.
+    thesis_fed = frozenset(name for name, fed in (("confidence", thesis_confidence is not None),) if fed)
 
     family = FamilyScores(
         quality=q_score,
