@@ -53,6 +53,7 @@ class TestQuoteDistribution:
         await distribution.expire_remote_subscriptions(now=_expired_at(hostile))
 
         remove_instruments.assert_awaited_once_with([123])
+
     def test_round_trips_a_tick_without_losing_decimal_precision(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
 
