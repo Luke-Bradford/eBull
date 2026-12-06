@@ -539,3 +539,115 @@ export interface FcfRow {
 export function buildFcf(periods: ReadonlyArray<JoinedPeriod>): FcfRow[] {
   return periods.map((p) => ({ period_end: p.period_end, fcf: fcfOf(p) }));
 }
+
+// ---------------------------------------------------------------------------
+// Summary strip (#2183)
+// ---------------------------------------------------------------------------
+
+export type SummaryKey =
+  | "revenue"
+  | "gross_margin"
+  | "operating_margin"
+  | "fcf"
+  | "roic"
+  | "net_debt";
+
+export interface SummaryTile {
+  readonly key: SummaryKey;
+  readonly label: string;
+  /** How `latest` is shown: money in the reported currency, or a percent
+   *  (already ×100, as `buildMargins` / ROIC×100 here). */
+  readonly unit: "money" | "pct";
+  readonly latest: number | null;
+  readonly latestPeriodEnd: string | null;
+  /** Change vs the period ~1 year earlier (found by date, not position, so
+   *  a gap gives null rather than a delta against the wrong period).
+   *  `pct`: relative % change; `pp`: percentage points; `abs`: money. */
+  readonly delta: number | null;
+  readonly deltaKind: "pct" | "pp" | "abs";
+  /** True when a higher value is the good direction (net debt: lower). */
+  readonly higherIsBetter: boolean;
+  /** Last `SUMMARY_SPARK_POINTS` non-null values, oldest → newest. */
+  readonly series: number[];
+  /** Periods with a value / periods on file — sparse data reads as missing. */
+  readonly covered: number;
+  readonly total: number;
+  /** Id of the page band that holds this metric's detail charts. */
+  readonly band: "profitability" | "cash" | "capital";
+}
+
+const SUMMARY_SPARK_POINTS = 8;
+
+function pctOrNull(v: number | null): number | null {
+  return v === null ? null : v * 100;
+}
+
+/**
+ * Six headline figures for the drill page's summary strip. Every series is
+ * derived with the same helpers the detail charts use, so a tile can never
+ * disagree with the chart it links to.
+ */
+export function buildSummary(
+  periods: ReadonlyArray<JoinedPeriod>,
+): SummaryTile[] {
+  const margins = buildMargins(periods);
+  const roic = buildRoic(periods);
+  const netDebt = buildNetDebt(periods);
+  const total = periods.length;
+
+  function tile(
+    key: SummaryKey,
+    label: string,
+    unit: SummaryTile["unit"],
+    deltaKind: SummaryTile["deltaKind"],
+    band: SummaryTile["band"],
+    values: ReadonlyArray<number | null>,
+    higherIsBetter = true,
+  ): SummaryTile {
+    let latestIdx = -1;
+    for (let i = values.length - 1; i >= 0; i--) {
+      if (values[i] !== null) {
+        latestIdx = i;
+        break;
+      }
+    }
+    const latest = latestIdx >= 0 ? (values[latestIdx] as number) : null;
+    let delta: number | null = null;
+    if (latestIdx >= 0) {
+      const curEnd = periods[latestIdx].period_end;
+      for (let j = latestIdx - 1; j >= 0; j--) {
+        if (!isYearApart(curEnd, periods[j].period_end)) continue;
+        const prior = values[j];
+        if (prior === null) break;
+        const cur = values[latestIdx] as number;
+        if (deltaKind === "pct") delta = prior > 0 ? yoyPct(cur, prior) : null;
+        else delta = cur - prior;
+        break;
+      }
+    }
+    const present = values.filter((v): v is number => v !== null);
+    return {
+      key,
+      label,
+      unit,
+      latest,
+      latestPeriodEnd: latestIdx >= 0 ? periods[latestIdx].period_end : null,
+      delta,
+      deltaKind,
+      higherIsBetter,
+      series: present.slice(-SUMMARY_SPARK_POINTS),
+      covered: present.length,
+      total,
+      band,
+    };
+  }
+
+  return [
+    tile("revenue", "Revenue", "money", "pct", "profitability", periods.map((p) => p.revenue)),
+    tile("gross_margin", "Gross margin", "pct", "pp", "profitability", margins.map((m) => m.gross_pct)),
+    tile("operating_margin", "Operating margin", "pct", "pp", "profitability", margins.map((m) => m.operating_pct)),
+    tile("fcf", "Free cash flow", "money", "pct", "cash", periods.map(fcfOf)),
+    tile("roic", "ROIC", "pct", "pp", "capital", roic.map((r) => pctOrNull(r.roic))),
+    tile("net_debt", "Net debt", "money", "abs", "capital", netDebt.map((n) => n.net_debt), false),
+  ];
+}
