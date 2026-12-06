@@ -149,8 +149,12 @@ def test_fred_macro_dataset_specs_cover_the_declared_alternative_data_inputs() -
 
     assert set(REFERENCE_DATASETS).issuperset(expected)
     for dataset_key, (series_key, unit) in expected.items():
-        parsed = REFERENCE_DATASETS[dataset_key].parser(f"observation_date,{series_key}\n2026-01-02,1.5\n".encode())
+        value = "2" if unit == "count" else "1.5"
+        parsed = REFERENCE_DATASETS[dataset_key].parser(f"observation_date,{series_key}\n2026-01-02,{value}\n".encode())
         assert [(item.series_key, item.unit) for item in parsed.observations] == [(series_key, unit)]
+
+    with pytest.raises(ReferenceDataSourceError, match="expected whole count"):
+        REFERENCE_DATASETS["fred_initial_claims"].parser(b"observation_date,ICSA\n2026-01-02,1.5\n")
 
 
 def test_group_refresh_attempts_every_dataset_before_raising(monkeypatch: pytest.MonkeyPatch) -> None:
