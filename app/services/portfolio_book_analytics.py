@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from math import sqrt
 from typing import Literal
 
 _ZERO = Decimal("0")
@@ -58,7 +57,7 @@ def exposure_summary(holdings: list[tuple[str | None, Decimal]]) -> ExposureSumm
 
 
 def risk_summary(returns: list[Decimal], benchmark_returns: list[Decimal] | None = None) -> RiskSummary:
-    """Annualised volatility and Sharpe plus peak-to-trough drawdown from daily returns."""
+    """Annualised volatility and excess-free Sharpe plus peak-to-trough drawdown."""
     n = len(returns)
     index = peak = Decimal("1")
     drawdown = _ZERO
@@ -66,15 +65,9 @@ def risk_summary(returns: list[Decimal], benchmark_returns: list[Decimal] | None
         index *= Decimal("1") + value
         peak = max(peak, index)
         drawdown = min(drawdown, index / peak - Decimal("1"))
-    if n < _MIN_OBSERVATIONS:
-        return RiskSummary("insufficient_history", n, None, None, drawdown if n else None, None)
     mean = sum(returns, _ZERO) / n
-    variance = sum(((value - mean) ** 2 for value in returns), _ZERO) / (n - 1)
-    daily_vol = Decimal(str(sqrt(float(variance))))
-    vol = daily_vol * Decimal(str(sqrt(float(_ANNUAL_DAYS))))
-    sharpe = mean / daily_vol * Decimal(str(sqrt(float(_ANNUAL_DAYS)))) if daily_vol else None
     beta: Decimal | None = None
-    if benchmark_returns is not None and len(benchmark_returns) == n:
+    if benchmark_returns is not None and len(benchmark_returns) == n and n >= 2:
         benchmark_mean = sum(benchmark_returns, _ZERO) / n
         benchmark_variance = sum(((value - benchmark_mean) ** 2 for value in benchmark_returns), _ZERO) / (n - 1)
         if benchmark_variance:
@@ -86,4 +79,11 @@ def risk_summary(returns: list[Decimal], benchmark_returns: list[Decimal] | None
                 _ZERO,
             ) / (n - 1)
             beta = covariance / benchmark_variance
+    if n < _MIN_OBSERVATIONS:
+        return RiskSummary("insufficient_history", n, None, beta, drawdown if n else None, None)
+    variance = sum(((value - mean) ** 2 for value in returns), _ZERO) / (n - 1)
+    daily_vol = variance.sqrt()
+    annual_scale = _ANNUAL_DAYS.sqrt()
+    vol = daily_vol * annual_scale
+    sharpe = mean / daily_vol * annual_scale if daily_vol else None
     return RiskSummary("ok", n, vol, beta, drawdown, sharpe)

@@ -354,6 +354,7 @@ function BookAnalytics({ exposure, risk }: {
   exposure: PortfolioExposureResponse | null;
   risk: PortfolioRiskMetricsResponse | null;
 }) {
+  const riskLabel = risk === null ? "Loading" : risk.status === "insufficient_history" ? "Insufficient history" : null;
   return <section aria-label="Book analytics" className="rounded border border-slate-200 p-3 dark:border-slate-800">
     <h2 className="text-sm font-semibold">Book analytics</h2>
     <div className="mt-2 grid gap-3 md:grid-cols-2">
@@ -363,8 +364,8 @@ function BookAnalytics({ exposure, risk }: {
       </div>
       <div><div className="text-xs text-slate-500">Aggregate risk</div>
         <div className="grid grid-cols-2 gap-1 text-sm">
-          <span>Beta: {risk?.beta ?? "Unavailable"}</span><span>Volatility: {risk?.volatility ? formatPct(Number(risk.volatility)) : "Unavailable"}</span>
-          <span>Max drawdown: {risk?.max_drawdown ? formatPct(Number(risk.max_drawdown)) : "Unavailable"}</span><span>Sharpe: {risk?.sharpe ?? "Unavailable"}</span>
+          <span>Beta: {risk?.beta ? formatNumber(Number(risk.beta), 2) : riskLabel ?? "Unavailable"}</span><span>Volatility: {risk?.volatility ? formatPct(Number(risk.volatility)) : riskLabel ?? "Unavailable"}</span>
+          <span>Max drawdown: {risk?.max_drawdown ? formatPct(Number(risk.max_drawdown)) : riskLabel ?? "Unavailable"}</span><span>Sharpe (excess-free): {risk?.sharpe ? formatNumber(Number(risk.sharpe), 2) : riskLabel ?? "Unavailable"}</span>
         </div>
       </div>
     </div>

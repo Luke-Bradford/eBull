@@ -1386,7 +1386,7 @@ def _cover_and_performance(
     return cover, performance
 
 
-def _gics_sectors(
+def gics_sectors(
     conn: psycopg.Connection[Any],
     instrument_ids: list[int],
 ) -> dict[int, str]:

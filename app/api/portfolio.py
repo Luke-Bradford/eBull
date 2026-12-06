@@ -50,7 +50,7 @@ from app.services.portfolio_value_history import (
     position_equity,
     reconstruct_units_at_day,
 )
-from app.services.reporting import _gics_sectors
+from app.services.reporting import gics_sectors
 from app.services.runtime_config import get_runtime_config
 from app.services.valuation import HoldingValuation, compute_portfolio_valuation
 
@@ -364,7 +364,7 @@ def get_portfolio_exposure(
     """Current marked holdings grouped by canonical GICS sector."""
     valuation = compute_portfolio_valuation(conn)
     ids = [holding.instrument_id for holding in valuation.holdings]
-    gics = _gics_sectors(conn, ids)
+    gics = gics_sectors(conn, ids)
     result = exposure_summary(
         [
             (gics.get(holding.instrument_id) or holding.sector_name, Decimal(str(holding.market_value)))
@@ -411,16 +411,21 @@ def get_portfolio_risk_metrics(
         )
         for previous, current in zip(values, values[1:], strict=False)
     ]
+    portfolio_returns = [
+        Decimal(str(current["total_value"])) / Decimal(str(previous["total_value"])) - Decimal("1")
+        for previous, current in zip(values, values[1:], strict=False)
+    ]
     aligned = [
         (now / before - Decimal("1"), benchmark_now / benchmark_before - Decimal("1"))
         for before, now, benchmark_before, benchmark_now in pairs
         if benchmark_before is not None and benchmark_now is not None
     ]
-    result = risk_summary([item[0] for item in aligned], [item[1] for item in aligned])
+    result = risk_summary(portfolio_returns)
+    beta = risk_summary([item[0] for item in aligned], [item[1] for item in aligned]).beta
     return PortfolioRiskMetricsResponse(
         status=result.status,
         observations=result.observations,
-        beta=result.beta,
+        beta=beta,
         volatility=result.volatility,
         max_drawdown=result.max_drawdown,
         sharpe=result.sharpe,
