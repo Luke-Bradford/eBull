@@ -48,7 +48,11 @@ def test_read_connection_is_repeatable_read_and_read_only(
     with mcp_server._read_connection() as conn:
         assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
         assert conn.execute("SELECT 1").fetchone() == (1,)
-        instrument_id = conn.execute("SELECT COALESCE(MAX(instrument_id), 0) + 1 FROM instruments").fetchone()[0]
+        instrument_id_row = conn.execute(
+            "SELECT COALESCE(MAX(instrument_id), 0) + 1 FROM instruments"
+        ).fetchone()
+        assert instrument_id_row is not None
+        instrument_id = instrument_id_row[0]
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
             with conn.transaction():
                 conn.execute(
