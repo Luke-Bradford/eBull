@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-
 _RESEARCH_PATH = Path("docs/research/2026-12-06-511-asia-equities-filings-strategy.md")
 
 _MARKETS = {
