@@ -445,11 +445,11 @@ class TestStalenessV2Predicates:
     @pytest.mark.parametrize(
         ("close_now", "close_at_mint", "expected"),
         [
-            (70.0, 100.0, True),  # -30% exact boundary fires (>=)
-            (70.1, 100.0, False),  # -29.9% does not
-            (130.0, 100.0, True),  # symmetric: +30% melt-up fires
-            (129.9, 100.0, False),
-            (60.0, 100.0, True),
+            (55.0, 100.0, True),  # -45% exact boundary fires (>=)
+            (55.1, 100.0, False),  # -44.9% does not
+            (145.0, 100.0, True),  # symmetric: +45% melt-up fires
+            (144.9, 100.0, False),
+            (40.0, 100.0, True),
         ],
     )
     def test_price_move_fired(self, close_now: float, close_at_mint: float, expected: bool) -> None:
@@ -542,12 +542,12 @@ class TestFindStaleInstrumentsV2Rules:
             return find_stale_instruments(conn, tier=1)
 
     def test_price_move_fires_on_fresh_thesis(self) -> None:
-        result = self._run(self._rows(close_now=65.0, close_at_mint=100.0))
+        result = self._run(self._rows(close_now=50.0, close_at_mint=100.0))
         assert [r.reason for r in result] == ["price_move"]
 
     def test_stale_close_is_not_evaluated(self) -> None:
-        # 40% move but the latest close is 12d old → no price trigger.
-        result = self._run(self._rows(close_now=60.0, close_at_mint=100.0, close_age_days=12))
+        # 50% move but the latest close is 12d old → no price trigger.
+        result = self._run(self._rows(close_now=50.0, close_at_mint=100.0, close_age_days=12))
         assert result == []
 
     def test_band_exit_fires_when_move_below_threshold(self) -> None:
@@ -559,7 +559,7 @@ class TestFindStaleInstrumentsV2Rules:
         assert result == []
 
     def test_price_move_wins_over_band_exit(self) -> None:
-        result = self._run(self._rows(bear=90.0, bull=120.0, close_now=140.0, close_at_mint=100.0))
+        result = self._run(self._rows(bear=90.0, bull=120.0, close_now=150.0, close_at_mint=100.0))
         assert [r.reason for r in result] == ["price_move"]
 
     def test_news_spike_fires_without_prices(self) -> None:
@@ -567,15 +567,15 @@ class TestFindStaleInstrumentsV2Rules:
         assert [r.reason for r in result] == ["news_spike"]
 
     def test_break_fired_wins_over_price_move(self) -> None:
-        result = self._run(self._rows(break_fired=True, close_now=60.0, close_at_mint=100.0))
+        result = self._run(self._rows(break_fired=True, close_now=50.0, close_at_mint=100.0))
         assert [r.reason for r in result] == ["break_fired"]
 
     def test_filing_event_wins_over_price_move(self) -> None:
-        result = self._run(self._rows(event_at=_NOW, event_form="10-K", close_now=60.0, close_at_mint=100.0))
+        result = self._run(self._rows(event_at=_NOW, event_form="10-K", close_now=50.0, close_at_mint=100.0))
         assert [r.reason for r in result] == ["event_new_10k"]
 
     def test_price_move_wins_over_cadence(self) -> None:
-        result = self._run(self._rows(created_days_ago=30, close_now=60.0, close_at_mint=100.0))
+        result = self._run(self._rows(created_days_ago=30, close_now=50.0, close_at_mint=100.0))
         assert [r.reason for r in result] == ["price_move"]
 
 
@@ -1693,7 +1693,7 @@ class TestPriceMovePctGuard:
     def test_fired_pct_matches_detail_math(self) -> None:
         from app.services.thesis import _price_move_pct
 
-        assert _price_move_pct(65.0, 100.0) == pytest.approx(-0.35)
+        assert _price_move_pct(50.0, 100.0) == pytest.approx(-0.50)
         assert _price_move_pct(105.0, 100.0) is None  # +5% under threshold
 
 
