@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 MATRIX = Path("docs/per-exchange-capability-matrix.md")
-RESEARCH = Path("docs/research/2026-12-05-521-commodity-capability-matrix.md")
 FIXTURES = Path("docs/research/per-exchange-samples")
 COMMODITY_CAPABILITIES = (
     "filings",
@@ -28,11 +28,15 @@ def test_commodity_rows_are_complete_and_have_source_samples() -> None:
 
     assert "| Capability | `2` Commodity | `40` CME |" in commodity
     assert "_pending #521_" not in commodity
+    assert "| corporate_events | `[]` (unverified:" in commodity
+    assert "| business_summary | `[]` (unverified:" in commodity
     for capability in COMMODITY_CAPABILITIES:
         assert f"| {capability} |" in commodity
 
-    assert (FIXTURES / "2_lme_CA.json").is_file()
-    assert (FIXTURES / "40_cme_CL.json").is_file()
-    research = RESEARCH.read_text()
-    assert "| Capability | `2` Commodity | `40` CME |" in research
-    assert "_pending #521_" not in research
+    lme_capture = json.loads((FIXTURES / "2_lme_CA.json").read_text())
+    cme_capture = json.loads((FIXTURES / "40_cme_CL.json").read_text())
+    for capture, provider in ((lme_capture, "lme"), (cme_capture, "cme")):
+        assert capture["provider"] == provider
+        assert capture["capture_status"] == "unavailable"
+        assert capture["reason"]
+        assert capture["source_url"].startswith("https://")

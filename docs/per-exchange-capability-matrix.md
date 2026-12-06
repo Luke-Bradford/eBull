@@ -697,16 +697,16 @@ Source candidates: CME Group reference data (futures spec), LME (metals).
 | ratings | `[]` (no issuer credit or quality rating applies to a contract) | `[]` (no issuer credit or quality rating applies to a contract) |
 | esg | `[]` (no contract-level ESG score or controversy feed) | `[]` (no contract-level ESG score or controversy feed) |
 | ownership | `[]` (CFTC COT is a separate positioning dataset, not equity beneficial ownership) | `[]` (CFTC COT is a separate positioning dataset, not equity beneficial ownership) |
-| corporate_events | `["lme"]` (prompt-date and settlement-calendar changes are the contract lifecycle events; source is the LME contract specification) | `["cme"]` (listed-contract expiry and first-notice/last-trade dates are the contract lifecycle events; source is CME product-calendar reference data) |
-| business_summary | `["lme"]` (LME contract specification supplies the contract description, size, prompt dates and trading symbol) | `["cme"]` (CME contract specification supplies the product description, symbol, unit and listing terms) |
+| corporate_events | `[]` (unverified: no terms-compatible, documented LME response or exchange-wide identifier cross-walk was captured for prompt-date and settlement lifecycle) | `[]` (unverified: CME's public product page was found, but no documented, terms-compatible calendar response was captured for first-notice or last-trade dates) |
+| business_summary | `[]` (unverified: no terms-compatible, documented LME response or exchange-wide identifier cross-walk was captured for contract terms) | `[]` (unverified: CME's public product page was found, but no documented, terms-compatible reference-data response was captured for product terms) |
 | officers | `[]` (a contract has no officers or directors) | `[]` (a contract has no officers or directors) |
 
-Source contracts and samples:
+Source assessment:
 
-- `lme` (free public web reference data; no login): LME Copper's [contract specification](https://www.lme.com/en/metals/non-ferrous/lme-copper/contract-specifications) is keyed by the LME trading symbol (`CA`) and supplies contract terms and prompt-date settlement. The captured source payload is [`2_lme_CA.json`](research/per-exchange-samples/2_lme_CA.json). This supports only LME-metal instruments represented by exchange `2`; it is not a universal cross-walk for every commodity symbol.
-- `cme` (free public web reference data; no login): CME Group's [Crude Oil contract specification](https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.contractSpecs.html) and [product calendar](https://www.cmegroup.com/CmeWS/mvc/ProductCalendar/Future/425) are keyed by the CME product code (`CL`). They provide product terms and listed-contract lifecycle dates. The captured source payload is [`40_cme_CL.json`](research/per-exchange-samples/40_cme_CL.json). CME reference data does not provide issuer-style capabilities.
+- `lme`: the public [LME Copper contract specification](https://www.lme.com/en/metals/non-ferrous/lme-copper/contract-specifications) was evaluated. It is metal-specific and keyed by LME's `CA` trading symbol; no documented, terms-compatible structured response was captured. [`2_lme_CA.json`](research/per-exchange-samples/2_lme_CA.json) records that unavailable capture rather than claiming it is provider data.
+- `cme`: the public [CME Crude Oil contract specification](https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.contractSpecs.html) was evaluated. The previously considered `CmeWS` product-calendar path is undocumented and is not selected as an integration path. [`40_cme_CL.json`](research/per-exchange-samples/40_cme_CL.json) records that unavailable capture rather than claiming it is provider data.
 
-Neither source is an issuer-disclosure provider. The non-empty cells deliberately describe contract metadata and lifecycle only; price, quote and candle ingestion remains eToro's responsibility under the settled market-data source rule.
+Neither source is an issuer-disclosure provider. All cells remain empty until an implementation proposal establishes a documented, terms-compatible source and provider-native identifier cross-walk; price, quote and candle ingestion remains eToro's responsibility under the settled market-data source rule.
 
 ## FX — investigation ticket #522
 

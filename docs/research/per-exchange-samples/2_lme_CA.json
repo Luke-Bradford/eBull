@@ -1,8 +1,6 @@
 {
-  "@context": "https://schema.org",
-  "@type": "Product",
-  "name": "LME Copper",
-  "identifier": "CA",
-  "url": "https://www.lme.com/en/metals/non-ferrous/lme-copper/contract-specifications",
-  "description": "LME Copper contract specification reference-data capture."
+  "provider": "lme",
+  "capture_status": "unavailable",
+  "source_url": "https://www.lme.com/en/metals/non-ferrous/lme-copper/contract-specifications",
+  "reason": "The public contract-specification page was identified, but no documented, terms-compatible structured response was captured. The CA identifier is metal-specific and has no recorded exchange-wide cross-walk for exchange_id 2."
 }
