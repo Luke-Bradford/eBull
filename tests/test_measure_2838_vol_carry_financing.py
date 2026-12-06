@@ -12,6 +12,7 @@ def _position(
     initial_investment: Decimal = Decimal("1000"),
     total_external_fees: Decimal = Decimal("1.50"),
     external_fee_missing: bool = False,
+    trade_fee_missing: bool = False,
 ) -> FinancingPosition:
     return FinancingPosition(
         symbol=symbol,
@@ -23,6 +24,7 @@ def _position(
         total_external_fees=total_external_fees,
         trade_fees=Decimal("0"),
         external_fee_missing=external_fee_missing,
+        trade_fee_missing=trade_fee_missing,
     )
 
 
@@ -53,6 +55,7 @@ def test_measure_reports_calendar_nights_and_refuses_external_fee_as_financing()
         "total_fees": "0",
         "total_external_fees": "0.72",
         "external_fee_missing": False,
+        "trade_fee_missing": False,
         "trade_fees": "0",
         "external_fee_reconciliation": "mismatch",
         "reason": "totalFees combines financing with dividends; no fee line items were retained",
@@ -65,3 +68,11 @@ def test_measure_counts_missing_external_fee() -> None:
     assert result["missing_external_fee_count"] == 1
     products = cast(list[dict[str, object]], result["products"])
     assert products[0]["external_fee_missing"] is True
+
+
+def test_measure_marks_reconciliation_unknown_when_trade_fee_is_missing() -> None:
+    result = measure([_position(trade_fee_missing=True)])
+
+    products = cast(list[dict[str, object]], result["products"])
+    assert products[0]["trade_fee_missing"] is True
+    assert products[0]["external_fee_reconciliation"] == "unknown"

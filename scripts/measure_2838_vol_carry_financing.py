@@ -37,6 +37,7 @@ class FinancingPosition:
     total_external_fees: Decimal
     trade_fees: Decimal
     external_fee_missing: bool
+    trade_fee_missing: bool
 
 
 def _calendar_nights(opened_at: datetime, closed_at: datetime) -> tuple[int, int, int]:
@@ -49,6 +50,8 @@ def _calendar_nights(opened_at: datetime, closed_at: datetime) -> tuple[int, int
 
 
 def _reconciliation(position: FinancingPosition) -> str:
+    if position.external_fee_missing or position.trade_fee_missing:
+        return "unknown"
     return "matched" if position.total_external_fees == position.trade_fees else "mismatch"
 
 
@@ -86,6 +89,7 @@ def measure(positions: list[FinancingPosition]) -> dict[str, object]:
                 "total_external_fees": str(position.total_external_fees),
                 "trade_fees": str(position.trade_fees),
                 "external_fee_missing": position.external_fee_missing,
+                "trade_fee_missing": position.trade_fee_missing,
                 "external_fee_reconciliation": _reconciliation(position),
                 "reason": _NO_LINE_ITEMS_REASON,
             }
@@ -93,6 +97,7 @@ def measure(positions: list[FinancingPosition]) -> dict[str, object]:
     return {
         "verdict": "inconclusive",
         "missing_external_fee_count": sum(position.external_fee_missing for position in positions),
+        "missing_trade_fee_count": sum(position.trade_fee_missing for position in positions),
         "products": products,
     }
 
@@ -107,14 +112,16 @@ WITH final_positions AS (
     FROM broker_positions_closed bpc
     ORDER BY position_id, closed_detected_at DESC
 ), closed AS (
-    SELECT position_id, MAX(executed_at) AS closed_at, COALESCE(SUM(fees_usd), 0) AS trade_fees
+    SELECT position_id, MAX(executed_at) AS closed_at, COALESCE(SUM(fees_usd), 0) AS trade_fees,
+           COUNT(fees_usd) = 0 AS trade_fee_missing
     FROM trade_events
     WHERE event_kind = 'close'
     GROUP BY position_id
 )
 SELECT i.symbol, final_positions.position_id, final_positions.initial_amount_in_dollars,
        final_positions.open_date_time, closed.closed_at, final_positions.total_fees,
-       final_positions.total_external_fees, closed.trade_fees, final_positions.external_fee_missing
+       final_positions.total_external_fees, closed.trade_fees, final_positions.external_fee_missing,
+       closed.trade_fee_missing
 FROM final_positions
 JOIN instruments i ON i.instrument_id = final_positions.instrument_id
 JOIN closed USING (position_id)
@@ -143,6 +150,7 @@ def load_positions() -> list[FinancingPosition]:
             total_external_fees=_decimal(row[6], "totalExternalFees"),
             trade_fees=_decimal(row[7], "fees"),
             external_fee_missing=bool(row[8]),
+            trade_fee_missing=bool(row[9]),
         )
         for row in rows
     ]

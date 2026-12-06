@@ -1,11 +1,11 @@
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 from psycopg.types.json import Jsonb
 
-from scripts.measure_2838_vol_carry_financing import _POSITIONS_SQL
+from scripts.measure_2838_vol_carry_financing import _POSITIONS_SQL, FinancingPosition, measure
 
 
 def _copy_closed_position(conn: psycopg.Connection[Any], *, position_id: int, detected_at: datetime) -> None:
@@ -102,7 +102,26 @@ def test_positions_query_uses_one_final_closed_snapshot_per_position(
 
     rows = conn.execute(_POSITIONS_SQL, (["SVXY", "SVOL"],)).fetchall()
 
-    assert [(row[0], row[1], row[5], row[6], row[7], row[8]) for row in rows] == [
-        ("SVOL", 102, Decimal("0"), "0", Decimal("0"), True),
-        ("SVXY", 101, Decimal("2"), "2.00", Decimal("0"), False),
+    assert [(row[0], row[1], row[5], row[6], row[7], row[8], row[9]) for row in rows] == [
+        ("SVOL", 102, Decimal("0"), "0", Decimal("0"), True, True),
+        ("SVXY", 101, Decimal("2"), "2.00", Decimal("0"), False, True),
     ]
+    result = measure(
+        [
+            FinancingPosition(
+                symbol=row[0],
+                position_id=row[1],
+                initial_investment=row[2],
+                opened_at=row[3],
+                closed_at=row[4],
+                total_fees=row[5],
+                total_external_fees=Decimal(row[6]),
+                trade_fees=row[7],
+                external_fee_missing=row[8],
+                trade_fee_missing=row[9],
+            )
+            for row in rows
+        ]
+    )
+    products = cast(list[dict[str, object]], result["products"])
+    assert products[0]["external_fee_reconciliation"] == "unknown"
