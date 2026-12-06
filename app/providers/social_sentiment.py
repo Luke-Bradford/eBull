@@ -11,6 +11,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 
 class SocialSentimentAccessDenied(Exception):
@@ -19,6 +20,10 @@ class SocialSentimentAccessDenied(Exception):
     Distinct from a transient error: every instrument would fail the same way, so the
     refresh aborts instead of burning the rate budget on each one.
     """
+
+
+class SocialSentimentError(Exception):
+    """The source answered with something that is not the documented payload (e.g. an HTML 200)."""
 
 
 @dataclass(frozen=True)
@@ -30,7 +35,7 @@ class SocialSentimentDay:
     twitter_mentions: int
     positive_mentions: int
     negative_mentions: int
-    raw: dict[str, int]  # the aggregated numbers, for audit; counts only
+    raw: dict[str, Any]  # the source's unmodified bucket rows for this day plus our totals; aggregates only
 
     @property
     def mention_count(self) -> int:

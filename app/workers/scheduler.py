@@ -5482,7 +5482,9 @@ def daily_social_sentiment_refresh() -> None:
         provider = FinnhubSocialProvider(api_key=settings.finnhub_api_key)
         to_date = datetime.now(UTC).date()
         from_date = to_date - timedelta(days=_SOCIAL_SENTIMENT_LOOKBACK_DAYS)
-        with connect_job() as conn:
+        # autocommit so each per-instrument ``conn.transaction()`` is a real commit, not a savepoint inside
+        # an implicit transaction, and no connection sits idle-in-transaction during the HTTP calls.
+        with connect_job(autocommit=True) as conn:
             symbols = select_tier12_instruments(conn)
             if not symbols:
                 logger.info("daily_social_sentiment_refresh: no covered Tier 1/2 instruments in scope")

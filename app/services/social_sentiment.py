@@ -35,6 +35,10 @@ class SocialSentimentRefreshSummary:
     rows_upserted: int
 
 
+class SocialSentimentAllFailed(RuntimeError):
+    """Every instrument in the run failed, so the run is a failure, not an empty success."""
+
+
 def pct_split(mentions: int, positive: int, negative: int) -> tuple[float | None, float | None, float | None]:
     """(bullish, bearish, neutral) as 0-100 percentages, or all None with no mentions.
 
@@ -122,7 +126,8 @@ def refresh_social_sentiment(
 
     One instrument's error is logged and skipped. ``SocialSentimentAccessDenied`` is not caught:
     every instrument would fail the same way, so it ends the run. ``pause_s`` spaces requests
-    to stay inside the provider's rate limit.
+    to stay inside the provider's rate limit. Raises ``SocialSentimentAllFailed`` when every instrument
+    failed. ``conn`` must be autocommit so each instrument's ``conn.transaction()`` commits on its own.
     """
     skipped = 0
     upserted = 0
@@ -140,4 +145,7 @@ def refresh_social_sentiment(
         except Exception:
             logger.warning("Social sentiment refresh: failed for symbol=%s, skipping", symbol, exc_info=True)
             skipped += 1
+    if instrument_symbols and skipped == len(instrument_symbols):
+        # Persistent 429s or a changed payload: an outage must not be recorded as a success.
+        raise SocialSentimentAllFailed(f"all {skipped} instruments failed")
     return SocialSentimentRefreshSummary(len(instrument_symbols), skipped, upserted)

@@ -12,7 +12,7 @@ from app.config import settings
 from app.jobs.runtime import _INVOKERS, VALID_JOB_NAMES
 from app.jobs.sources import source_for
 from app.providers.implementations.finnhub_social import FinnhubSocialProvider
-from app.providers.social_sentiment import SocialSentimentAccessDenied, SocialSentimentDay
+from app.providers.social_sentiment import SocialSentimentAccessDenied, SocialSentimentDay, SocialSentimentError
 from app.services.social_sentiment import pct_split, volume_delta_7d
 from app.workers import scheduler
 from app.workers.scheduler import SCHEDULED_JOBS
@@ -52,7 +52,15 @@ def test_payload_is_aggregated_per_day_and_platform() -> None:
             twitter_mentions=20,
             positive_mentions=18,
             negative_mentions=11,
-            raw={"reddit_mentions": 20, "twitter_mentions": 20, "positive_mentions": 18, "negative_mentions": 11},
+            raw={
+                "totals": {
+                    "reddit_mentions": 20,
+                    "twitter_mentions": 20,
+                    "positive_mentions": 18,
+                    "negative_mentions": 11,
+                },
+                "buckets": {"reddit": PAYLOAD["reddit"][:2], "twitter": PAYLOAD["twitter"]},
+            },
         ),
         SocialSentimentDay(
             as_of_date=date(2026, 12, 2),
@@ -60,16 +68,37 @@ def test_payload_is_aggregated_per_day_and_platform() -> None:
             twitter_mentions=0,
             positive_mentions=0,
             negative_mentions=0,
-            raw={"reddit_mentions": 5, "twitter_mentions": 0, "positive_mentions": 0, "negative_mentions": 0},
+            raw={
+                "totals": {
+                    "reddit_mentions": 5,
+                    "twitter_mentions": 0,
+                    "positive_mentions": 0,
+                    "negative_mentions": 0,
+                },
+                "buckets": {"reddit": PAYLOAD["reddit"][2:], "twitter": []},
+            },
         ),
     ]
     assert days[0].mention_count == 40
 
 
-def test_raw_payload_holds_numbers_only() -> None:
+def test_raw_payload_keeps_source_rows_with_aggregates_only() -> None:
     provider = _provider(lambda r: httpx.Response(200, json=PAYLOAD))
     day = provider.get_daily("GME", date(2026, 12, 1), date(2026, 12, 2))[0]
-    assert all(isinstance(v, int) for v in day.raw.values())
+    rows = [r for platform in day.raw["buckets"].values() for r in platform]
+    assert rows == [*PAYLOAD["reddit"][:2], *PAYLOAD["twitter"]]
+    # Finnhub rows carry a timestamp and numbers; no text field reaches storage.
+    assert all(
+        isinstance(v, (int, float, str)) and (k == "atTime" or not isinstance(v, str))
+        for r in rows
+        for k, v in r.items()
+    )
+
+
+@pytest.mark.parametrize("response", [httpx.Response(200, text="<html>oops</html>"), httpx.Response(200, json=[1])])
+def test_unexpected_200_body_raises_provider_error(response: httpx.Response) -> None:
+    with pytest.raises(SocialSentimentError):
+        _provider(lambda r: response).get_daily("GME", date(2026, 12, 1), date(2026, 12, 2))
 
 
 def test_days_outside_window_and_malformed_rows_are_dropped() -> None:

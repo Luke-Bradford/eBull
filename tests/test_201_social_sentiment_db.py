@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 from app.providers.social_sentiment import SocialSentimentAccessDenied, SocialSentimentDay, SocialSentimentProvider
-from app.services.social_sentiment import refresh_social_sentiment, upsert_day
+from app.services.social_sentiment import SocialSentimentAllFailed, refresh_social_sentiment, upsert_day
 
 D0 = date(2026, 12, 6)
 
@@ -108,6 +108,16 @@ def test_refresh_isolates_instrument_errors(ebull_test_conn: psycopg.Connection[
     )
     assert (summary.instruments_attempted, summary.instruments_skipped, summary.rows_upserted) == (2, 1, 1)
     assert [r[0] for r in _rows(conn)] == [2]
+
+
+def test_all_instruments_failing_fails_the_run(ebull_test_conn: psycopg.Connection[Any]) -> None:
+    conn = ebull_test_conn
+    _instrument(conn, 1, "AAA")
+    provider = _Provider({"AAA": RuntimeError("boom")})
+    with pytest.raises(SocialSentimentAllFailed):
+        refresh_social_sentiment(
+            provider, conn, [("AAA", "1")], D0 - timedelta(days=7), D0, pause_s=0, sleep=lambda s: None
+        )
 
 
 def test_access_denied_aborts_the_run(ebull_test_conn: psycopg.Connection[Any]) -> None:

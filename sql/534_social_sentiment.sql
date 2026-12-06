@@ -1,4 +1,4 @@
--- 532_social_sentiment.sql
+-- 534_social_sentiment.sql
 --
 -- #201 -- daily aggregate social-sentiment per instrument and source (Finnhub first).
 -- Aggregate counts and percentages only: no post text, author or URL is ever stored.
@@ -23,8 +23,5 @@ CREATE TABLE IF NOT EXISTS social_sentiment (
     raw_payload_json JSONB        NOT NULL,
     fetched_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS social_sentiment_date_idx
-    ON social_sentiment (as_of_date DESC, volume_delta_7d DESC NULLS LAST);
 
 COMMIT;

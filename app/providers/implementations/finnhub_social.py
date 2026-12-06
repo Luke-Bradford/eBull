@@ -20,7 +20,12 @@ from typing import Any
 
 import httpx
 
-from app.providers.social_sentiment import SocialSentimentAccessDenied, SocialSentimentDay, SocialSentimentProvider
+from app.providers.social_sentiment import (
+    SocialSentimentAccessDenied,
+    SocialSentimentDay,
+    SocialSentimentError,
+    SocialSentimentProvider,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,14 +57,19 @@ class FinnhubSocialProvider(SocialSentimentProvider):
         if resp.status_code in (401, 403):
             raise SocialSentimentAccessDenied(f"Finnhub social-sentiment returned HTTP {resp.status_code}")
         resp.raise_for_status()
-        body = resp.json()
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise SocialSentimentError(f"Finnhub social-sentiment returned a non-JSON body for {symbol}") from exc
         if not isinstance(body, dict):
-            return []
+            raise SocialSentimentError(f"Finnhub social-sentiment returned an unexpected payload for {symbol}")
 
         # day -> counter name -> total
         totals: dict[date, dict[str, int]] = defaultdict(
             lambda: {"reddit_mentions": 0, "twitter_mentions": 0, "positive_mentions": 0, "negative_mentions": 0}
         )
+        # day -> platform -> the source's bucket rows as received (numeric aggregates only)
+        buckets: dict[date, dict[str, list[Any]]] = defaultdict(lambda: {p: [] for p in _PLATFORMS})
         for platform in _PLATFORMS:
             rows = body.get(platform)
             for row in rows if isinstance(rows, list) else []:
@@ -72,6 +82,7 @@ class FinnhubSocialProvider(SocialSentimentProvider):
                 mention = _int(row.get("mention"))
                 if mention is None or not from_date <= day <= to_date:
                     continue
+                buckets[day][platform].append(row)
                 bucket = totals[day]
                 bucket[f"{platform}_mentions"] += mention
                 bucket["positive_mentions"] += _int(row.get("positiveMention")) or 0
@@ -84,7 +95,7 @@ class FinnhubSocialProvider(SocialSentimentProvider):
                 twitter_mentions=t["twitter_mentions"],
                 positive_mentions=t["positive_mentions"],
                 negative_mentions=t["negative_mentions"],
-                raw=dict(t),
+                raw={"totals": dict(t), "buckets": buckets[day]},
             )
             for day, t in sorted(totals.items())
         ]
