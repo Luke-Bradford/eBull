@@ -25,9 +25,13 @@ TREND_LEVEL: Final = Decimal("0")
 THREE_MONTH_DIRECTION_NEUTRAL: Final = Decimal("0")
 GROWTH_COMPOSITE_COMPONENTS: Final = Decimal("3")
 _REQUIRED_DATASETS: Final = {
-    "fred_dgs3mo": "DGS3MO", "fred_dgs10": "DGS10", "fred_pmi": "NAPM",
-    "fred_initial_claims": "ICSA", "fred_cpi": "CPIAUCSL",
-    "fred_breakeven_inflation": "T10YIE", "fred_vix": "VIXCLS",
+    "fred_dgs3mo": "DGS3MO",
+    "fred_dgs10": "DGS10",
+    "fred_pmi": "NAPM",
+    "fred_initial_claims": "ICSA",
+    "fred_cpi": "CPIAUCSL",
+    "fred_breakeven_inflation": "T10YIE",
+    "fred_vix": "VIXCLS",
 }
 
 
@@ -104,8 +108,10 @@ def record_current_macro_regime(
     if any(not values[key] for key in _REQUIRED_DATASETS):
         return None
     as_of = min(series[-1][0] for series in values.values())
+
     def latest(series: list[tuple[date, Decimal]], cutoff: date) -> Decimal | None:
         return next((value for when, value in reversed(series) if when <= cutoff), None)
+
     pmi = latest(values["fred_pmi"], as_of)
     claims = latest(values["fred_initial_claims"], as_of)
     short = latest(values["fred_dgs3mo"], as_of)
@@ -129,19 +135,24 @@ def record_current_macro_regime(
     prior_slope = z_score(value=slopes[-4], trailing_values=slopes[:-3])
     if prior_pmi is None or prior_claims is None or prior_slope is None:
         return None
-    prior_level = growth_composite(
-        pmi_z_score=prior_pmi, claims_z_score=prior_claims, yield_curve_z_score=prior_slope
-    )
+    prior_level = growth_composite(pmi_z_score=prior_pmi, claims_z_score=prior_claims, yield_curve_z_score=prior_slope)
     three_month_change = level - prior_level
     regime = classify_macro_regime(level=level, three_month_change=three_month_change)
     if regime is None:
         return None
     with conn.cursor() as cursor:
-        cursor.execute("""INSERT INTO macro_regime_daily (as_of_date, regime, rule_set_version, source_snapshot_ids)
+        cursor.execute(
+            """INSERT INTO macro_regime_daily (as_of_date, regime, rule_set_version, source_snapshot_ids)
             VALUES (%(as_of_date)s, %(regime)s, %(rule_set_version)s, %(source_snapshot_ids)s)
             ON CONFLICT (as_of_date) DO UPDATE SET regime=EXCLUDED.regime, rule_set_version=EXCLUDED.rule_set_version,
-            source_snapshot_ids=EXCLUDED.source_snapshot_ids""", {"as_of_date": as_of, "regime": regime.value,
-            "rule_set_version": RULE_SET_VERSION, "source_snapshot_ids": dict(snapshot_ids)})
+            source_snapshot_ids=EXCLUDED.source_snapshot_ids""",
+            {
+                "as_of_date": as_of,
+                "regime": regime.value,
+                "rule_set_version": RULE_SET_VERSION,
+                "source_snapshot_ids": dict(snapshot_ids),
+            },
+        )
     return regime
 
 
