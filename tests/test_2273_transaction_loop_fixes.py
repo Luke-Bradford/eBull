@@ -193,3 +193,25 @@ def test_backfill_cusip_coverage_commits_each_sweep_pass(monkeypatch: pytest.Mon
     # Pass 2 starts only after pass 1 committed, and pass 3 after pass 2.
     assert commits_before_pass[1] > commits_before_pass[0]
     assert commits_before_pass[2] > commits_before_pass[1]
+
+
+def test_daily_research_refresh_still_refreshes_ch_filings_when_seed_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_tracked_job(monkeypatch)
+    stub_settings = MagicMock()
+    stub_settings.companies_house_api_key = "key"
+    stub_settings.enable_filings_fetch_dedupe = True
+    monkeypatch.setattr(scheduler, "settings", stub_settings)
+    monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
+    monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
+    monkeypatch.setattr(ch_seed, "seed_company_numbers", MagicMock(side_effect=RuntimeError("db down")))
+    providers: list[str] = []
+
+    def _refresh(**kwargs: Any) -> MagicMock:
+        providers.append(kwargs["provider_name"])
+        return _summary()
+
+    monkeypatch.setattr(scheduler, "refresh_filings", _refresh)
+
+    scheduler.daily_research_refresh()
+
+    assert providers == ["companies_house"]

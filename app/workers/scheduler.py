@@ -5277,7 +5277,11 @@ def daily_research_refresh() -> None:
                 # unmatched names are logged, never guessed.
                 from app.services.companies_house_seed import seed_company_numbers
 
-                seed_company_numbers(conn, ch)
+                try:
+                    seed_company_numbers(conn, ch)
+                except Exception:
+                    # A seed failure must not block the filings refresh for already-seeded instruments.
+                    logger.warning("CH seed failed; continuing to filings refresh", exc_info=True)
                 ch_summary: FilingsRefreshSummary = refresh_filings(
                     provider=ch,
                     provider_name="companies_house",

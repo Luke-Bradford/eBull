@@ -28,15 +28,17 @@ IDENTIFIER_TYPE = "company_number"
 
 _ACTIVE_STATUS = "active"
 # Legal-form words that eToro and CH spell differently ("Ltd" / "Limited",
-# "PLC" / "Public Limited Company"); dropped from both sides before comparing.
+# "PLC" / "Public Limited Company"); trailing ones are dropped from both sides before comparing.
 _LEGAL_SUFFIXES = frozenset({"PLC", "LTD", "LIMITED", "LLP", "PUBLIC", "COMPANY", "CO"})
 _NON_ALNUM = re.compile(r"[^A-Z0-9 ]+")
 
 
 def normalise_company_name(name: str) -> str:
-    """Upper-case, ``&`` -> AND, drop dots (P.L.C. -> PLC), strip punctuation and legal-form words."""
+    """Upper-case, ``&`` -> AND, drop dots (P.L.C. -> PLC), strip punctuation and trailing legal-form words."""
     text = _NON_ALNUM.sub(" ", name.upper().replace(".", "").replace("&", " AND "))
-    tokens = [t for t in text.split() if t not in _LEGAL_SUFFIXES]
+    tokens = text.split()
+    while tokens and tokens[-1] in _LEGAL_SUFFIXES:
+        tokens.pop()
     return " ".join(tokens)
 
 
@@ -62,6 +64,7 @@ class SeedSummary:
     candidates: int
     seeded: int
     unmatched: int
+    already_mapped: int
     errors: int
 
 
@@ -86,7 +89,7 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
         {"provider": PROVIDER, "id_type": IDENTIFIER_TYPE},
     ).fetchall()
 
-    seeded = unmatched = errors = 0
+    seeded = unmatched = already_mapped = errors = 0
     for instrument_id, symbol, company_name in rows:
         try:
             number = pick_company_match(company_name, provider.search_companies(company_name))
@@ -98,22 +101,36 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
             logger.info("CH seed: no unambiguous Companies House match for %s (%s)", symbol, company_name)
             unmatched += 1
             continue
-        cur = conn.execute(
-            """
-            INSERT INTO external_identifiers (
-                instrument_id, provider, identifier_type, identifier_value, is_primary, last_verified_at
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO external_identifiers (
+                    instrument_id, provider, identifier_type, identifier_value, is_primary, last_verified_at
+                )
+                VALUES (%(iid)s, %(provider)s, %(id_type)s, %(value)s, TRUE, NOW())
+                ON CONFLICT DO NOTHING
+                """,
+                {"iid": instrument_id, "provider": PROVIDER, "id_type": IDENTIFIER_TYPE, "value": number},
             )
-            VALUES (%(iid)s, %(provider)s, %(id_type)s, %(value)s, TRUE, NOW())
-            ON CONFLICT (provider, identifier_type, identifier_value) DO NOTHING
-            """,
-            {"iid": instrument_id, "provider": PROVIDER, "id_type": IDENTIFIER_TYPE, "value": number},
-        )
+        except Exception:
+            logger.warning("CH seed: write failed for %s (%s)", symbol, number, exc_info=True)
+            errors += 1
+            continue
         if cur.rowcount:
             seeded += 1
         else:
             # Number already belongs to another instrument (e.g. dual lines); not guessed over.
             logger.info("CH seed: company_number %s for %s already mapped to another instrument", number, symbol)
-            unmatched += 1
+            already_mapped += 1
 
-    logger.info("CH seed: candidates=%d seeded=%d unmatched=%d errors=%d", len(rows), seeded, unmatched, errors)
-    return SeedSummary(candidates=len(rows), seeded=seeded, unmatched=unmatched, errors=errors)
+    logger.info(
+        "CH seed: candidates=%d seeded=%d unmatched=%d already_mapped=%d errors=%d",
+        len(rows),
+        seeded,
+        unmatched,
+        already_mapped,
+        errors,
+    )
+    return SeedSummary(
+        candidates=len(rows), seeded=seeded, unmatched=unmatched, already_mapped=already_mapped, errors=errors
+    )

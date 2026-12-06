@@ -76,3 +76,37 @@ def test_seed_writes_matches_and_skips_unmatched() -> None:
     summary = seed_company_numbers(conn, provider)  # type: ignore[arg-type]
     assert conn.inserted == [(1, "00102498")]
     assert (summary.candidates, summary.seeded, summary.unmatched, summary.errors) == (3, 1, 1, 1)
+
+
+def test_normalise_only_strips_trailing_legal_words() -> None:
+    assert normalise_company_name("Public Storage Co") == "PUBLIC STORAGE"
+    assert normalise_company_name("Storage") != normalise_company_name("Public Storage Co")
+    assert normalise_company_name("Foo Public Limited Company") == "FOO"
+
+
+class _WriteFailConn(_FakeConn):
+    def __init__(self, rows: list[tuple[int, str, str]], *, rowcount: int = 1, fail_on: int | None = None) -> None:
+        super().__init__(rows)
+        self._rowcount = rowcount
+        self._fail_on = fail_on
+
+    def execute(self, sql: str, params: dict[str, object]) -> _FakeCursor:
+        if sql.lstrip().startswith("SELECT"):
+            return _FakeCursor(self._rows)
+        if params["iid"] == self._fail_on:
+            raise RuntimeError("unique violation")
+        return _FakeCursor(rowcount=self._rowcount)
+
+
+def test_seed_counts_write_error_and_keeps_going() -> None:
+    conn = _WriteFailConn([(1, "BP.L", "BP plc"), (2, "FOO.L", "Foo plc")], fail_on=1)
+    provider = _FakeProvider({"BP plc": [_hit("1", "BP PLC")], "Foo plc": [_hit("2", "FOO PLC")]})
+    summary = seed_company_numbers(conn, provider)  # type: ignore[arg-type]
+    assert (summary.seeded, summary.errors) == (1, 1)
+
+
+def test_seed_counts_already_mapped_separately_from_unmatched() -> None:
+    conn = _WriteFailConn([(1, "BP.L", "BP plc")], rowcount=0)
+    provider = _FakeProvider({"BP plc": [_hit("1", "BP PLC")]})
+    summary = seed_company_numbers(conn, provider)  # type: ignore[arg-type]
+    assert (summary.seeded, summary.unmatched, summary.already_mapped) == (0, 0, 1)
