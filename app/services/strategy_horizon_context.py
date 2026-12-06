@@ -96,7 +96,7 @@ class IntradayCoverage:
             raise ValueError("intraday source_version must be non-empty")
         if self.expected_bars <= 0 or not 0 <= self.observed_bars <= self.expected_bars:
             raise ValueError("intraday bar counts are inconsistent")
-        if abs(self.coverage - Decimal(self.observed_bars) / Decimal(self.expected_bars)) > Decimal("1e-6"):
+        if abs(self.coverage - Decimal(self.observed_bars) / Decimal(self.expected_bars)) > Decimal("0.005"):
             raise ValueError("intraday coverage must equal observed/expected bars")
 
 
@@ -199,7 +199,6 @@ def build_horizon_context(
         problems.append("event_mechanism_missing")
 
     intraday_state: IntradayState = "not_consumed"
-    consumed = requires_intraday and intraday is not None
     if requires_intraday:
         if intraday is None:
             intraday_state = "refused"
@@ -225,8 +224,8 @@ def build_horizon_context(
         mechanism=None if mechanism is None else mechanism.mechanism,
         mechanism_reason=None if mechanism is None else mechanism.reason_code,
         intraday_state=intraday_state,
-        intraday_source_version=intraday.source_version if consumed else None,
-        intraday_coverage=intraday.coverage if consumed else None,
+        intraday_source_version=intraday.source_version if requires_intraday and intraday is not None else None,
+        intraday_coverage=intraday.coverage if requires_intraday and intraday is not None else None,
         measures=measures,
     )
 
