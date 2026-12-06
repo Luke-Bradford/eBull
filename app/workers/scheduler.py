@@ -5333,24 +5333,23 @@ def daily_research_refresh() -> None:
                             [*seed_summary.seeded_instrument_ids, *find_instruments_needing_filing_backfill(conn)]
                         )
                     )
-                    if backfill_ids:
+                    # One call per instrument so the done marker follows a per-item
+                    # success: a skipped (provider error) company is retried tomorrow.
+                    for backfill_id in backfill_ids:
                         ch_summary: FilingsRefreshSummary = refresh_filings(
                             provider=ch,
                             provider_name="companies_house",
                             identifier_type="company_number",
                             conn=conn,
-                            instrument_ids=backfill_ids,
+                            instrument_ids=[backfill_id],
                             start_date=None,
                             end_date=None,
                         )
                         total_rows += ch_summary.filings_upserted
-                        mark_filing_backfill_done(conn, backfill_ids)
-                        logger.info(
-                            "CH REST history backfill: attempted=%d upserted=%d skipped=%d",
-                            ch_summary.instruments_attempted,
-                            ch_summary.filings_upserted,
-                            ch_summary.instruments_skipped,
-                        )
+                        if ch_summary.instruments_attempted and not ch_summary.instruments_skipped:
+                            mark_filing_backfill_done(conn, [backfill_id])
+                    if backfill_ids:
+                        logger.info("CH REST history backfill: instruments=%d", len(backfill_ids))
 
         tracker.row_count = total_rows
 

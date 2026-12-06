@@ -18,7 +18,7 @@ import httpx
 import psycopg
 
 from app.providers.implementations.companies_house import _normalise_filings
-from app.services.companies_house_seed import clear_filing_backfill_markers
+from app.services.companies_house_seed import reset_stream_cursor_after_gap
 from app.services.filings import _upsert_filing
 from app.services.watermarks import get_watermark, set_watermark
 
@@ -170,7 +170,6 @@ def consume_filing_stream(
                     events_rejected += 1
                     logger.warning("Companies House stream: skipping an invalid event", exc_info=True)
                     continue
-                failures = 0
                 events_seen += 1
                 with conn.transaction():
                     instrument_rows = conn.execute(
@@ -209,7 +208,10 @@ def consume_filing_stream(
                 # Resume from the live edge. The dropped gap is closed by sending
                 # every company back through the (capped, daily) REST backfill.
                 logger.error("Companies House stream rejected timepoint %s (416); resuming from live", timepoint)
-                clear_filing_backfill_markers(conn)
+                try:
+                    reset_stream_cursor_after_gap(conn, WATERMARK_SOURCE, WATERMARK_KEY)
+                except psycopg.Error:
+                    logger.error("Companies House stream: could not record the cursor reset", exc_info=True)
                 timepoint = None
                 continue
             if status < 500 and status not in _RETRYABLE_STATUSES:

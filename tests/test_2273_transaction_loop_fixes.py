@@ -251,7 +251,7 @@ def test_daily_research_refresh_backfills_seeded_and_unbackfilled_companies_once
 
     scheduler.daily_research_refresh()
 
-    assert ids == [["1", "2", "3"]]
+    assert ids == [["1"], ["2"], ["3"]]
 
 
 def test_daily_research_refresh_survives_a_stream_failure_and_still_backfills(
@@ -284,3 +284,30 @@ def test_daily_research_refresh_survives_a_stream_failure_and_still_backfills(
     scheduler.daily_research_refresh()
 
     assert providers == ["companies_house"]
+
+
+def test_backfill_marks_done_only_instruments_that_were_not_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_tracked_job(monkeypatch)
+    stub_settings = MagicMock()
+    stub_settings.companies_house_api_key = "key"
+    stub_settings.companies_house_stream_api_key = None
+    stub_settings.enable_filings_fetch_dedupe = True
+    monkeypatch.setattr(scheduler, "settings", stub_settings)
+    monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
+    monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
+    monkeypatch.setattr(
+        ch_seed, "seed_company_numbers", MagicMock(return_value=MagicMock(seeded_instrument_ids=("1", "2")))
+    )
+    monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=[]))
+    marked = MagicMock()
+    monkeypatch.setattr(ch_seed, "mark_filing_backfill_done", marked)
+
+    def _refresh(**kwargs: Any) -> MagicMock:
+        skipped = 1 if kwargs["instrument_ids"] == ["2"] else 0
+        return MagicMock(instruments_attempted=1, filings_upserted=0, instruments_skipped=skipped)
+
+    monkeypatch.setattr(scheduler, "refresh_filings", _refresh)
+
+    scheduler.daily_research_refresh()
+
+    assert [c.args[1] for c in marked.call_args_list] == [["1"]]

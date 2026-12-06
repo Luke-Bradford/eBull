@@ -159,7 +159,7 @@ def test_stale_timepoint_416_resumes_from_live(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: stored)
 
     cleared: list[object] = []
-    monkeypatch.setattr(companies_house_stream, "clear_filing_backfill_markers", cleared.append)
+    monkeypatch.setattr(companies_house_stream, "reset_stream_cursor_after_gap", lambda c, *_a: cleared.append(c))
     conn = _conn()
 
     consume_filing_stream(conn, client)
@@ -277,3 +277,24 @@ def test_read_timeout_past_the_deadline_closes_cleanly(monkeypatch: pytest.Monke
     assert list(client.iter_events(None, past)) == []
     with pytest.raises(httpx.ReadTimeout):
         list(client.iter_events(None, companies_house_stream.time.monotonic() + 100))
+
+
+def test_failed_cursor_reset_still_resumes_from_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    import psycopg
+
+    from app.services.watermarks import Watermark
+
+    client = MagicMock()
+    client.iter_events.side_effect = [_status_error(416), iter([])]
+    stored = MagicMock(spec=Watermark)
+    stored.watermark = "old"
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: stored)
+
+    def _boom(*_a):
+        raise psycopg.OperationalError("db down")
+
+    monkeypatch.setattr(companies_house_stream, "reset_stream_cursor_after_gap", _boom)
+
+    consume_filing_stream(_conn(), client)
+
+    assert [c.args[0] for c in client.iter_events.call_args_list] == ["old", None]
