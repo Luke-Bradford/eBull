@@ -60,3 +60,16 @@ describe("StatusBar", () => {
     await screen.findByText("US OPEN");
   });
 });
+
+describe("StatusBar market error", () => {
+  it("shows MKT ERR when the calendar fetch fails", async () => {
+    const { fetchCalendarEvents } = await import("@/api/calendar");
+    vi.mocked(fetchCalendarEvents).mockRejectedValueOnce(new Error("x"));
+    render(
+      <TestConfigProvider value={{ data: config(false, false) }}>
+        <StatusBar />
+      </TestConfigProvider>,
+    );
+    expect(await screen.findByText("MKT ERR")).toBeInTheDocument();
+  });
+});

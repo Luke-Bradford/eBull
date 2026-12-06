@@ -41,7 +41,10 @@ export function StatusBar(): JSX.Element {
     return () => window.clearInterval(id);
   }, [refetchCalendar, refetchSystem]);
 
-  const market = marketStatusView(calendar.data);
+  const marketBase = marketStatusView(calendar.data);
+  // A failed calendar fetch reads differently from "still loading".
+  const market =
+    calendar.error && !calendar.data ? { label: "MKT ERR", tone: "unknown" as const } : marketBase;
   const sync = system.data ? lastSyncAt(system.data.layers) : null;
   const killState = config.data?.kill_switch.active ?? null;
 
