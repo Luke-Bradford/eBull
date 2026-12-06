@@ -130,7 +130,11 @@ if [ "$hook_mode" != "100755" ]; then
   exit 1
 fi
 
+# CI has no test database, so a dead port here makes test_db_available() False
+# and the run sees what CI sees. With a live local DB a test could pass here and
+# fail on GitHub, or error on a sibling worktree's template.
 echo "==> ci_lint_gate: fast-tier pytest (#3613)"
+export EBULL_TEST_DATABASE_URL="postgresql://postgres:x@127.0.0.1:1/ebull_test"
 uv run pytest -m "not db" -n "${PYTEST_WORKERS}" --tb=short -q
 
 echo "==> ci_lint_gate: all steps passed"
