@@ -15,12 +15,16 @@ import psycopg
 import pytest
 
 from app.services import fx
+from app.services.etoro_websocket import fetch_watched_instrument_ids
 from app.services.fx import FxRateNotFound
 from app.services.fx_live import (
     REQUIRED_FX_SYMBOLS,
     complete_via_usd,
     get_live_rate,
+    load_etoro_fx_pairs,
     missing_required_symbols,
+    missing_symbols,
+    required_fx_instruments,
 )
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
@@ -140,8 +144,6 @@ class TestDb:
         assert rates[("GBP", "USD")] == Decimal("1.25")  # direct quote is
 
     def test_missing_required_symbols_and_watched_ids(self, ebull_test_conn: psycopg.Connection[tuple]) -> None:
-        from app.services.etoro_websocket import fetch_watched_instrument_ids
-
         self._seed(ebull_test_conn, {"GBPUSD": ("1.24", "1.26", NOW), "AUDUSD": ("0.6", "0.7", NOW)})
         assert missing_required_symbols(ebull_test_conn) == sorted(set(REQUIRED_FX_SYMBOLS) - {"GBPUSD"})
         # Only the required FX pairs are subscribed, not every FX instrument.
@@ -173,3 +175,41 @@ class TestPreloadedPairs:
         assert get_live_rate(_NoDb(), "GBP", "USD", pairs=pairs) == Decimal("1.25")  # type: ignore[arg-type]
         with pytest.raises(FxRateNotFound):
             get_live_rate(_NoDb(), "GBP", "JPY", pairs=pairs)  # type: ignore[arg-type]
+
+
+class _CountingConn:
+    """Delegates to a real connection and counts ``execute`` calls."""
+
+    def __init__(self, conn: psycopg.Connection[tuple]) -> None:
+        self._conn = conn
+        self.queries = 0
+
+    def execute(self, *args: object, **kwargs: object) -> psycopg.Cursor[tuple]:
+        self.queries += 1
+        return self._conn.execute(*args, **kwargs)  # type: ignore[arg-type]
+
+
+class TestQueryCountPerRequest:
+    @pytest.mark.parametrize("n_positions", [1, 50])
+    def test_rates_loaded_once_regardless_of_position_count(
+        self, ebull_test_conn: psycopg.Connection[tuple], n_positions: int
+    ) -> None:
+        TestDb()._seed(ebull_test_conn, {"GBPUSD": ("1.24", "1.26", datetime.now(UTC))})
+        counting = _CountingConn(ebull_test_conn)
+        rates = fx.load_live_fx_rates(counting)  # type: ignore[arg-type]
+        pairs = load_etoro_fx_pairs(counting)  # type: ignore[arg-type]
+        loaded = counting.queries
+        for _ in range(n_positions):
+            fx.convert(Decimal(10), "GBP", "USD", rates)
+            get_live_rate(counting, "GBP", "USD", pairs=pairs)  # type: ignore[arg-type]
+        assert counting.queries == loaded  # per-position work adds no queries
+        assert loaded == 3  # live_fx_rates + eToro quotes (overlay) + eToro quotes (pairs)
+
+    def test_one_selector_feeds_subscription_and_warning(self, ebull_test_conn: psycopg.Connection[tuple]) -> None:
+        TestDb()._seed(ebull_test_conn, {"GBPUSD": ("1.24", "1.26", datetime.now(UTC))})
+        found = required_fx_instruments(ebull_test_conn)
+        # One selector read feeds both the subscription list and the missing-pair warning.
+        assert found == [(9100, "GBPUSD")]
+        assert fetch_watched_instrument_ids(ebull_test_conn, fx_instruments=found) == [9100]
+        assert fetch_watched_instrument_ids(ebull_test_conn) == [9100]
+        assert missing_symbols(found) == sorted(set(REQUIRED_FX_SYMBOLS) - {"GBPUSD"})

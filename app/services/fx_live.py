@@ -28,8 +28,9 @@ import psycopg
 
 from app.services.fx import FxRateNotFound, _pair_rate
 
-#: Pairs the display paths need subscribed (GBP/USD, EUR/USD, EUR/GBP). Others
-#: resolve as a cross through USD.
+#: Pairs the display paths need subscribed (GBP/USD, EUR/USD, EUR/GBP). EURGBP is
+#: listed although derivable from the other two, so the direct eToro quote is
+#: preferred over a cross. Other pairs resolve as a cross through USD.
 REQUIRED_FX_SYMBOLS: tuple[str, ...] = ("GBPUSD", "EURUSD", "EURGBP")
 
 #: A quote older than this is ignored (falls back to Frankfurter).  Covers a
@@ -133,14 +134,27 @@ def overlay_live_rates(
     return out
 
 
-def missing_required_symbols(conn: psycopg.Connection[Any]) -> list[str]:
-    """Required FX symbols that are not tradable eToro instruments (cannot be subscribed)."""
+def required_fx_instruments(conn: psycopg.Connection[Any]) -> list[tuple[int, str]]:
+    """``(instrument_id, symbol)`` of the required FX pairs that are tradable eToro instruments.
+
+    The one selector behind both the subscription list and the missing-pair warning.
+    """
     rows = conn.execute(
         """
-        SELECT i.symbol FROM instruments i
+        SELECT i.instrument_id, i.symbol FROM instruments i
         JOIN exchanges e ON e.exchange_id = i.exchange
         WHERE e.asset_class = 'fx' AND i.is_tradable AND i.symbol = ANY(%(symbols)s)
         """,
         {"symbols": list(REQUIRED_FX_SYMBOLS)},
     ).fetchall()
-    return sorted(set(REQUIRED_FX_SYMBOLS) - {r[0] for r in rows})
+    return [(int(r[0]), r[1]) for r in rows]
+
+
+def missing_symbols(found: list[tuple[int, str]]) -> list[str]:
+    """Required FX symbols absent from ``found`` (cannot be subscribed)."""
+    return sorted(set(REQUIRED_FX_SYMBOLS) - {symbol for _, symbol in found})
+
+
+def missing_required_symbols(conn: psycopg.Connection[Any]) -> list[str]:
+    """Required FX symbols that are not tradable eToro instruments (cannot be subscribed)."""
+    return missing_symbols(required_fx_instruments(conn))

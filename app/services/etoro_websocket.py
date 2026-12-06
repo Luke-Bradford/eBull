@@ -822,7 +822,11 @@ def upsert_quote(conn: psycopg.Connection[Any], update: QuoteUpdate) -> None:
 # ---------------------------------------------------------------------
 
 
-def fetch_watched_instrument_ids(conn: psycopg.Connection[Any]) -> list[int]:
+def fetch_watched_instrument_ids(
+    conn: psycopg.Connection[Any],
+    *,
+    fx_instruments: list[tuple[int, str]] | None = None,
+) -> list[int]:
     """Return the set of instrument IDs the WS subscriber should
     subscribe to: held positions ∪ watchlist.
 
@@ -837,9 +841,14 @@ def fetch_watched_instrument_ids(conn: psycopg.Connection[Any]) -> list[int]:
 
     Also the eToro FX pairs the live display conversion needs (#281,
     ``fx_live.REQUIRED_FX_SYMBOLS``); this selector feeds every
-    (re)connect, so they are re-subscribed after a drop.
+    (re)connect, so they are re-subscribed after a drop.  A caller that has
+    already read ``fx_live.required_fx_instruments`` passes it as
+    ``fx_instruments`` to skip the second read.
     """
-    from app.services.fx_live import REQUIRED_FX_SYMBOLS
+    from app.services.fx_live import required_fx_instruments
+
+    if fx_instruments is None:
+        fx_instruments = required_fx_instruments(conn)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -849,12 +858,10 @@ def fetch_watched_instrument_ids(conn: psycopg.Connection[Any]) -> list[int]:
                 UNION
                 SELECT instrument_id FROM watchlist
                 UNION
-                SELECT i.instrument_id FROM instruments i
-                JOIN exchanges e ON e.exchange_id = i.exchange
-                WHERE e.asset_class = 'fx' AND i.is_tradable AND i.symbol = ANY(%(fx_symbols)s)
+                SELECT unnest(%(fx_ids)s::bigint[])
             ) AS u
             """,
-            {"fx_symbols": list(REQUIRED_FX_SYMBOLS)},
+            {"fx_ids": [iid for iid, _ in fx_instruments]},
         )
         return [int(row[0]) for row in cur.fetchall() if row[0] is not None]
 
@@ -1007,10 +1014,11 @@ class EtoroWebSocketSubscriber:
         self._fx_missing_warned: list[str] = []
 
     def _default_watched_ids(self) -> list[int]:
-        from app.services.fx_live import missing_required_symbols
+        from app.services.fx_live import missing_symbols, required_fx_instruments
 
         with self._pool.connection() as conn:
-            missing = missing_required_symbols(conn)
+            fx_instruments = required_fx_instruments(conn)
+            missing = missing_symbols(fx_instruments)
             if missing != self._fx_missing_warned:
                 # Log when the missing set changes, not on every reconnect.
                 self._fx_missing_warned = missing
@@ -1018,7 +1026,7 @@ class EtoroWebSocketSubscriber:
                     # #281: a required FX pair that is not a tradable eToro instrument
                     # cannot be subscribed; display falls back to Frankfurter for it.
                     logger.warning("eToro FX pairs not subscribable (not in instruments): %s", ", ".join(missing))
-            return fetch_watched_instrument_ids(conn)
+            return fetch_watched_instrument_ids(conn, fx_instruments=fx_instruments)
 
     def _record_auth_outcome(self, *, success: bool, error_detail: str | None) -> None:
         """Write-through to credential health for both label rows.
