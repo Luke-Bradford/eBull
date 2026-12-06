@@ -61,23 +61,74 @@ Notes:
 
 ## UK — investigation ticket #516
 
-Venues: `7` LSE, `42` LSE_AIM, `43` LSE AIM Auction, `44` LSE Auction.
+Status: investigated 2026-12-05. Venues: `7` LSE, `42` LSE_AIM, `43` LSE AIM Auction, `44` LSE Auction.
+
+All four venues get the same provider list. `43` and `44` are auction-session venues for the same issuers as `42` and `7`; the issuer-level sources below do not depend on the trading session. Capability data is keyed by issuer, not by venue.
 
 | Capability | `7` LSE | `42` LSE_AIM | `43` LSE AIM Auction | `44` LSE Auction |
 |------------|---------|--------------|----------------------|------------------|
-| filings | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| fundamentals | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| dividends | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| insider | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| analyst | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| ratings | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| esg | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| ownership | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| corporate_events | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| business_summary | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
-| officers | _pending #516_ | _pending #516_ | _pending #516_ | _pending #516_ |
+| filings | `["companies_house", "fca_nsm"]` | `["companies_house", "fca_nsm"]` | `["companies_house", "fca_nsm"]` | `["companies_house", "fca_nsm"]` |
+| fundamentals | `[]` | `[]` | `[]` | `[]` |
+| dividends | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` |
+| insider | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` |
+| analyst | `[]` | `[]` | `[]` | `[]` |
+| ratings | `[]` | `[]` | `[]` | `[]` |
+| esg | `[]` | `[]` | `[]` | `[]` |
+| ownership | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` |
+| corporate_events | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` | `["fca_nsm"]` |
+| business_summary | `[]` | `[]` | `[]` | `[]` |
+| officers | `["companies_house"]` | `["companies_house"]` | `["companies_house"]` | `["companies_house"]` |
 
-Source candidates to evaluate: Companies House (free, full filings + officers + accounts), LSE RNS (free announcements). Working hypothesis: filings/officers via Companies House; dividends + corporate_events via LSE RNS; fundamentals via Companies House XBRL where coverage exists, otherwise empty (free regulated-source-only posture per #532).
+### Provider tags (proposed, new to the enum)
+
+- `companies_house` — Companies House REST API (statutory registry).
+- `fca_nsm` — FCA National Storage Mechanism. Every UK-listed issuer must file regulated announcements (the same text that RNS and the other approved news services distribute) here. This is the free, regulator-run copy.
+
+Neither tag exists in `CAPABILITY_PROVIDERS` yet; PR 3's enum reconciliation adds them. Nothing is ingested today, so `data_present` will report `false` for both until each is wired.
+
+### Sources
+
+| Source | URL pattern | Auth | Coverage depth | Refresh cadence | Mapping primitive |
+|--------|-------------|------|----------------|-----------------|-------------------|
+| Companies House filing history | `https://api.company-information.service.gov.uk/company/{number}/filing-history` | Free API key (HTTP Basic, key as username). Verified: no header gives HTTP 401 `Empty Authorization header`. | Full: every statutory filing, with category, date and a document link. | Filings appear within a day of acceptance. Poll per company daily. | Companies House company number (8 chars, e.g. `00048839`). |
+| Companies House officers | `https://api.company-information.service.gov.uk/company/{number}/officers` | Free API key | Full: current and resigned officers, roles, appointment dates. | Poll weekly. Changes are slow. | Company number. |
+| Companies House public page | `https://find-and-update.company-information.service.gov.uk/company/{number}` | None | HTML only (for people, not machines). | n/a | Company number. |
+| FCA NSM | `https://data.fca.org.uk/#/nsm/nationalstoragemechanism` (portal), `https://api.data.fca.org.uk/search?index=fca-nsm-searchdata` (JSON search behind it) | None for the portal. See "Not verified". | Headline plus linked document. Category is a free-text headline; amounts and dates sit in the document body. | Intraday: announcements are filed as released. | LEI or issuer name. No ISIN or company number key in the portal. |
+| LSE RNS | `https://www.londonstockexchange.com/news` | Free to read in a browser. No licensed machine feed found. | Headline plus document. | Intraday | Ticker (TIDM). |
+
+Rate limit for Companies House: 600 requests per 5 minutes per key. A universe of a few hundred UK issuers fits inside that on a daily poll.
+
+### Not verified
+
+- Authenticated Companies House payloads were not captured. No API key was available to this run, so `filing-history` and `officers` response shapes come from Companies House's published API reference, not from a saved call. The saved fixture is the unauthenticated 401 (proof of the auth model) plus the public page for Barclays.
+- `londonstockexchange.com` was not reachable from the sandbox, so LSE RNS could not be tested at all.
+- The FCA NSM JSON search endpoint answered `Invalid index` for `index=fca-nsm-searchdata` on every request body tried. Either the index name changed or the call needs an input this run lacked. The portal exists but a working query was not captured. Wiring `fca_nsm` needs a short spike to find the live query form first.
+- The instrument to company-number crosswalk is not captured. The likely route is eToro symbol to ISIN, then ISIN to LEI (FCA FIRDS reference files, anonymous: `https://api.data.fca.org.uk/fca_data_firds_files`), then LEI to company number (GLEIF registration-authority id `RA000585` is Companies House). Each hop is untested.
+
+### Per-cell rationale
+
+| Capability | Decision and why |
+|------------|------------------|
+| filings | `companies_house` for statutory filings (full depth, free). `fca_nsm` for regulated announcements. LSE RNS dropped as a tag: same content as NSM, no verified machine access. |
+| fundamentals | Empty. Companies House holds accounts, but small and AIM issuers often file abridged or micro-entity accounts, and large ones file mixed formats. Coverage depth was not measured, so no source is picked. Revisit with a measured sample. |
+| dividends | `fca_nsm`, headline-only. Dividend declarations are announcements with the amount in free text. Good for event dates, not a clean amount series. |
+| insider | `fca_nsm`, headline-only. Director and PDMR dealing notices are required announcements, filed as text. No structured Form 4 equivalent. |
+| analyst | Empty. No free regulated source for broker estimates. |
+| ratings | Empty. No free regulated source. |
+| esg | Empty. No free regulated source. |
+| ownership | `fca_nsm`, headline-only. "Holding(s) in Company" notices (TR-1) are announcements. Shareholder name and percentage are in the body. No 13F equivalent for UK holders. |
+| corporate_events | `fca_nsm`, headline-only. Results, trading updates, placings, AGM and M&A notices are all announcements. |
+| business_summary | Empty. Companies House gives name, SIC code and registered address, which is classification, not a business description. The description sits in annual-report PDFs. |
+| officers | `companies_house`, full depth. |
+
+### Fixtures
+
+Under [`research/per-exchange-samples/`](research/per-exchange-samples/):
+
+- `7_companies_house_00048839.json` — unauthenticated `filing-history` call for Barclays PLC: HTTP 401, shows the auth model.
+- `7_companies_house_00048839_public_page.json` — text excerpt of the public Barclays PLC register page (status, SIC 64191, accounts dates).
+
+No fixtures for `42`, `43`, `44` (same issuer-level sources; no AIM sample captured) or for `fca_nsm` / `lse_rns` (see "Not verified").
 
 ## EU — investigation ticket #517
 

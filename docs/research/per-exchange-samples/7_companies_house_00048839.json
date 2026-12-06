@@ -1,0 +1,10 @@
+{
+  "captured": "2026-12-05",
+  "request": "GET https://api.company-information.service.gov.uk/company/00048839/filing-history (no Authorization header)",
+  "status": 401,
+  "body": {
+    "error": "Empty Authorization header",
+    "type": "ch:service"
+  },
+  "note": "Unauthenticated call. Proves the REST API needs an API key (HTTP Basic, key as username, empty password). No key was available, so the authenticated payload shape is NOT captured here."
+}
