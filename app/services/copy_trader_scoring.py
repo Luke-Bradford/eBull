@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import psycopg
+import psycopg.rows
 
 QUALITY_SCORE_VERSION: Final = "tq_v1"
 
