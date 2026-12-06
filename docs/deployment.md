@@ -204,8 +204,9 @@ API's pass is a no-op.
 ```bash
 cd /opt/ebull
 sudo -u ebull git fetch --tags origin
-PREV=$(sudo -u ebull git rev-parse HEAD)            # note this for rollback
-echo "$PREV" | sudo tee /var/lib/ebull/last-deployed-sha >/dev/null
+# /var/lib/ebull/last-good-sha is the last release that passed the health checks.
+# It is written only after a deploy is verified (end of this section), never
+# before, so retrying a failed deploy cannot overwrite the rollback target.
 
 sudo -u ebull git checkout <tag-or-sha>              # or: git pull --ff-only origin main
 sudo -u ebull uv sync --frozen --no-dev
@@ -218,7 +219,13 @@ sudo -u ebull bash -c 'set -a; . /etc/ebull/ebull.env; set +a; cd /opt/ebull && 
 sudo systemctl restart ebull-api ebull-jobs         # jobs drains first; this can take minutes
 ```
 
-Caddy needs no restart: it serves the new `frontend/dist` straight from disk.
+Once the health checks below pass, record the release as good:
+
+```bash
+sudo -u ebull git rev-parse HEAD | sudo tee /var/lib/ebull/last-good-sha >/dev/null
+```
+
+Do the same once at the end of first-time bring-up. Caddy needs no restart: it serves the new `frontend/dist` straight from disk.
 `systemctl restart ebull-jobs` sends `SIGTERM` and waits for in-flight jobs to
 drain (up to 10 minutes) before the replacement starts, which is what keeps
 the singleton lock from overlapping.
@@ -306,7 +313,7 @@ machine. Test a restore at least once before relying on it.
 ```bash
 sudo systemctl stop ebull-jobs ebull-api
 # Fresh database (this DESTROYS the current one):
-sudo docker exec ebull-postgres psql -U postgres -c 'DROP DATABASE ebull;' -c 'CREATE DATABASE ebull;'
+sudo docker exec ebull-postgres psql -U postgres -d postgres -c 'DROP DATABASE ebull;' -c 'CREATE DATABASE ebull;'
 sudo docker exec -i ebull-postgres pg_restore -U postgres -d ebull --no-owner < /var/backups/ebull/ebull-<stamp>.dump
 sudo tar -C /var/lib/ebull -xzf /var/backups/ebull/ebull-data-<stamp>.tgz
 sudo chown ebull:ebull /var/lib/ebull/root_secret.bin && sudo chmod 600 /var/lib/ebull/root_secret.bin
@@ -340,7 +347,7 @@ migrations.
 
    ```bash
    cd /opt/ebull
-   sudo -u ebull git checkout "$(cat /var/lib/ebull/last-deployed-sha)"
+   sudo -u ebull git checkout "$(cat /var/lib/ebull/last-good-sha)"
    sudo -u ebull uv sync --frozen --no-dev
    sudo -u ebull pnpm --dir frontend install --frozen-lockfile
    sudo -u ebull pnpm --dir frontend build

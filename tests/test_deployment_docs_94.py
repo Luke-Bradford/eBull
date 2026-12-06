@@ -145,3 +145,34 @@ def test_caddy_strips_api_prefix_and_serves_dist() -> None:
     assert "reverse_proxy 127.0.0.1:8000" in text
     assert "frontend/dist" in text
     assert "try_files" in text, "SPA fallback to index.html"
+
+
+def test_units_wait_for_postgres_instead_of_requiring_docker() -> None:
+    for unit in UNITS:
+        text = unit.read_text()
+        assert "Requires=docker.service" not in text, "orders against the daemon, not the Postgres container"
+        assert "ExecStartPre=" in text and "DATABASE_URL" in text, f"{unit.name} must wait for the database"
+
+
+def test_restore_connects_to_the_maintenance_database() -> None:
+    doc = DOC.read_text()
+    drop = next(line for line in doc.splitlines() if "DROP DATABASE" in line)
+    assert "-d postgres" in drop, "psql defaults to the database being dropped"
+
+
+def test_rollback_target_is_written_only_after_a_verified_deploy() -> None:
+    doc = DOC.read_text()
+    assert "last-deployed-sha" not in doc
+    redeploy = doc.split("## Routine redeploy", 1)[1].split("## ", 1)[0]
+    assert redeploy.index("git checkout") < redeploy.index("tee /var/lib/ebull/last-good-sha"), (
+        "a retry must not overwrite the target"
+    )
+
+
+def test_env_server_example_quotes_values_with_spaces() -> None:
+    for line in ENV_SERVER.read_text().splitlines():
+        if line.startswith("#") or "=" not in line:
+            continue
+        value = line.split("=", 1)[1]
+        if " " in value:
+            assert value.startswith('"') and value.endswith('"'), f"unquoted value with spaces: {line}"
