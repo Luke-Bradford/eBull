@@ -48,7 +48,6 @@ from app.services.scoring import (
     compute_rankings,
     compute_score,
 )
-from app.services.thesis_subject_identity import QUARANTINE_REASON
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1114,7 +1113,7 @@ class TestComputeScore:
         value-family fact and the value explanation does not mention it."""
         result = compute_score(1, self._quarantine_conn(False), "v1-balanced")
         assert "value: fundamentals fallback" in result.explanation
-        assert f"thesis {QUARANTINE_REASON}" not in result.explanation
+        assert "quarantine" not in result.explanation.lower()
 
     def test_unchecked_thesis_is_refused_like_a_failed_one(self) -> None:
         """NULL verdict = nobody decided, which is not evidence of correctness.
