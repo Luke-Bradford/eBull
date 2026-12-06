@@ -393,11 +393,30 @@ def get_portfolio_risk_metrics(
             "WHERE total_value > 0 ORDER BY snapshot_date"
         )
         values = cur.fetchall()
-    returns = [
-        Decimal(str(current["total_value"])) / Decimal(str(previous["total_value"])) - Decimal("1")
+        cur.execute(
+            """
+            SELECT pd.price_date, pd.close
+            FROM price_daily pd JOIN instruments i USING (instrument_id)
+            WHERE i.symbol = 'SPX500' AND pd.close > 0
+            ORDER BY pd.price_date
+            """
+        )
+        benchmark = {row["price_date"]: Decimal(str(row["close"])) for row in cur.fetchall()}
+    pairs = [
+        (
+            Decimal(str(previous["total_value"])),
+            Decimal(str(current["total_value"])),
+            benchmark.get(previous["snapshot_date"]),
+            benchmark.get(current["snapshot_date"]),
+        )
         for previous, current in zip(values, values[1:], strict=False)
     ]
-    result = risk_summary(returns)
+    aligned = [
+        (now / before - Decimal("1"), benchmark_now / benchmark_before - Decimal("1"))
+        for before, now, benchmark_before, benchmark_now in pairs
+        if benchmark_before is not None and benchmark_now is not None
+    ]
+    result = risk_summary([item[0] for item in aligned], [item[1] for item in aligned])
     return PortfolioRiskMetricsResponse(
         status=result.status,
         observations=result.observations,
