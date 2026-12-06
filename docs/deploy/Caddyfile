@@ -1,0 +1,29 @@
+# Caddy for a single-box eBull deploy -- install to /etc/caddy/Caddyfile (#94).
+# Replace ebull.example.com with the real DNS name pointing at this host.
+# Caddy obtains and renews the TLS certificate itself (ports 80 and 443 must
+# be reachable from the internet for that). For a LAN-only box use
+# `tls internal` inside the site block.
+ebull.example.com {
+	encode zstd gzip
+
+	# The frontend calls /api/<router>/...; the backend mounts bare paths
+	# (/config, /instruments, ...). handle_path strips the /api prefix, the
+	# same rewrite the Vite dev proxy does.
+	handle_path /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Everything else is the static build (`pnpm --dir frontend build`),
+	# with a fallback to index.html so client-side routes survive a reload.
+	handle {
+		root * /opt/ebull/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+}

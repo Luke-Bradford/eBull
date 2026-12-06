@@ -1,0 +1,39 @@
+# eBull jobs daemon (scheduler, ingest, SEC lanes) -- install to
+# /etc/systemd/system/ (#94).
+#
+# Runs `python -m app.jobs` directly. NOT app.jobs.dev_reload: that is the dev
+# file-watching supervisor and is a pass-through outside a dev-like APP_ENV.
+#
+# Singleton: the daemon takes a Postgres advisory lock at boot and exits
+# fatally if another copy holds it. systemd stops the old process fully before
+# starting the new one, so a restart never overlaps.
+#
+# Restart=always covers both exits that matter: code 3 (the daemon stopped
+# itself at EBULL_JOBS_MEMORY_CEILING_MB and wants a fresh worker) and a crash.
+[Unit]
+Description=eBull jobs daemon
+After=network-online.target docker.service ebull-api.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=ebull
+Group=ebull
+WorkingDirectory=/opt/ebull
+EnvironmentFile=/etc/ebull/ebull.env
+ExecStart=/opt/ebull/.venv/bin/python -m app.jobs
+Restart=always
+RestartSec=10
+# SIGTERM starts a graceful drain that waits for in-flight syncs and ingests;
+# it routinely runs past two minutes. Give it 10 minutes before SIGKILL.
+TimeoutStopSec=600
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/ebull
+
+[Install]
+WantedBy=multi-user.target

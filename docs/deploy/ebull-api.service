@@ -1,0 +1,35 @@
+# eBull API (FastAPI under uvicorn) -- install to /etc/systemd/system/ (#94).
+#
+# One process, no --workers: the API holds in-process state (quote bus,
+# credential-health listener, setup-token state), so a second worker would
+# fork that state and double the listeners. Scale the box, not the workers.
+#
+# Loopback only: Caddy is the single public listener and terminates TLS.
+# --proxy-headers makes uvicorn trust X-Forwarded-* from Caddy (127.0.0.1).
+# No --reload, ever -- that is the dev loop.
+[Unit]
+Description=eBull API
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=ebull
+Group=ebull
+WorkingDirectory=/opt/ebull
+EnvironmentFile=/etc/ebull/ebull.env
+ExecStart=/opt/ebull/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+# Shutdown closes the DB pool and listeners; 30s is ample.
+TimeoutStopSec=30
+# Hardening that costs nothing.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/ebull
+
+[Install]
+WantedBy=multi-user.target
