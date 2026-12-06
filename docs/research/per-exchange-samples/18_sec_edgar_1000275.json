@@ -1,0 +1,78 @@
+{
+  "source": "https://data.sec.gov/submissions/CIK0001000275.json",
+  "retrieved": "2026-12-05",
+  "note": "SEC EDGAR is the only free structured regulatory feed for TSX issuers that cross-list in the US; trimmed",
+  "data": {
+    "cik": "0001000275",
+    "entityType": "other",
+    "sic": "6029",
+    "name": "ROYAL BANK OF CANADA",
+    "tickers": [
+      "RY",
+      "RYLBF"
+    ],
+    "exchanges": [
+      "NYSE",
+      "OTC"
+    ],
+    "fiscalYearEnd": "1031",
+    "category": "",
+    "recent_forms_sample": [
+      {
+        "accessionNumber": "0001193125-26-485886",
+        "filingDate": "2026-12-03",
+        "form": "6-K",
+        "primaryDocument": "d103290d6k.htm"
+      },
+      {
+        "accessionNumber": "0001193125-26-485882",
+        "filingDate": "2026-12-03",
+        "form": "6-K",
+        "primaryDocument": "d142126d6k.htm"
+      },
+      {
+        "accessionNumber": "0001193125-26-485878",
+        "filingDate": "2026-12-03",
+        "form": "40-F",
+        "primaryDocument": "d103274d40f.htm"
+      },
+      {
+        "accessionNumber": "0001193125-26-485872",
+        "filingDate": "2026-12-03",
+        "form": "6-K",
+        "primaryDocument": "d103278d6k.htm"
+      },
+      {
+        "accessionNumber": "0001140361-26-044123",
+        "filingDate": "2026-11-16",
+        "form": "13F-HR",
+        "primaryDocument": "xslForm13F_X02/primary_doc.xml"
+      },
+      {
+        "accessionNumber": "0001214659-26-013887",
+        "filingDate": "2026-11-09",
+        "form": "6-K",
+        "primaryDocument": "b1162656k.htm"
+      }
+    ],
+    "forms_seen": [
+      "11-K",
+      "13F-HR",
+      "13F-HR/A",
+      "3",
+      "4",
+      "40-F",
+      "424B2",
+      "424B3",
+      "424B5",
+      "6-K",
+      "ABS-15G",
+      "F-3",
+      "F-N",
+      "FWP",
+      "IRANNOTICE",
+      "SCHEDULE 13G",
+      "SCHEDULE 13G/A"
+    ]
+  }
+}

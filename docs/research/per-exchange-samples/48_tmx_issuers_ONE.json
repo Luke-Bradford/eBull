@@ -1,0 +1,26 @@
+{
+  "source": "https://www.tsx.com/en/resource/3596",
+  "file": "tsx-tsxv-issuers-october-2026-en.xlsx",
+  "sheet": "TSXV Issuers October 2026",
+  "retrieved": "2026-12-05",
+  "note": "single row excerpt; xlsx footer says (c) TSX Inc., no copy/distribute without consent, so only one row kept as a schema sample",
+  "row": {
+    "Co_ID": "V-04204",
+    "PO ID": "1171065",
+    "Exchange": "TSXV",
+    "Name": "01 Quantum Inc.",
+    "Root Ticker": "ONE",
+    "Market Cap (C$) 31-October-2026": "50432737.560000002",
+    "O/S Shares 31-October-2026": "109636386",
+    "Sector": "Technology",
+    "HQ Location": "ON",
+    "HQ Region": "Canada",
+    "Listing Type": "TSX Comedown",
+    "Listing Date": "20140731",
+    "Technology Sub-Sector": "Software",
+    "Volume YTD 31-October-2026": "19268564.5",
+    "Value (C$) YTD 31-October-2026": "10066882",
+    "Number of  Trades YTD 31-October-2026": "9388",
+    "Number of Months in Trading Data": "10"
+  }
+}
