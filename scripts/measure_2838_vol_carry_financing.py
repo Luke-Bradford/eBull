@@ -113,7 +113,7 @@ WITH final_positions AS (
     ORDER BY position_id, closed_detected_at DESC
 ), closed AS (
     SELECT position_id, MAX(executed_at) AS closed_at, COALESCE(SUM(fees_usd), 0) AS trade_fees,
-           COUNT(fees_usd) = 0 AS trade_fee_missing
+           COUNT(fees_usd) < COUNT(*) AS trade_fee_missing
     FROM trade_events
     WHERE event_kind = 'close'
     GROUP BY position_id

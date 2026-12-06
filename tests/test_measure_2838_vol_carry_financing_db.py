@@ -68,6 +68,20 @@ def _close_with_unknown_fee(
     )
 
 
+def _close_with_fee(
+    conn: psycopg.Connection[Any], *, position_id: int, instrument_id: int, fee: Decimal, executed_at: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO trade_events
+            (position_id, etoro_instrument_id, instrument_id, event_kind, side, units, executed_at,
+             fees_usd, source, raw_payload, environment)
+        VALUES (%s, %s, %s, 'close', 'sell', 1, %s, %s, 'etoro_history', '{}', 'demo')
+        """,
+        (position_id, instrument_id, instrument_id, executed_at, fee),
+    )
+
+
 def test_positions_query_uses_one_final_closed_snapshot_per_position(
     ebull_test_conn: psycopg.Connection[Any],
 ) -> None:
@@ -97,6 +111,13 @@ def test_positions_query_uses_one_final_closed_snapshot_per_position(
     )
     _close_with_unknown_fee(conn, position_id=101, instrument_id=1)
     _close_with_unknown_fee(conn, position_id=101, instrument_id=1, executed_at="2026-10-09T14:30Z")
+    _close_with_fee(
+        conn,
+        position_id=101,
+        instrument_id=1,
+        fee=Decimal("0.25"),
+        executed_at="2026-10-09T14:31Z",
+    )
     _close_with_unknown_fee(conn, position_id=102, instrument_id=2)
     conn.commit()
 
@@ -104,7 +125,7 @@ def test_positions_query_uses_one_final_closed_snapshot_per_position(
 
     assert [(row[0], row[1], row[5], row[6], row[7], row[8], row[9]) for row in rows] == [
         ("SVOL", 102, Decimal("0"), "0", Decimal("0"), True, True),
-        ("SVXY", 101, Decimal("2"), "2.00", Decimal("0"), False, True),
+        ("SVXY", 101, Decimal("2"), "2.00", Decimal("0.25"), False, True),
     ]
     result = measure(
         [
@@ -125,3 +146,4 @@ def test_positions_query_uses_one_final_closed_snapshot_per_position(
     )
     products = cast(list[dict[str, object]], result["products"])
     assert products[0]["external_fee_reconciliation"] == "unknown"
+    assert products[1]["external_fee_reconciliation"] == "unknown"
