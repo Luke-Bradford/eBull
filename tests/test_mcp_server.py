@@ -47,9 +47,15 @@ def test_read_connection_is_repeatable_read_and_read_only(
     monkeypatch.setattr(mcp_server.settings, "database_url", test_database_url())
     with mcp_server._read_connection() as conn:
         assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
+        assert conn.execute("SELECT 1").fetchone() == (1,)
+        instrument_id = conn.execute("SELECT COALESCE(MAX(instrument_id), 0) + 1 FROM instruments").fetchone()[0]
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
             with conn.transaction():
-                conn.execute("INSERT INTO instruments (is_tradable) VALUES (TRUE)")
+                conn.execute(
+                    """INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable)
+                       VALUES (%s, 'READONLY', 'Read only test plc', TRUE)""",
+                    (instrument_id,),
+                )
 
 
 def test_each_read_tool_returns_test_database_data(
