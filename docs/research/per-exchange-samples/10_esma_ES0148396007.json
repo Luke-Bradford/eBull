@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":378,
+    "params":{
+      "q":"isin:ES0148396007 AND mic:XMAD",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"ES0148396007",
+        "mic":"XMAD",
+        "upcoming_rca":"ES",
+        "valid_from_date":"2025-06-12T00:00:00Z",
+        "gnr_full_name":"INDUSTRIA DE DISEÑO TEXTIL S.A. INDITEX-",
+        "gnr_cfi_code":"ESVUFB"}]
+  }}

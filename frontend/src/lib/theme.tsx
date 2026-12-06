@@ -55,7 +55,8 @@ function readStoredPreference(): ThemePreference {
   } catch {
     /* fall through */
   }
-  return "system";
+  // Terminal feel (#317): dark unless the operator chose otherwise.
+  return "dark";
 }
 
 function systemTheme(): ResolvedTheme {

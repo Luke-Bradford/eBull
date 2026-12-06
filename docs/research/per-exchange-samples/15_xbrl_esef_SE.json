@@ -1,0 +1,51 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "1",
+   "attributes": {
+    "period_end": "2021-12-31",
+    "country": "SE",
+    "fxo_id": "549300CSLHPO6Y1AZN37-2021-12-31-ESEF-SE-0",
+    "date_added": "2022-03-22 00:00:00",
+    "processed": "2023-01-18 11:02:06.712230",
+    "published": "2022-03-14 07:01:00",
+    "sha256": "e6483319297a09efcbd8bd3f4bd8df074fca8321cc7950482d0b7f9e67c65199",
+    "viewer_url": "/549300CSLHPO6Y1AZN37/2021-12-31/ESEF/SE/0/Cloetta-2021-12-31-en/reports/ixbrlviewer.html",
+    "package_url": "/549300CSLHPO6Y1AZN37/2021-12-31/ESEF/SE/0/Cloetta-2021-12-31-en.zip",
+    "report_url": "/549300CSLHPO6Y1AZN37/2021-12-31/ESEF/SE/0/Cloetta-2021-12-31-en/reports/Cloetta-2021-12-31-en.xhtml",
+    "json_url": "/549300CSLHPO6Y1AZN37/2021-12-31/ESEF/SE/0/Cloetta-2021-12-31-en.json",
+    "error_count": 0,
+    "warning_count": 4,
+    "inconsistency_count": 3
+   },
+   "relationships": {
+    "entity": {
+     "links": {
+      "related": "/api/entities/549300CSLHPO6Y1AZN37"
+     }
+    },
+    "validation_messages": {
+     "links": {
+      "related": "/api/filings/1/validation_messages"
+     }
+    }
+   },
+   "links": {
+    "self": "/api/filings/1"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=SE&page%5Bsize%5D=2",
+  "first": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=SE&page%5Bsize%5D=2",
+  "last": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=SE&page%5Bsize%5D=2&page%5Bnumber%5D=921",
+  "next": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=SE&page%5Bsize%5D=2&page%5Bnumber%5D=2"
+ },
+ "meta": {
+  "count": 1841
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}

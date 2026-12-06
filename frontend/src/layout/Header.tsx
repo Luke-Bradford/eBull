@@ -8,7 +8,7 @@ export function Header() {
   const connected = status === "authenticated";
 
   return (
-    <header className="flex h-14 items-center justify-between border-b border-slate-200 bg-white px-6 dark:border-slate-800 dark:bg-slate-900">
+    <header className="flex h-10 items-center justify-between border-b border-slate-200 bg-white px-3 dark:border-slate-800 dark:bg-slate-900">
       <div className="text-sm font-medium text-slate-500 dark:text-slate-400">Operator console</div>
       <div className="flex items-center gap-3 text-xs">
         {/* Theme toggle stays available pre-auth too — it's a local

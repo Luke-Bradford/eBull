@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { STATE_BOX } from "@/components/states/stateStyle";
+
 export function EmptyState({
   title,
   description,
@@ -10,12 +12,12 @@ export function EmptyState({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center">
-      <h2 className="text-base font-semibold text-slate-700">{title}</h2>
+    <div data-state="empty" className={`${STATE_BOX} flex-col text-center`}>
+      <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">{title}</h2>
       {description ? (
-        <p className="mt-1 max-w-md text-sm text-slate-500">{description}</p>
+        <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">{description}</p>
       ) : null}
-      {children ? <div className="mt-4">{children}</div> : null}
+      {children ? <div className="mt-3">{children}</div> : null}
     </div>
   );
 }

@@ -5,6 +5,9 @@ Two endpoints, two documented quotas (``etoro_quota_lanes``):
 * ``GET /api/v2/portfolios/rankings`` — lane G, the default shared pool.
 * ``GET /api/v1/user-info/people/{username}/portfolio/live`` — lane H, dedicated 60/min.
 
+#189 Track 2 adds ``people/search`` and ``people/{username}/gain``: both sit in the default shared pool
+(lane G, per the portal's OpenAPI ``x-ratelimit``), so they ride the rankings client's throttle.
+
 Each lane gets its own ``ResilientClient`` so neither spends the other's spacing. Both are
 informational reads: nothing here mutates broker state, and the recorder's raw-body
 persistence (``sql/425``) is the audit trail, so the provider writes nothing itself.
@@ -33,6 +36,8 @@ _ETORO_SOCIAL_INTERVAL_S: Final = 1.1
 
 RANKINGS_PATH: Final = "/api/v2/portfolios/rankings"
 LIVE_PORTFOLIO_PATH: Final = "/api/v1/user-info/people/{username}/portfolio/live"
+SEARCH_PEOPLE_PATH: Final = "/api/v1/user-info/people/search"
+GAIN_PATH: Final = "/api/v1/user-info/people/{username}/gain"
 
 
 @dataclass(frozen=True)
@@ -104,5 +109,29 @@ class EtoroSocialProvider:
         response = self._http_live.get(path, headers={"x-request-id": str(uuid4())})
         return SocialResponse(response.status_code, _decode(response), datetime.now(UTC))
 
+    def search_people(self, params: dict[str, str | int | bool], page: int) -> SocialResponse:
+        """One page of ``people/search`` (trader discovery). Raises on any non-2xx after the client's retries."""
+        response = self._http_rankings.get(
+            SEARCH_PEOPLE_PATH, params={**params, "page": page}, headers={"x-request-id": str(uuid4())}
+        )
+        response.raise_for_status()
+        return SocialResponse(response.status_code, _decode(response), datetime.now(UTC))
 
-__all__ = ["LIVE_PORTFOLIO_PATH", "RANKINGS_PATH", "EtoroSocialProvider", "SocialResponse"]
+    def get_gain(self, username: str) -> SocialResponse:
+        """A trader's monthly + yearly gain series, AS SERVED — a non-2xx status is returned, not raised.
+
+        Retryable statuses (429, 5xx) are retried by the client and raise once exhausted.
+        """
+        path = GAIN_PATH.format(username=quote(username, safe=""))
+        response = self._http_rankings.get(path, headers={"x-request-id": str(uuid4())})
+        return SocialResponse(response.status_code, _decode(response), datetime.now(UTC))
+
+
+__all__ = [
+    "GAIN_PATH",
+    "LIVE_PORTFOLIO_PATH",
+    "RANKINGS_PATH",
+    "SEARCH_PEOPLE_PATH",
+    "EtoroSocialProvider",
+    "SocialResponse",
+]

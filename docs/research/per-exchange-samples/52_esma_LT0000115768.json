@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":75,
+    "params":{
+      "q":"isin:LT0000115768 AND mic:XLIT",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"LT0000115768",
+        "mic":"XLIT",
+        "upcoming_rca":"LT",
+        "valid_from_date":"2024-03-19T00:00:00Z",
+        "gnr_full_name":"Ignitis Grupe",
+        "gnr_cfi_code":"ESVUFR"}]
+  }}

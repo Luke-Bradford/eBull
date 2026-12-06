@@ -1,0 +1,9 @@
+{
+  "captured": "2026-12-05",
+  "request": "GET https://find-and-update.company-information.service.gov.uk/company/00048839",
+  "status": 200,
+  "content_type": "text/html",
+  "html_bytes": 36746,
+  "visible_text_excerpt": "Registered office address 1 Churchill Place, London, E14 5HP Company status Active Company type Public limited Company Incorporated on 20 July 1896 Accounts Next accounts made up to 31 December 2026 due by 30 June 2027 Last accounts made up to 31 December 2025 Confirmation statement Next statement date 27 October 2027 due by 10 November 2027 Last statement dated 27 October 2026 Nature of business (SIC) 64191 - Banks Previous company names Previous company names Name Period BARCLAYS BANK PLC 15 Feb 1982 - 01 Jan 1985 BARCLAYS BANK LIMITED 17 Feb 1916 - 15 Feb 1982 BARCLAY &amp; COMPANY LIMITED 20 Jul 1896 - 17 Feb 1916 Tell us what you think of this service (link opens a new window) Is there ",
+  "note": "Public no-login HTML register page for Barclays PLC (company number 00048839). Shows the mapping key exists publicly; machine access to the same data is the keyed REST API."
+}

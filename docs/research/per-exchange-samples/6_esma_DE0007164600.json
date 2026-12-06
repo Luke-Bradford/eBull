@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":138,
+    "params":{
+      "q":"isin:DE0007164600 AND mic:FRAA",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"DE0007164600",
+        "mic":"FRAA",
+        "upcoming_rca":"DE",
+        "valid_from_date":"2023-02-07T00:00:00Z",
+        "gnr_full_name":"SAP SE Inhaber-Aktien o.N.",
+        "gnr_cfi_code":"ESVUFB"}]
+  }}

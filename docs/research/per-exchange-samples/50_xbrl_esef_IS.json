@@ -1,0 +1,51 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "280",
+   "attributes": {
+    "period_end": "2021-12-31",
+    "country": "IS",
+    "fxo_id": "549300UMI5MBLZSXGL15-2021-12-31-ESEF-IS-0",
+    "date_added": "2022-11-22 00:00:00",
+    "processed": "2023-01-18 11:02:11.165346",
+    "published": null,
+    "sha256": "884a7d5489ed2b73fd2e61c60c39c2c4c48b60481ed735468fce29ecf46dacba",
+    "viewer_url": "/549300UMI5MBLZSXGL15/2021-12-31/ESEF/IS/0/549300UMI5MBLZSXGL15-2021-12-31-en/reports/ixbrlviewer.html",
+    "package_url": "/549300UMI5MBLZSXGL15/2021-12-31/ESEF/IS/0/549300UMI5MBLZSXGL15-2021-12-31-en.zip",
+    "report_url": "/549300UMI5MBLZSXGL15/2021-12-31/ESEF/IS/0/549300UMI5MBLZSXGL15-2021-12-31-en/reports/549300UMI5MBLZSXGL15-2021-12-31-en.xhtml",
+    "json_url": "/549300UMI5MBLZSXGL15/2021-12-31/ESEF/IS/0/549300UMI5MBLZSXGL15-2021-12-31-en.json",
+    "error_count": 0,
+    "warning_count": 1,
+    "inconsistency_count": 0
+   },
+   "relationships": {
+    "entity": {
+     "links": {
+      "related": "/api/entities/549300UMI5MBLZSXGL15"
+     }
+    },
+    "validation_messages": {
+     "links": {
+      "related": "/api/filings/280/validation_messages"
+     }
+    }
+   },
+   "links": {
+    "self": "/api/filings/280"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=IS&page%5Bsize%5D=1",
+  "first": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=IS&page%5Bsize%5D=1",
+  "last": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=IS&page%5Bsize%5D=1&page%5Bnumber%5D=119",
+  "next": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=IS&page%5Bsize%5D=1&page%5Bnumber%5D=2"
+ },
+ "meta": {
+  "count": 119
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}

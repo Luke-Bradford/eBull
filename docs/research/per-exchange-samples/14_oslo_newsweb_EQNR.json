@@ -1,0 +1,163 @@
+{
+ "header": {
+  "OB_REQUEST_ID": "d43354d3-7152-401c-aaa3-99d83b44d4ff",
+  "result.val": 0,
+  "http.code": 200,
+  "result.text": "OK"
+ },
+ "data": {
+  "messages": [
+   {
+    "id": 687435,
+    "messageId": 687435,
+    "newsId": 640053,
+    "title": "Equinor updates 2026 production guidance following temporary shut-ins ",
+    "category": [
+     {
+      "id": 1005,
+      "category_no": "INNSIDEINFORMASJON",
+      "category_en": "INSIDE INFORMATION"
+     }
+    ],
+    "markets": [
+     "XOSL"
+    ],
+    "issuerId": 1309,
+    "correctionForMessageId": 0,
+    "correctedByMessageId": 0,
+    "issuerSign": "EQNR",
+    "issuerName": "Equinor ASA",
+    "instrId": 0,
+    "instrumentName": "",
+    "instrumentFullName": "",
+    "publishedTime": "2026-11-25T16:15:39.893Z",
+    "test": false,
+    "numbAttachments": 0,
+    "clientAnnouncementId": "7579ac67-0bec-47c0-95b9-125a5206afca",
+    "infoRequired": 0,
+    "oamMandatory": 0
+   },
+   {
+    "id": 686783,
+    "messageId": 686783,
+    "newsId": 639400,
+    "title": "Equinor ASA: Notifiable trading",
+    "category": [
+     {
+      "id": 1102,
+      "category_no": "MELDEPLIKTIG HANDEL FOR PRIM\u00c6RINNSIDERE",
+      "category_en": "MANAGERS\u2019 TRANSACTION"
+     }
+    ],
+    "markets": [
+     "XOSL"
+    ],
+    "issuerId": 1309,
+    "correctionForMessageId": 0,
+    "correctedByMessageId": 0,
+    "issuerSign": "EQNR",
+    "issuerName": "Equinor ASA",
+    "instrId": 0,
+    "instrumentName": "",
+    "instrumentFullName": "",
+    "publishedTime": "2026-11-18T07:00:13.772Z",
+    "test": false,
+    "numbAttachments": 1,
+    "clientAnnouncementId": "21df461e-22a6-4bd5-9fe9-a5755dddaf0e",
+    "infoRequired": 0,
+    "oamMandatory": 0
+   },
+   {
+    "id": 686468,
+    "messageId": 686468,
+    "newsId": 639084,
+    "title": "Equinor ASA: Ex. utbytte andre kvartal 2026 i dag - OSE",
+    "category": [
+     {
+      "id": 1101,
+      "category_no": "EKS.DATO",
+      "category_en": "EX DATE"
+     }
+    ],
+    "markets": [
+     "XOSL"
+    ],
+    "issuerId": 1309,
+    "correctionForMessageId": 0,
+    "correctedByMessageId": 0,
+    "issuerSign": "EQNR",
+    "issuerName": "Equinor ASA",
+    "instrId": 0,
+    "instrumentName": "",
+    "instrumentFullName": "",
+    "publishedTime": "2026-11-13T09:49:17.623Z",
+    "test": false,
+    "numbAttachments": 0,
+    "clientAnnouncementId": "b6fac037-eeae-4aa4-bb8a-fed1e94266ed",
+    "infoRequired": 0,
+    "oamMandatory": 0
+   },
+   {
+    "id": 684945,
+    "messageId": 684945,
+    "newsId": 637552,
+    "title": "Equinor third quarter 2026 results",
+    "category": [
+     {
+      "id": 1002,
+      "category_no": "HALV\u00c5RSRAPPORT",
+      "category_en": "HALF YEAR FINANCIAL REPORT"
+     }
+    ],
+    "markets": [
+     "XOSL"
+    ],
+    "issuerId": 1309,
+    "correctionForMessageId": 0,
+    "correctedByMessageId": 0,
+    "issuerSign": "EQNR",
+    "issuerName": "Equinor ASA",
+    "instrId": 0,
+    "instrumentName": "",
+    "instrumentFullName": "",
+    "publishedTime": "2026-10-28T05:45:54.046Z",
+    "test": false,
+    "numbAttachments": 2,
+    "clientAnnouncementId": "9611bf27-ce38-4a17-8c04-3d23c4f45b3b",
+    "infoRequired": 0,
+    "oamMandatory": 0
+   },
+   {
+    "id": 688185,
+    "messageId": 688185,
+    "newsId": 640813,
+    "title": "BW ENERGY LTD - Shareholding Over 10% threshold",
+    "category": [
+     {
+      "id": 1006,
+      "category_no": "FLAGGING",
+      "category_en": "MAJOR SHAREHOLDINGS NOTIFICATION"
+     }
+    ],
+    "markets": [
+     "XOSL"
+    ],
+    "issuerId": 12748,
+    "correctionForMessageId": 0,
+    "correctedByMessageId": 0,
+    "issuerSign": "BWE",
+    "issuerName": "BW Energy Limited",
+    "instrId": 0,
+    "instrumentName": "",
+    "instrumentFullName": "",
+    "publishedTime": "2026-12-04T10:06:19.345Z",
+    "test": false,
+    "numbAttachments": 1,
+    "clientAnnouncementId": "9fd14e3f-9376-440f-bb3e-1995608306a1",
+    "infoRequired": 0,
+    "oamMandatory": 0
+   }
+  ],
+  "overflow": false
+ }
+}
