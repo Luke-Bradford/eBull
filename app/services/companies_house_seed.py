@@ -1,0 +1,146 @@
+"""Seed Companies House ``company_number`` for UK-listed instruments (#509).
+
+eToro gives a symbol and a company name; Companies House is keyed on
+``company_number``. For every tradable ``uk_equity`` instrument without a
+primary ``(companies_house, company_number)`` identifier we search CH by name
+and accept a match only when it is unambiguous: exactly one *active* company
+whose normalised title equals the normalised eToro name. Anything else
+(no hit, several hits, ETFs and other non-companies) is logged and left
+unseeded -- never guessed. ``refresh_filings`` then picks the seeded rows up
+through its normal ``external_identifiers`` resolution.
+
+Raw-payload exemption: the search is a name -> company_number lookup, not
+ingestion; only the accepted identifier is stored. The filings that
+``refresh_filings`` then ingests keep their own raw-payload path. Run on an
+autocommit connection (as ``daily_research_refresh`` does) so one failed write
+cannot leave a transaction aborted for the rest of the loop.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from typing import Protocol
+
+import psycopg
+
+from app.providers.implementations.companies_house import CompanySearchHit
+
+logger = logging.getLogger(__name__)
+
+PROVIDER = "companies_house"
+IDENTIFIER_TYPE = "company_number"
+
+_ACTIVE_STATUS = "active"
+# Only ordinary companies are seeded; funds, LLPs and overseas entities are left
+# unmatched (logged) rather than guessed.
+_COMPANY_TYPES = frozenset({"plc", "ltd"})
+# Legal-form words that eToro and CH spell differently ("Ltd" / "Limited",
+# "PLC" / "Public Limited Company"); trailing ones are dropped from both sides before comparing.
+_LEGAL_SUFFIXES = frozenset({"PLC", "LTD", "LIMITED", "LLP", "PUBLIC", "COMPANY", "CO"})
+_NON_ALNUM = re.compile(r"[^A-Z0-9 ]+")
+
+
+def normalise_company_name(name: str) -> str:
+    """Upper-case, ``&`` -> AND, drop dots (P.L.C. -> PLC), strip punctuation and trailing legal-form words."""
+    text = _NON_ALNUM.sub(" ", name.upper().replace(".", "").replace("&", " AND "))
+    tokens = text.split()
+    while tokens and tokens[-1] in _LEGAL_SUFFIXES:
+        tokens.pop()
+    return " ".join(tokens)
+
+
+def pick_company_match(company_name: str, hits: list[CompanySearchHit]) -> str | None:
+    """Return the company_number for an unambiguous match, else None."""
+    target = normalise_company_name(company_name)
+    if not target:
+        return None
+    numbers = {
+        h.company_number
+        for h in hits
+        if (h.company_status or "").lower() == _ACTIVE_STATUS
+        and (h.company_type or "").lower() in _COMPANY_TYPES
+        and normalise_company_name(h.title) == target
+    }
+    return next(iter(numbers)) if len(numbers) == 1 else None
+
+
+class CompanySearcher(Protocol):
+    def search_companies(self, query: str, *, items_per_page: int = 20) -> list[CompanySearchHit]: ...
+
+
+@dataclass(frozen=True)
+class SeedSummary:
+    candidates: int
+    seeded: int
+    unmatched: int
+    conflicts: int
+    errors: int
+
+
+def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) -> SeedSummary:  # type: ignore[type-arg]
+    """Resolve and store company_number for unseeded tradable uk_equity instruments."""
+    rows = conn.execute(
+        """
+        SELECT i.instrument_id, i.symbol, i.company_name
+        FROM instruments i
+        JOIN exchanges e ON e.exchange_id = i.exchange
+        WHERE i.is_tradable = TRUE
+          AND e.asset_class = 'uk_equity'
+          AND NOT EXISTS (
+              SELECT 1 FROM external_identifiers x
+              WHERE x.instrument_id = i.instrument_id
+                AND x.provider = %(provider)s
+                AND x.identifier_type = %(id_type)s
+                AND x.is_primary = TRUE
+          )
+        ORDER BY i.instrument_id
+        """,
+        {"provider": PROVIDER, "id_type": IDENTIFIER_TYPE},
+    ).fetchall()
+
+    seeded = unmatched = conflicts = errors = 0
+    for instrument_id, symbol, company_name in rows:
+        try:
+            number = pick_company_match(company_name, provider.search_companies(company_name))
+        except Exception:
+            logger.warning("CH seed: search failed for %s (%s)", symbol, company_name, exc_info=True)
+            errors += 1
+            continue
+        if number is None:
+            logger.info("CH seed: no unambiguous Companies House match for %s (%s)", symbol, company_name)
+            unmatched += 1
+            continue
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO external_identifiers (
+                    instrument_id, provider, identifier_type, identifier_value, is_primary, last_verified_at
+                )
+                VALUES (%(iid)s, %(provider)s, %(id_type)s, %(value)s, TRUE, NOW())
+                ON CONFLICT DO NOTHING
+                """,
+                {"iid": instrument_id, "provider": PROVIDER, "id_type": IDENTIFIER_TYPE, "value": number},
+            )
+        except Exception:
+            logger.warning("CH seed: write failed for %s (%s)", symbol, number, exc_info=True)
+            errors += 1
+            continue
+        if cur.rowcount:
+            seeded += 1
+        else:
+            # Nothing written: the number belongs to another instrument (e.g. dual lines) or this
+            # instrument already has a non-primary row. Either way, not guessed over.
+            logger.info("CH seed: company_number %s for %s not written (identifier conflict)", number, symbol)
+            conflicts += 1
+
+    logger.info(
+        "CH seed: candidates=%d seeded=%d unmatched=%d conflicts=%d errors=%d",
+        len(rows),
+        seeded,
+        unmatched,
+        conflicts,
+        errors,
+    )
+    return SeedSummary(candidates=len(rows), seeded=seeded, unmatched=unmatched, conflicts=conflicts, errors=errors)

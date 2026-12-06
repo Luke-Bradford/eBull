@@ -24,6 +24,7 @@ Raw responses are persisted before normalisation.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from types import TracebackType
 
@@ -41,6 +42,16 @@ _PAGE_SIZE = 100
 # Companies House rate limit: 600 req/5 min (= 2 req/s avg).
 # 0.55s interval ≈ 109/min — ~9% headroom.
 _CH_REQUEST_INTERVAL_S = 0.55
+
+
+@dataclass(frozen=True)
+class CompanySearchHit:
+    """One ``/search/companies`` item, reduced to what the seed matcher needs."""
+
+    company_number: str
+    title: str
+    company_status: str | None
+    company_type: str | None
 
 
 class CompaniesHouseFilingsProvider(FilingsProvider):
@@ -142,6 +153,18 @@ class CompaniesHouseFilingsProvider(FilingsProvider):
 
         return _normalise_filing_event(provider_filing_id, company_number, raw)
 
+    def search_companies(self, query: str, *, items_per_page: int = 20) -> list[CompanySearchHit]:
+        """Search Companies House by name (``GET /search/companies``).
+
+        Used only by the company_number seed (#509); the filings path never
+        searches. Items without a company_number or title are dropped.
+        """
+        resp = self._http.get("/search/companies", params={"q": query, "items_per_page": items_per_page})
+        resp.raise_for_status()
+        raw = resp.json()
+        items = raw.get("items") if isinstance(raw, dict) else None
+        return _normalise_company_search(items if isinstance(items, list) else [])
+
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
@@ -168,6 +191,28 @@ class CompaniesHouseFilingsProvider(FilingsProvider):
 # ------------------------------------------------------------------
 # Normalisers — pure functions, unit tested with fixture data
 # ------------------------------------------------------------------
+
+
+def _normalise_company_search(items: list[object]) -> list[CompanySearchHit]:
+    hits: list[CompanySearchHit] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        number = item.get("company_number")
+        title = item.get("title")
+        if not number or not title:
+            continue
+        status = item.get("company_status")
+        ctype = item.get("company_type")
+        hits.append(
+            CompanySearchHit(
+                company_number=str(number),
+                title=str(title),
+                company_status=str(status) if status else None,
+                company_type=str(ctype) if ctype else None,
+            )
+        )
+    return hits
 
 
 def _normalise_filings(

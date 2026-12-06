@@ -5273,6 +5273,15 @@ def daily_research_refresh() -> None:
                 CompaniesHouseFilingsProvider(api_key=settings.companies_house_api_key) as ch,
                 connect_job(autocommit=True) as conn,  # #2273, as above
             ):
+                # #509: resolve company_number for uk_equity instruments first;
+                # unmatched names are logged, never guessed.
+                from app.services.companies_house_seed import seed_company_numbers
+
+                try:
+                    seed_company_numbers(conn, ch)
+                except Exception:
+                    # A seed failure must not block the filings refresh for already-seeded instruments.
+                    logger.warning("CH seed failed; continuing to filings refresh", exc_info=True)
                 ch_summary: FilingsRefreshSummary = refresh_filings(
                     provider=ch,
                     provider_name="companies_house",
