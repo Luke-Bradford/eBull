@@ -2712,7 +2712,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         source="strategy_scan",
         description=(
             "Daily 06:45 UTC — evaluates every strategy in "
-            "STRATEGY_MANIFEST over the validated universe. Fired signals are "
+            "STRATEGY_MANIFEST over the validated universe, on the "
+            "manifest-declared completed_daily_bar cadence (COMPLETED bars "
+            "only; no sub-day responsiveness, #2465). Fired signals are "
             "durable; routine detail is retained 90 days with durable counts. "
             "Runs one bar in ARREARS: a signal on "
             "the last bar of a series has no t+1, so it is "
