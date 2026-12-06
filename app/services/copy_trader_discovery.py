@@ -68,7 +68,7 @@ class DiscoveryResult:
 class DiscoveryPartial(RuntimeError):
     """Raised AFTER the sweep committed, when some gain fetches failed, so the job run records a failure."""
 
-    def __init__(self, message: str, result: "DiscoveryResult") -> None:
+    def __init__(self, message: str, result: DiscoveryResult) -> None:
         super().__init__(message)
         self.result = result
 
