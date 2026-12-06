@@ -1623,12 +1623,35 @@ def _pot_close_refusal(
     return None
 
 
+def _evidence_position(
+    broker: BrokerProvider,
+    owned: _OwnedPosition,
+    exit_evidence: ExitEvidence | None,
+    position: BrokerPosition | None,
+) -> BrokerPosition | None:
+    """The position an exit's evidence is priced from (#3611). A caller that has not observed it yet (a close that
+    supersedes a pending edit returns before the position fetch) gets it fetched here, only when there is evidence to
+    record; a failed fetch leaves it unrecorded and never stops the close."""
+    if exit_evidence is None or position is not None:
+        return position
+    try:
+        fetched = _exact_broker_position(broker, owned)
+    except Exception:
+        logger.warning("position for exit evidence on trade %s not fetched", owned.strategy_trade_id, exc_info=True)
+        return None
+    if fetched is None:
+        logger.warning("position for exit evidence on trade %s not found; exit records no TCA", owned.strategy_trade_id)
+    return fetched
+
+
 def _pot_close(
     conn: psycopg.Connection[Any],
     *,
     broker: BrokerProvider,
     owned: _OwnedPosition,
     superseding_operation_id: int | None = None,
+    exit_evidence: ExitEvidence | None = None,
+    position: BrokerPosition | None = None,
 ) -> PositionManagerResult:
     """Close a ranking-pot position whose stamped exit is due (#2842 §7.4), trigger ``rerank_exit``.
 
@@ -1646,7 +1669,14 @@ def _pot_close(
                 status="reconcile_required",
                 error_code="superseded_by_pot_exit",
             )
-    return _submit_close(conn, broker=broker, owned=owned, trigger_code="rerank_exit")
+    return _submit_close(
+        conn,
+        broker=broker,
+        owned=owned,
+        trigger_code="rerank_exit",
+        exit_evidence=exit_evidence,
+        position=_evidence_position(broker, owned, exit_evidence, position),
+    )
 
 
 def _trial_close(
@@ -1656,6 +1686,8 @@ def _trial_close(
     owned: _OwnedPosition,
     trigger_code: Literal["exit_deadline", "protection_failed"],
     observed_at: datetime,
+    exit_evidence: ExitEvidence | None = None,
+    position: BrokerPosition | None = None,
 ) -> PositionManagerResult:
     """Close a demo-trial leg. O10: when the close for a failed protection is refused too, the
     trial halts (``halted_operator``) and the position alerts; an unprotected position is a
@@ -1666,7 +1698,14 @@ def _trial_close(
         )
     eligibility = _eligibility_for_owned(broker, owned)
     if eligibility.allow_close_position:
-        result = _submit_close(conn, broker=broker, owned=owned, trigger_code=trigger_code)
+        result = _submit_close(
+            conn,
+            broker=broker,
+            owned=owned,
+            trigger_code=trigger_code,
+            exit_evidence=exit_evidence,
+            position=_evidence_position(broker, owned, exit_evidence, position),
+        )
     else:
         result = PositionManagerResult(
             owned.strategy_trade_id, owned.broker_position_id, "rejected", "broker_close_not_allowed"
@@ -1698,9 +1737,9 @@ def manage_owned_position(
 ) -> PositionManagerResult:
     """Verify or de-risk one exact owned position.
 
-    ``exit_evidence`` is called with the exit order's id and the observed broker position before an explicit
-    ``close_reason`` or age-out close is submitted (#3611, ``execution_tca.exit_evidence``). Best-effort: it cannot
-    stop the close.
+    ``exit_evidence`` is called with the exit order's id and the observed broker position before every close this
+    function submits: an explicit ``close_reason``, the age-out, a ranking-pot exit and a demo-trial exit (#3611,
+    ``execution_tca.exit_evidence``). Best-effort: it cannot stop the close.
 
     Kill switches intentionally do not block this path: they block new risk,
     while fixed-stop repair, ratcheting, timeout and explicit closes reduce
@@ -1754,7 +1793,11 @@ def manage_owned_position(
                 and resumed.position_operation_id is not None
             ):
                 return _pot_close(
-                    conn, broker=broker, owned=owned, superseding_operation_id=resumed.position_operation_id
+                    conn,
+                    broker=broker,
+                    owned=owned,
+                    superseding_operation_id=resumed.position_operation_id,
+                    exit_evidence=exit_evidence,
                 )
             supersede = _trial_supersede_trigger(
                 conn, broker=broker, owned=owned, resumed=resumed, observed_at=observed_at
@@ -1772,7 +1815,14 @@ def manage_owned_position(
                     status="reconcile_required",
                     error_code="superseded_by_trial_close",
                 )
-            return _trial_close(conn, broker=broker, owned=owned, trigger_code=supersede, observed_at=observed_at)
+            return _trial_close(
+                conn,
+                broker=broker,
+                owned=owned,
+                trigger_code=supersede,
+                observed_at=observed_at,
+                exit_evidence=exit_evidence,
+            )
         position = _exact_broker_position(broker, owned)
         if position is None:
             release_reason = _release_whole_broker_close(conn, owned=owned, observed_at=observed_at)
@@ -1838,12 +1888,20 @@ def manage_owned_position(
                 "position_open_time_missing",
             )
         if close_reason is None and not timed_out and deadline_due:
-            return _trial_close(conn, broker=broker, owned=owned, trigger_code="exit_deadline", observed_at=observed_at)
+            return _trial_close(
+                conn,
+                broker=broker,
+                owned=owned,
+                trigger_code="exit_deadline",
+                observed_at=observed_at,
+                exit_evidence=exit_evidence,
+                position=position,
+            )
         # #2842 §7.4: a stamped ranking-pot exit closes from 15:00 UTC on its exit session, before the gap repair
         # and the ratchet. A close the broker does not allow now falls through to the protection repair below, so
         # an untradable position is still repaired; the close is retried next cycle.
         if close_reason is None and not timed_out and pot_due:
-            closed = _pot_close(conn, broker=broker, owned=owned)
+            closed = _pot_close(conn, broker=broker, owned=owned, exit_evidence=exit_evidence, position=position)
             if (closed.state, closed.reason_code) != ("rejected", "broker_close_not_allowed"):
                 return closed
         if close_reason is not None or timed_out:
@@ -1920,7 +1978,13 @@ def manage_owned_position(
             # `reconcile_required` counts: an unconfirmed edit is not a repair.
             if owned.is_demo_trial and result.state in ("rejected", "reconcile_required"):
                 return _trial_close(
-                    conn, broker=broker, owned=owned, trigger_code="protection_failed", observed_at=observed_at
+                    conn,
+                    broker=broker,
+                    owned=owned,
+                    trigger_code="protection_failed",
+                    observed_at=observed_at,
+                    exit_evidence=exit_evidence,
+                    position=position,
                 )
             return result
 
