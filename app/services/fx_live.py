@@ -30,7 +30,8 @@ from app.services.fx import FxRateNotFound, _pair_rate
 
 #: Pairs the display paths need subscribed (GBP/USD, EUR/USD, EUR/GBP). EURGBP is
 #: listed although derivable from the other two, so the direct eToro quote is
-#: preferred over a cross. Other pairs resolve as a cross through USD.
+#: preferred over a cross (it is the only required pair a cross could also give).
+#: Every other pair resolves as a cross through USD.
 REQUIRED_FX_SYMBOLS: tuple[str, ...] = ("GBPUSD", "EURUSD", "EURGBP")
 
 #: A quote older than this is ignored (falls back to Frankfurter).  Covers a
@@ -118,14 +119,20 @@ def get_live_rate(
 def overlay_live_rates(
     conn: psycopg.Connection[Any],
     base: dict[_Pair, dict[str, Any]],
+    *,
+    direct: dict[_Pair, _Stamped] | None = None,
 ) -> dict[_Pair, dict[str, Any]]:
     """Frankfurter rows (``{rate, quoted_at}``) with eToro rates laid over them.
 
     A quoted pair (or its inverse) replaces the Frankfurter row.  A USD cross
     is only added where Frankfurter has no row, never laid over one.
+
+    A caller that already read the eToro quotes passes them as ``direct`` to skip
+    a second ``quotes`` read.
     """
     out = dict(base)
-    direct = _load_direct_pairs(conn)
+    if direct is None:
+        direct = _load_direct_pairs(conn)
     for key, (rate, at) in _complete_via_usd(direct).items():
         is_cross = key not in direct and (key[1], key[0]) not in direct
         if is_cross and key in base:

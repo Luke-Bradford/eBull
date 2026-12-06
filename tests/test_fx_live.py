@@ -19,11 +19,13 @@ from app.services.etoro_websocket import fetch_watched_instrument_ids
 from app.services.fx import FxRateNotFound
 from app.services.fx_live import (
     REQUIRED_FX_SYMBOLS,
+    _load_direct_pairs,
     complete_via_usd,
     get_live_rate,
     load_etoro_fx_pairs,
     missing_required_symbols,
     missing_symbols,
+    overlay_live_rates,
     required_fx_instruments,
 )
 
@@ -204,6 +206,15 @@ class TestQueryCountPerRequest:
             get_live_rate(counting, "GBP", "USD", pairs=pairs)  # type: ignore[arg-type]
         assert counting.queries == loaded  # per-position work adds no queries
         assert loaded == 3  # live_fx_rates + eToro quotes (overlay) + eToro quotes (pairs)
+
+    def test_overlay_reuses_preloaded_direct_pairs(self, ebull_test_conn: psycopg.Connection[tuple]) -> None:
+        TestDb()._seed(ebull_test_conn, {"GBPUSD": ("1.24", "1.26", datetime.now(UTC))})
+        counting = _CountingConn(ebull_test_conn)
+        direct = _load_direct_pairs(counting)  # type: ignore[arg-type]
+        before = counting.queries
+        out = overlay_live_rates(counting, {}, direct=direct)  # type: ignore[arg-type]
+        assert counting.queries == before  # no second quotes read
+        assert out[("GBP", "USD")]["rate"] == Decimal("1.25")
 
     def test_one_selector_feeds_subscription_and_warning(self, ebull_test_conn: psycopg.Connection[tuple]) -> None:
         TestDb()._seed(ebull_test_conn, {"GBPUSD": ("1.24", "1.26", datetime.now(UTC))})
