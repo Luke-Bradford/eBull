@@ -10,11 +10,16 @@ on:
 
 jobs:
   review:
+    # #4020: the job has its own name, so the required `review` check is only the
+    # check run the last step posts with the verdict. The job itself fails only on
+    # a real error (API call, truncated review, unreadable base).
+    name: Claude review
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
+      checks: write
 
     steps:
       - uses: actions/checkout@v4
@@ -524,14 +529,58 @@ jobs:
           fi
           echo "stop_reason=$STOP_REASON"
 
-      # #3613 item 1: the required check fails unless the review approves, so the
-      # verdict is enforced server-side and not only by the client-side safe_merge.
+      # #3613 item 1: the required `review` check fails unless the review approves, so
+      # the verdict is enforced server-side and not only by the client-side safe_merge.
       # scripts/review_verdict.py is safe_merge's own parse, copied.
-      - name: Fail unless the review approves
+      # #4020: a review that asks for changes no longer fails the job (a failed run
+      # emails the operator for what is a normal review round). The verdict goes on
+      # the `review` check instead: action_required blocks the merge exactly as a
+      # failure did, and does not count as a passing check.
+      - name: Read the review verdict
+        id: verdict
         if: steps.docs_only.outputs.docs_only != 'true'
         run: |
-          if ! VERDICT=$(python3 scripts/review_verdict.py < review.txt); then
-            echo "::error::Review verdict is '$VERDICT', not APPROVE (a [BLOCKING] section, REQUEST CHANGES, or no verdict). Resolve the findings and push."
-            exit 1
+          if VERDICT=$(python3 scripts/review_verdict.py < review.txt); then
+            echo "conclusion=success" >> "$GITHUB_OUTPUT"
+            echo "title=Approved" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Review verdict is '$VERDICT', not APPROVE (a [BLOCKING] section, REQUEST CHANGES, or no verdict). Resolve the findings and push."
+            echo "conclusion=action_required" >> "$GITHUB_OUTPUT"
+            echo "title=Changes requested" >> "$GITHUB_OUTPUT"
           fi
           echo "Review verdict: $VERDICT"
+
+      # Always posts the required `review` check on the PR head, so a PR never waits
+      # on a missing check: the verdict above; success for a doc-only skip; failure
+      # when an earlier step failed (no verdict was reached).
+      - name: Post the review check
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOCS_ONLY: ${{ steps.docs_only.outputs.docs_only }}
+          CONCLUSION: ${{ steps.verdict.outputs.conclusion }}
+          TITLE: ${{ steps.verdict.outputs.title }}
+        run: |
+          if [ "$DOCS_ONLY" = "true" ]; then
+            CONCLUSION=success
+            TITLE="Doc-only, review skipped"
+            SUMMARY="Doc-only diff: the engineering review was skipped."
+          elif [ -n "$CONCLUSION" ]; then
+            SUMMARY="See the Claude Code Review comment on this PR."
+          else
+            CONCLUSION=failure
+            TITLE="Review did not run"
+            SUMMARY="An earlier step failed before a verdict was reached. See the run log."
+          fi
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name=review \
+            -f head_sha="$HEAD_SHA" \
+            -f status=completed \
+            -f conclusion="$CONCLUSION" \
+            -f details_url="$RUN_URL" \
+            -f "output[title]=$TITLE" \
+            -f "output[summary]=$SUMMARY" > /dev/null
+          echo "review check: $CONCLUSION ($TITLE)"
