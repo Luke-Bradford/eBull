@@ -7605,16 +7605,22 @@ def strategy_paper_cycle() -> None:
         # not skip the halts either (Codex ckpt-2).
         try:
             with (
+                contextlib.ExitStack() as stack,
                 EtoroBrokerProvider(api_key=api_key, user_key=user_key, env="demo") as broker,
-                EtoroMarketDataProvider(api_key=api_key, user_key=user_key, env="demo") as market,
                 connect_job() as conn,
             ):
+                # #3611: the quote fetched just before each close, for transaction-cost analysis. Evidence only:
+                # a provider that cannot be built costs the evidence, never the cycle.
+                arrival_quote = None
+                try:
+                    market = stack.enter_context(
+                        EtoroMarketDataProvider(api_key=api_key, user_key=user_key, env="demo")
+                    )
+                    arrival_quote = market.get_quote
+                except Exception:
+                    logger.warning("strategy_paper_cycle: no arrival-quote source; exits record no TCA", exc_info=True)
                 result = run_strategy_paper_cycle(
-                    conn,
-                    broker=broker,
-                    entries=halt_snapshot is not None,
-                    # #3611: the quote fetched just before each close, for transaction-cost analysis.
-                    arrival_quote=market.get_quote,
+                    conn, broker=broker, entries=halt_snapshot is not None, arrival_quote=arrival_quote
                 )
         except Exception as exc:
             logger.exception("strategy_paper_cycle: cycle failed; AI-trial halts still run")

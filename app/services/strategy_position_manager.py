@@ -1635,10 +1635,13 @@ def _evidence_position(
     if exit_evidence is None or position is not None:
         return position
     try:
-        return _exact_broker_position(broker, owned)
+        fetched = _exact_broker_position(broker, owned)
     except Exception:
         logger.warning("position for exit evidence on trade %s not fetched", owned.strategy_trade_id, exc_info=True)
         return None
+    if fetched is None:
+        logger.warning("position for exit evidence on trade %s not found; exit records no TCA", owned.strategy_trade_id)
+    return fetched
 
 
 def _pot_close(
