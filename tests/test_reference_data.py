@@ -136,6 +136,23 @@ def test_fred_parser_preserves_blank_as_missing_and_checks_binary_unit() -> None
         )
 
 
+def test_fred_macro_dataset_specs_cover_the_declared_alternative_data_inputs() -> None:
+    expected = {
+        "fred_dgs10": ("DGS10", "percent_per_annum"),
+        "fred_dgs3mo": ("DGS3MO", "percent_per_annum"),
+        "fred_pmi": ("NAPM", "index"),
+        "fred_initial_claims": ("ICSA", "count"),
+        "fred_cpi": ("CPIAUCSL", "index"),
+        "fred_breakeven_inflation": ("T10YIE", "percent_per_annum"),
+        "fred_vix": ("VIXCLS", "index"),
+    }
+
+    assert set(REFERENCE_DATASETS).issuperset(expected)
+    for dataset_key, (series_key, unit) in expected.items():
+        parsed = REFERENCE_DATASETS[dataset_key].parser(f"observation_date,{series_key}\n2026-01-02,1.5\n".encode())
+        assert [(item.series_key, item.unit) for item in parsed.observations] == [(series_key, unit)]
+
+
 def test_group_refresh_attempts_every_dataset_before_raising(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 

@@ -25,7 +25,7 @@ from psycopg.rows import dict_row
 
 ReferenceSource = Literal["kenneth_french", "aqr", "fred", "global_q", "jkp", "federal_reserve", "osap"]
 ReferenceUnit = Literal[
-    "decimal_return", "percent_per_annum", "binary_indicator", "probability", "usd_millions", "count"
+    "decimal_return", "percent_per_annum", "binary_indicator", "probability", "usd_millions", "count", "index"
 ]
 
 FRENCH_FTP: Final = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp"
@@ -1002,6 +1002,48 @@ REFERENCE_DATASETS: Final[Mapping[str, ReferenceDatasetSpec]] = {
         FRED_PARSER_VERSION,
         _fred_parser("DGS3MO", "percent_per_annum"),
     ),
+    "fred_dgs10": ReferenceDatasetSpec(
+        "fred",
+        "fred_dgs10",
+        FRED_CSV_URL.format(series_key="DGS10"),
+        FRED_PARSER_VERSION,
+        _fred_parser("DGS10", "percent_per_annum"),
+    ),
+    "fred_pmi": ReferenceDatasetSpec(
+        "fred",
+        "fred_pmi",
+        FRED_CSV_URL.format(series_key="NAPM"),
+        FRED_PARSER_VERSION,
+        _fred_parser("NAPM", "index"),
+    ),
+    "fred_initial_claims": ReferenceDatasetSpec(
+        "fred",
+        "fred_initial_claims",
+        FRED_CSV_URL.format(series_key="ICSA"),
+        FRED_PARSER_VERSION,
+        _fred_parser("ICSA", "count"),
+    ),
+    "fred_cpi": ReferenceDatasetSpec(
+        "fred",
+        "fred_cpi",
+        FRED_CSV_URL.format(series_key="CPIAUCSL"),
+        FRED_PARSER_VERSION,
+        _fred_parser("CPIAUCSL", "index"),
+    ),
+    "fred_breakeven_inflation": ReferenceDatasetSpec(
+        "fred",
+        "fred_breakeven_inflation",
+        FRED_CSV_URL.format(series_key="T10YIE"),
+        FRED_PARSER_VERSION,
+        _fred_parser("T10YIE", "percent_per_annum"),
+    ),
+    "fred_vix": ReferenceDatasetSpec(
+        "fred",
+        "fred_vix",
+        FRED_CSV_URL.format(series_key="VIXCLS"),
+        FRED_PARSER_VERSION,
+        _fred_parser("VIXCLS", "index"),
+    ),
     "fred_usrec": ReferenceDatasetSpec(
         "fred",
         "fred_usrec",
@@ -1023,7 +1065,17 @@ FRENCH_DATASET_KEYS: Final = (
 )
 AQR_DATASET_KEYS: Final = ("aqr_vme_monthly", *(spec.dataset_key for spec in _AQR_LIBRARY))
 #: The daily macro group. The EBP rides it so a release is archived within a day of publication.
-FRED_DATASET_KEYS: Final = ("fred_dgs3mo", "fred_usrec", "fed_ebp_monthly")
+FRED_DATASET_KEYS: Final = (
+    "fred_dgs3mo",
+    "fred_dgs10",
+    "fred_pmi",
+    "fred_initial_claims",
+    "fred_cpi",
+    "fred_breakeven_inflation",
+    "fred_vix",
+    "fred_usrec",
+    "fed_ebp_monthly",
+)
 FACTOR_LIBRARY_DATASET_KEYS: Final = tuple(spec.dataset_key for spec in _FACTOR_LIBRARY)
 
 
