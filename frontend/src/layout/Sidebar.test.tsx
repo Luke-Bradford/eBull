@@ -13,13 +13,14 @@ function renderAt(path: string) {
 }
 
 describe("Sidebar", () => {
-  it("is one flat list in drill-down order: Dashboard, Portfolio, Calendar, Strategies", () => {
+  it("is one flat list in drill-down order: Dashboard, Portfolio, Calendar, Heat map, Strategies", () => {
     renderAt("/");
     const links = screen.getAllByRole("link").filter((link) => link.closest("nav"));
-    expect(links.slice(0, 4).map((link) => link.textContent)).toEqual([
+    expect(links.slice(0, 5).map((link) => link.textContent)).toEqual([
       "Dashboard",
       "Portfolio",
       "Calendar",
+      "Heat map",
       "Strategies",
     ]);
     expect(links[0]).toHaveAttribute("href", "/");

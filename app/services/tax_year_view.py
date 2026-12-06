@@ -29,6 +29,9 @@ from app.services.tax_ledger import (
 Scenario = Literal["basic", "higher"]
 GainCharacter = Literal["capital_loss", "nil", "offshore_income_gain", "oig_or_capital_unresolved"]
 
+# Stated beside every figure of the tax view and the budget reserve (Design 5).
+LABELS: Final[tuple[str, ...]] = ("demo", "account_only_hypothetical")
+
 _ZERO: Final = Decimal(0)
 _CENT: Final = Decimal("0.01")
 

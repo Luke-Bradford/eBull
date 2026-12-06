@@ -13,7 +13,9 @@ Mock DB approach mirrors test_runtime_config.py.
 
 from __future__ import annotations
 
+import contextlib
 import unittest.mock
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -33,6 +35,8 @@ from app.services.budget import (
     record_capital_event,
     update_budget_config,
 )
+from app.services.tax_view_reader import TaxReserve
+from tests.fixtures.tax_reserve import make_reserve
 
 _NOW = datetime(2026, 4, 15, 12, 0, 0, tzinfo=UTC)
 
@@ -431,23 +435,18 @@ def _budget_conn(
     cash_balance: Decimal | None = Decimal("10000"),
     deployed: Decimal = Decimal("5000"),
     mirror_equity: float = 2000.0,
-    total_gains: Decimal = Decimal("3500"),
-    net_gain: Decimal = Decimal("3500"),
     gbp_usd_rate: Decimal | None = Decimal("1.25"),
 ) -> tuple[MagicMock, float]:
     """Build a mock connection for compute_budget_state.
 
-    _load_mirror_equity is now imported from portfolio.py and must be patched
-    by callers via ``unittest.mock.patch("app.services.budget._load_mirror_equity")``.
-    This helper returns (conn, mirror_equity_float) so callers can supply the
-    patch return_value.
+    ``_load_mirror_equity`` and ``tax_reserve`` are imported into budget.py and patched by callers
+    (``_patched``). This helper returns (conn, mirror_equity_float) so callers can supply the mirror patch.
 
-    Cursor order (5 cursors — mirror_equity consumed by patched function):
+    Cursor order (4 cursors; mirror_equity and the reserve are consumed by patched functions):
       0: budget_config (get_budget_config)
       1: cash_balance (_load_cash_balance)
       2: deployed_capital (_load_deployed_capital)
-      3: tax estimates (_load_tax_estimates)
-      4: gbp_usd rate (_load_gbp_usd_rate)
+      3: gbp_usd rate (_load_gbp_usd_rate)
     """
     if config_row is None:
         config_row = _budget_config_row()
@@ -455,9 +454,6 @@ def _budget_conn(
     cur_config = _make_cursor(single=config_row)
     cur_cash = _make_cursor(single={"balance": cash_balance})
     cur_deployed = _make_cursor(single={"deployed": deployed})
-    cur_tax = _make_cursor(
-        single={"total_gains": total_gains, "net_gain": net_gain},
-    )
     if gbp_usd_rate is not None:
         cur_fx = _make_cursor(single={"rate": gbp_usd_rate})
     else:
@@ -465,27 +461,26 @@ def _budget_conn(
         cur_fx = _make_cursor()
         cur_fx.fetchone.return_value = None
 
-    return _make_conn([cur_config, cur_cash, cur_deployed, cur_tax, cur_fx]), mirror_equity
+    return _make_conn([cur_config, cur_cash, cur_deployed, cur_fx]), mirror_equity
+
+
+@contextlib.contextmanager
+def _patched(mirror_val: float, reserve: TaxReserve) -> Iterator[MagicMock]:
+    with (
+        unittest.mock.patch("app.services.budget._load_mirror_equity", return_value=mirror_val),
+        unittest.mock.patch("app.services.budget.tax_reserve", return_value=reserve) as m,
+    ):
+        yield m
 
 
 class TestComputeBudgetState:
     def test_full_budget_computation(self) -> None:
-        """Full happy path: cash=10000, deployed=5000, mirrors=2000,
-        higher CGT with gains=3500 net=3500 → taxable=500 → est=120 GBP,
-        rate=1.25 → tax_usd=150, buffer=5% of 17000=850,
-        available=10000-150-850=9000.
+        """Full happy path: cash=10000, deployed=5000, mirrors=2000, reserve 120 GBP, rate=1.25 → tax_usd=150.00,
+        buffer=5% of 17000=850, available=10000-150-850=9000.
         """
         conn, mirror_val = _budget_conn()
-        with (
-            unittest.mock.patch(
-                "app.services.budget._current_uk_tax_year",
-                return_value="2025/26",
-            ),
-            unittest.mock.patch(
-                "app.services.budget._load_mirror_equity",
-                return_value=mirror_val,
-            ),
-        ):
+        reserve = make_reserve("incomplete", "120")
+        with _patched(mirror_val, reserve) as m:
             state = compute_budget_state(conn)
 
         assert isinstance(state, BudgetState)
@@ -493,39 +488,30 @@ class TestComputeBudgetState:
         assert state.deployed_capital == Decimal("5000")
         assert state.mirror_equity == Decimal("2000")
         assert state.working_budget == Decimal("17000")
-
-        # Tax: total_gains=3500, net_gain=3500, ANNUAL_EXEMPT=3000
-        # taxable_net = 3500 - 3000 = 500
-        # higher_est = 500 * 0.24 = 120.00
-        assert state.estimated_tax_gbp == Decimal("120.00")
-        # tax_usd = 120.00 * 1.25 = 150.0000
-        assert state.estimated_tax_usd == Decimal("150.0000")
+        assert state.tax_reserve is reserve
+        assert state.estimated_tax_gbp == Decimal("120")
+        assert state.estimated_tax_usd == Decimal("150.00")
         assert state.gbp_usd_rate == Decimal("1.25")
-
-        # buffer = 17000 * 0.05 = 850.00
         assert state.cash_buffer_reserve == Decimal("850.0000")
-
-        # available = 10000 - 150.0000 - 850.0000 = 9000.0000
-        assert state.available_for_deployment == Decimal("9000.0000")
+        assert state.available_for_deployment == Decimal("9000.00")
         assert state.cash_buffer_pct == Decimal("0.0500")
         assert state.cgt_scenario == "higher"
-        assert state.tax_year == "2025/26"
+        assert state.conversion_diagnostic is None
+        # The reserve is read under the configured scenario, against the configured environment.
+        assert m.call_args.args[1] == "higher"
+        assert "etoro_env" in m.call_args.kwargs
+
+    def test_usd_reserve_rounds_up_to_the_cent(self) -> None:
+        conn, mirror_val = _budget_conn(gbp_usd_rate=Decimal("1.3"))
+        with _patched(mirror_val, make_reserve("incomplete", "1.10443720572584")):
+            state = compute_budget_state(conn)
+        # 1.10443720572584 * 1.3 = 1.435768... → 1.44, never 1.43.
+        assert state.estimated_tax_usd == Decimal("1.44")
 
     def test_unknown_cash_returns_none_available(self) -> None:
-        """When cash_ledger SUM is NULL, cash_balance=None,
-        working_budget=None, available=None.
-        """
+        """When cash_ledger SUM is NULL, cash_balance=None, working_budget=None, available=None."""
         conn, mirror_val = _budget_conn(cash_balance=None)
-        with (
-            unittest.mock.patch(
-                "app.services.budget._current_uk_tax_year",
-                return_value="2025/26",
-            ),
-            unittest.mock.patch(
-                "app.services.budget._load_mirror_equity",
-                return_value=mirror_val,
-            ),
-        ):
+        with _patched(mirror_val, make_reserve("incomplete", "0")):
             state = compute_budget_state(conn)
 
         assert state.cash_balance is None
@@ -533,49 +519,43 @@ class TestComputeBudgetState:
         assert state.available_for_deployment is None
         assert state.cash_buffer_reserve == Decimal("0")
 
+    def test_unavailable_reserve_has_no_figures(self) -> None:
+        """An unavailable reserve has no amount to convert: the tax figures and availability are None, not zero,
+        and a missing FX rate does not raise (there is nothing to convert)."""
+        conn, mirror_val = _budget_conn(gbp_usd_rate=None)
+        reserve = make_reserve("unavailable", reason="year_unsupported", reason_years=("2022/23",))
+        with _patched(mirror_val, reserve):
+            state = compute_budget_state(conn)
+
+        assert state.tax_reserve.reason == "year_unsupported"
+        assert state.estimated_tax_gbp is None
+        assert state.estimated_tax_usd is None
+        assert state.available_for_deployment is None
+        assert state.working_budget == Decimal("17000")
+        assert state.conversion_diagnostic is None
+
     def test_missing_gbp_usd_rate_fails_closed_when_tax_owed(self) -> None:
-        """When GBP→USD rate is missing AND there is a non-zero GBP
-        tax estimate, ``compute_budget_state`` raises FxRateUnavailable
-        rather than silently degrading ``tax_usd = 0``. Previously the
-        zero would have let an order through with no tax provision —
-        an execution-safety hole (Codex round 2 finding 2 on PR #500;
-        #502 PR C)."""
+        """A positive reserve and no GBP→USD rate raises FxRateUnavailable rather than degrading ``tax_usd = 0``
+        (#502 PR C). The exception carries the computed reserve and the state with USD null and the diagnostic."""
         from app.services.budget import FxRateUnavailable
 
         conn, mirror_val = _budget_conn(gbp_usd_rate=None)
-        with (
-            unittest.mock.patch(
-                "app.services.budget._current_uk_tax_year",
-                return_value="2025/26",
-            ),
-            unittest.mock.patch(
-                "app.services.budget._load_mirror_equity",
-                return_value=mirror_val,
-            ),
-            pytest.raises(FxRateUnavailable),
-        ):
+        reserve = make_reserve("incomplete", "120")
+        with _patched(mirror_val, reserve), pytest.raises(FxRateUnavailable) as exc:
             compute_budget_state(conn)
 
+        assert exc.value.tax_reserve is reserve
+        state = exc.value.state
+        assert state.estimated_tax_gbp == Decimal("120")
+        assert state.estimated_tax_usd is None
+        assert state.available_for_deployment is None
+        assert state.conversion_diagnostic == "fx_rate_unavailable"
+        assert state.cash_balance == Decimal("10000")
+
     def test_missing_gbp_usd_rate_when_zero_tax_owed_returns_zero(self) -> None:
-        """When GBP→USD rate is missing AND the GBP tax estimate is
-        already zero, the computation succeeds with ``tax_usd = 0``
-        — there is no figure to convert. Common in non-UK operator
-        configs."""
-        conn, mirror_val = _budget_conn(
-            gbp_usd_rate=None,
-            total_gains=Decimal("0"),
-            net_gain=Decimal("0"),
-        )
-        with (
-            unittest.mock.patch(
-                "app.services.budget._current_uk_tax_year",
-                return_value="2025/26",
-            ),
-            unittest.mock.patch(
-                "app.services.budget._load_mirror_equity",
-                return_value=mirror_val,
-            ),
-        ):
+        """A zero reserve has nothing to convert: with no rate the computation succeeds with ``tax_usd = 0``."""
+        conn, mirror_val = _budget_conn(gbp_usd_rate=None)
+        with _patched(mirror_val, make_reserve("incomplete", "0")):
             state = compute_budget_state(conn)
 
         assert state.gbp_usd_rate is None
@@ -584,55 +564,26 @@ class TestComputeBudgetState:
 
     def test_negative_available_when_over_reserved(self) -> None:
         """When tax + buffer > cash, available is negative."""
-        # cash=100, deployed=50000, mirrors=0, gains=50000, net=50000
-        # working_budget = 100 + 50000 + 0 = 50100
-        # taxable_net = 50000 - 3000 = 47000
-        # higher_est = 47000 * 0.24 = 11280
-        # tax_usd = 11280 * 1.25 = 14100
-        # buffer = 50100 * 0.05 = 2505
-        # available = 100 - 14100 - 2505 = -16505
+        # cash=100, deployed=50000, mirrors=0 → working_budget 50100; reserve 11,280 GBP * 1.25 = 14,100;
+        # buffer = 50100 * 0.05 = 2505; available = 100 - 14100 - 2505 = -16505.
         conn, mirror_val = _budget_conn(
             cash_balance=Decimal("100"),
             deployed=Decimal("50000"),
             mirror_equity=0.0,
-            total_gains=Decimal("50000"),
-            net_gain=Decimal("50000"),
         )
-        with (
-            unittest.mock.patch(
-                "app.services.budget._current_uk_tax_year",
-                return_value="2025/26",
-            ),
-            unittest.mock.patch(
-                "app.services.budget._load_mirror_equity",
-                return_value=mirror_val,
-            ),
-        ):
+        with _patched(mirror_val, make_reserve("incomplete", "11280")):
             state = compute_budget_state(conn)
 
-        assert state.available_for_deployment is not None
-        assert state.available_for_deployment < Decimal("0")
+        assert state.available_for_deployment == Decimal("-16505.00")
 
-    def test_basic_cgt_scenario_uses_basic_estimate(self) -> None:
-        """When cgt_scenario='basic', the basic rate (18%) is used."""
-        conn, mirror_val = _budget_conn(
-            config_row=_budget_config_row(scenario="basic"),
-        )
-        with (
-            unittest.mock.patch(
-                "app.services.budget._current_uk_tax_year",
-                return_value="2025/26",
-            ),
-            unittest.mock.patch(
-                "app.services.budget._load_mirror_equity",
-                return_value=mirror_val,
-            ),
-        ):
+    def test_basic_cgt_scenario_is_passed_to_the_reserve(self) -> None:
+        conn, mirror_val = _budget_conn(config_row=_budget_config_row(scenario="basic"))
+        with _patched(mirror_val, make_reserve("incomplete", "90", scenario="basic")) as m:
             state = compute_budget_state(conn)
 
         assert state.cgt_scenario == "basic"
-        # basic_est = 500 * 0.18 = 90.00
-        assert state.estimated_tax_gbp == Decimal("90.00")
+        assert m.call_args.args[1] == "basic"
+        assert state.estimated_tax_gbp == Decimal("90")
 
 
 class TestCurrentUkTaxYear:

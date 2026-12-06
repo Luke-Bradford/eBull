@@ -5,9 +5,10 @@
  * either (#2184). The heading and the sibling links always show the
  * RESOLVED symbol, so `/instrument/1001/fundamentals` reads "AAPL".
  *
- * Replaces the thin "Financials" tab as the L2 analytical view. Nine
- * panes laid out top → bottom in a single scroll column, mirroring
- * the per-domain catalog in the parent spec. Each pane is a recharts
+ * Replaces the thin "Financials" tab as the L2 analytical view. A summary
+ * strip (six headline figures with trend, #2183) opens the page; nine panes
+ * follow in three headed bands (Profitability, Cash, Capital and returns),
+ * two columns from `lg:` up. Each pane is a recharts
  * subcomponent that consumes pre-computed data from
  * `lib/fundamentalsMetrics`. The page itself does the fetching, the
  * (income, balance, cashflow) join, and the empty-state branching.
@@ -34,7 +35,7 @@
  * numbers without losing the symbol context.
  */
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { ApiError } from "@/api/client";
@@ -59,7 +60,8 @@ import { Pane } from "@/components/instrument/Pane";
 import { Term } from "@/components/Term";
 import { EmptyState } from "@/components/states/EmptyState";
 import { useAsync } from "@/lib/useAsync";
-import { joinStatements } from "@/lib/fundamentalsMetrics";
+import { buildSummary, joinStatements } from "@/lib/fundamentalsMetrics";
+import { FundamentalsSummary } from "@/components/fundamentals/FundamentalsSummary";
 
 type Period = "quarterly" | "annual";
 const VALID_PERIODS: ReadonlyArray<Period> = ["quarterly", "annual"];
@@ -150,6 +152,8 @@ export function FundamentalsPage(): JSX.Element {
       cashflow.data.rows,
     );
   }, [income.data, balance.data, cashflow.data]);
+
+  const summary = useMemo(() => buildSummary(periods), [periods]);
 
   // The route param may be a ticker OR a numeric instrument_id (#2184 —
   // the backend resolves either). The payload echoes the RESOLVED symbol,
@@ -330,80 +334,119 @@ export function FundamentalsPage(): JSX.Element {
           </Link>
         </EmptyState>
       ) : (
-        <div className="space-y-4 pt-6">
-          <Pane
-            title="P&L breakdown"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <PnlStackedChart periods={periods} currency={currency} />
-          </Pane>
-          <Pane
-            title="Margin trends"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <MarginTrendsChart periods={periods} />
-          </Pane>
-          <Pane
-            title="YoY growth"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <YoyGrowthChart periods={periods} period={period} />
-          </Pane>
-          <Pane
-            title="Cash flow waterfall"
-            scope="latest period"
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <CashflowWaterfallChart
-              period={periods[periods.length - 1] ?? null}
-              currency={currency}
-            />
-          </Pane>
-          <Pane
-            title="Net debt"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <NetDebtChart periods={periods} currency={currency} />
-          </Pane>
-          <Pane
-            title="Debt structure"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <DebtStructureChart periods={periods} currency={currency} />
-          </Pane>
-          <Pane
-            title="DuPont decomposition"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <DupontChart periods={periods} />
-          </Pane>
-          <Pane
-            title="ROIC"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <RoicChart periods={periods} />
-          </Pane>
-          <Pane
-            title="Free cash flow"
-            scope={periodScope(period)}
-            source={{ providers: ["sec_xbrl"] }}
-          >
-            <FcfChart
-              periods={periods}
-              yieldSeries={fcfYield.data}
-              currency={currency}
-            />
-          </Pane>
+        <div className="space-y-6 pt-4">
+          <FundamentalsSummary
+            tiles={summary}
+            currency={currency}
+            basis={period}
+          />
+          <Band id="profitability" title="Profitability">
+            <Pane
+              title="P&L breakdown"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <PnlStackedChart periods={periods} currency={currency} />
+            </Pane>
+            <Pane
+              title="Margin trends"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <MarginTrendsChart periods={periods} />
+            </Pane>
+            <Pane
+              title="YoY growth"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <YoyGrowthChart periods={periods} period={period} />
+            </Pane>
+          </Band>
+          <Band id="cash" title="Cash">
+            <Pane
+              title="Cash flow waterfall"
+              scope="latest period"
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <CashflowWaterfallChart
+                period={periods[periods.length - 1] ?? null}
+                currency={currency}
+              />
+            </Pane>
+            <Pane
+              title="Free cash flow"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <FcfChart
+                periods={periods}
+                yieldSeries={fcfYield.data}
+                currency={currency}
+              />
+            </Pane>
+          </Band>
+          <Band id="capital" title="Capital and returns">
+            <Pane
+              title="Net debt"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <NetDebtChart periods={periods} currency={currency} />
+            </Pane>
+            <Pane
+              title="Debt structure"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <DebtStructureChart periods={periods} currency={currency} />
+            </Pane>
+            <Pane
+              title="DuPont decomposition"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <DupontChart periods={periods} />
+            </Pane>
+            <Pane
+              title="ROIC"
+              scope={periodScope(period)}
+              source={{ providers: ["sec_xbrl"] }}
+            >
+              <RoicChart periods={periods} />
+            </Pane>
+          </Band>
         </div>
       )}
     </div>
+  );
+}
+
+/** A headed group of detail panes; two columns from `lg:` up. The id is the
+ *  anchor the summary tiles link to. */
+function Band({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <section
+      id={`fundamentals-band-${id}`}
+      aria-labelledby={`fundamentals-band-${id}-h`}
+      data-testid={`fundamentals-band-${id}`}
+    >
+      <h2
+        id={`fundamentals-band-${id}-h`}
+        className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300"
+      >
+        {title}
+      </h2>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{children}</div>
+    </section>
   );
 }
 

@@ -88,7 +88,9 @@ from datetime import date  # noqa: E402
 from decimal import Decimal  # noqa: E402
 from unittest.mock import MagicMock, patch  # noqa: E402
 
+from app.services.budget import FxRateUnavailable  # noqa: E402
 from app.services.reporting import generate_weekly_report  # noqa: E402
+from tests.fixtures.tax_reserve import make_reserve, make_state  # noqa: E402
 
 _REPORTING = "app.services.reporting"
 
@@ -139,12 +141,7 @@ class TestGenerateWeeklyReport:
             patch(f"{_REPORTING}.compute_portfolio_valuation", return_value=_fake_valuation()),
             patch(f"{_REPORTING}._benchmark_closes", return_value=dict(_NULL_BENCHMARK)),
         ):
-            mock_budget.return_value = MagicMock(
-                cash_balance=Decimal("10000"),
-                deployed_capital=Decimal("5000"),
-                estimated_tax_usd=Decimal("200"),
-                available_for_deployment=Decimal("4800"),
-            )
+            mock_budget.return_value = make_state(make_reserve("incomplete", "160"), usd="200")
             report = generate_weekly_report(
                 conn,
                 period_start=date(2026, 4, 6),
@@ -209,14 +206,7 @@ class TestGenerateMonthlyReport:
             patch(f"{_REPORTING}.compute_portfolio_valuation", return_value=_fake_valuation()),
             patch(f"{_REPORTING}._benchmark_closes", return_value=dict(_NULL_BENCHMARK)),
         ):
-            mock_budget.return_value = MagicMock(
-                cash_balance=Decimal("10000"),
-                deployed_capital=Decimal("5000"),
-                estimated_tax_usd=Decimal("200"),
-                estimated_tax_gbp=Decimal("160"),
-                available_for_deployment=Decimal("4800"),
-                tax_year="2025/26",
-            )
+            mock_budget.return_value = make_state(make_reserve("incomplete", "160"), usd="200")
             report = generate_monthly_report(
                 conn,
                 period_start=date(2026, 3, 1),
@@ -461,12 +451,7 @@ class TestJsonSerializability:
             patch(f"{_REPORTING}.compute_portfolio_valuation", return_value=_fake_valuation()),
             patch(f"{_REPORTING}._benchmark_closes", return_value=dict(_NULL_BENCHMARK)),
         ):
-            mock_budget.return_value = MagicMock(
-                cash_balance=Decimal("10000"),
-                deployed_capital=Decimal("5000"),
-                estimated_tax_usd=Decimal("200"),
-                available_for_deployment=Decimal("4800"),
-            )
+            mock_budget.return_value = make_state(make_reserve("incomplete", "160"), usd="200")
             report = generate_weekly_report(
                 conn,
                 period_start=date(2026, 4, 6),
@@ -504,14 +489,7 @@ class TestJsonSerializability:
             patch(f"{_REPORTING}.compute_portfolio_valuation", return_value=_fake_valuation()),
             patch(f"{_REPORTING}._benchmark_closes", return_value=dict(_NULL_BENCHMARK)),
         ):
-            mock_budget.return_value = MagicMock(
-                cash_balance=Decimal("10000"),
-                deployed_capital=Decimal("5000"),
-                estimated_tax_usd=Decimal("200"),
-                estimated_tax_gbp=Decimal("160"),
-                available_for_deployment=Decimal("4800"),
-                tax_year="2025/26",
-            )
+            mock_budget.return_value = make_state(make_reserve("incomplete", "160"), usd="200")
             report = generate_monthly_report(
                 conn,
                 period_start=date(2026, 3, 1),
@@ -1293,3 +1271,89 @@ class TestRetentionDeletionIsDeliberatelyAbsent2180:
 
         src = inspect.getsource(_prior_v2_chain)
         assert "LIMIT" not in src.upper()
+
+
+# ---------------------------------------------------------------------------
+# The tax reserve in both snapshots (#3616 slice 3d-4a part B2, Design 7)
+# ---------------------------------------------------------------------------
+
+
+def _snapshots(result: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    from app.services.reporting import _budget_snapshot, _tax_provision_snapshot
+
+    compute = MagicMock()
+    if isinstance(result, Exception):
+        compute.side_effect = result
+    else:
+        compute.return_value = result
+    with patch(f"{_REPORTING}.compute_budget_state", compute):
+        budget = _budget_snapshot(MagicMock())
+        provision = _tax_provision_snapshot(MagicMock())
+    json.dumps([budget, provision])  # both must be JSON-safe
+    return budget, provision
+
+
+class TestReserveInSnapshots:
+    def test_incomplete_reserve_is_stored_whole(self) -> None:
+        budget, provision = _snapshots(make_state(make_reserve("incomplete", "120"), usd="150.00"))
+        for snap in (budget, provision):
+            assert snap["tax_reserve"]["status"] == "incomplete"
+            assert snap["tax_reserve"]["total_gbp"] == "120"
+            assert [f["code"] for f in snap["tax_reserve"]["flags"]] == ["dividends_not_computed"]
+            assert snap["conversion_diagnostic"] is None
+        assert budget["estimated_tax_usd"] == "150.00"
+        assert budget["available_for_deployment"] == "9000"
+        assert (provision["estimated_tax_gbp"], provision["estimated_tax_usd"]) == ("120", "150.00")
+
+    def test_year_unsupported_reserve_has_null_amounts_and_its_years(self) -> None:
+        reserve = make_reserve("unavailable", reason="year_unsupported", reason_years=("2022/23",))
+        budget, provision = _snapshots(make_state(reserve, usd=None))
+        for snap in (budget, provision):
+            assert snap["tax_reserve"]["status"] == "unavailable"
+            assert snap["tax_reserve"]["reason"] == "year_unsupported"
+            assert snap["tax_reserve"]["reason_years"] == ["2022/23"]
+            assert snap["tax_reserve"]["total_gbp"] is None
+        assert (budget["estimated_tax_usd"], budget["available_for_deployment"]) == (None, None)
+        assert (provision["estimated_tax_gbp"], provision["estimated_tax_usd"]) == (None, None)
+
+    def test_a_positive_gbp_reserve_with_no_fx_rate_keeps_the_reserve(self) -> None:
+        reserve = make_reserve("incomplete", "120")
+        state = make_state(reserve, usd=None, diagnostic="fx_rate_unavailable")
+        budget, provision = _snapshots(FxRateUnavailable("no rate", reserve, state))
+        for snap in (budget, provision):
+            assert snap["tax_reserve"]["total_gbp"] == "120"
+            assert snap["conversion_diagnostic"] == "fx_rate_unavailable"
+        # The figures that did not depend on the rate are kept; those that did are null.
+        assert budget["cash_balance"] == "10000"
+        assert (budget["estimated_tax_usd"], budget["available_for_deployment"]) == (None, None)
+        assert (provision["estimated_tax_gbp"], provision["estimated_tax_usd"]) == ("120", None)
+
+
+@pytest.mark.parametrize(
+    ("job", "generator"), [("weekly_report", "generate_weekly_report"), ("monthly_report", "generate_monthly_report")]
+)
+def test_report_jobs_generate_inside_one_repeatable_read_transaction(job: str, generator: str) -> None:
+    """The reserve reads the effective tax matching run in one snapshot, so the job sets the isolation level on its
+    fresh connection before the first statement (3d-4a Design 1)."""
+    import contextlib
+
+    import psycopg
+
+    from app.workers import scheduler
+
+    conn = MagicMock()
+    seen: list[Any] = []
+
+    def generate(c: Any, *_: Any) -> dict[str, Any]:
+        seen.append(c.isolation_level)
+        return {}
+
+    with (
+        patch.object(scheduler, "_tracked_job", return_value=contextlib.nullcontext(MagicMock())),
+        patch.object(scheduler, "connect_job", return_value=contextlib.nullcontext(conn)),
+        patch(f"{_REPORTING}.{generator}", side_effect=generate),
+        patch(f"{_REPORTING}.persist_report_snapshot"),
+    ):
+        getattr(scheduler, job)()
+
+    assert seen == [psycopg.IsolationLevel.REPEATABLE_READ]

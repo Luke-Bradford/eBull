@@ -845,19 +845,24 @@ Source candidates: CME Group reference data (futures spec), LME (metals).
 
 | Capability | `2` Commodity | `40` CME |
 |------------|---------------|----------|
-| filings | `[]` | `[]` |
-| fundamentals | `[]` | `[]` |
-| dividends | `[]` | `[]` |
-| insider | `[]` | `[]` |
-| analyst | _pending #521_ | _pending #521_ |
-| ratings | `[]` | `[]` |
-| esg | `[]` | `[]` |
-| ownership | `[]` (CFTC COT — separate from equity ownership; defer) | `[]` |
-| corporate_events | _pending #521_ (contract roll dates, expiries) | _pending #521_ |
-| business_summary | _pending #521_ (contract spec) | _pending #521_ |
-| officers | `[]` | `[]` |
+| filings | `[]` (a futures contract is not an issuer and has no issuer filing stream) | `[]` (a CME futures contract is not an issuer) |
+| fundamentals | `[]` (no issuer financial statements for a commodity contract) | `[]` (no issuer financial statements for a CME futures contract) |
+| dividends | `[]` (contracts do not pay dividends) | `[]` (contracts do not pay dividends) |
+| insider | `[]` (no corporate insider population) | `[]` (no corporate insider population) |
+| analyst | `[]` (LME publishes contract reference data, not analyst recommendations or target prices) | `[]` (CME publishes contract reference data, not analyst recommendations or target prices) |
+| ratings | `[]` (no issuer credit or quality rating applies to a contract) | `[]` (no issuer credit or quality rating applies to a contract) |
+| esg | `[]` (no contract-level ESG score or controversy feed) | `[]` (no contract-level ESG score or controversy feed) |
+| ownership | `[]` (CFTC COT is a separate positioning dataset, not equity beneficial ownership) | `[]` (CFTC COT is a separate positioning dataset, not equity beneficial ownership) |
+| corporate_events | `[]` (unverified: no terms-compatible, documented LME response or exchange-wide identifier cross-walk was captured for prompt-date and settlement lifecycle) | `[]` (unverified: CME's public product page was found, but no documented, terms-compatible calendar response was captured for first-notice or last-trade dates) |
+| business_summary | `[]` (unverified: no terms-compatible, documented LME response or exchange-wide identifier cross-walk was captured for contract terms) | `[]` (unverified: CME's public product page was found, but no documented, terms-compatible reference-data response was captured for product terms) |
+| officers | `[]` (a contract has no officers or directors) | `[]` (a contract has no officers or directors) |
 
-Most cells legitimately empty — commodities don't carry equity-style data. Pending cells are the few that map.
+Source assessment:
+
+- `lme`: the public [LME Copper contract specification](https://www.lme.com/en/metals/non-ferrous/lme-copper/contract-specifications) was evaluated. It is metal-specific and keyed by LME's `CA` trading symbol; no documented, terms-compatible structured response was captured. [`2_lme_CA.json`](research/per-exchange-samples/2_lme_CA.json) records that unavailable capture rather than claiming it is provider data.
+- `cme`: the public [CME Crude Oil contract specification](https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.contractSpecs.html) was evaluated. The previously considered `CmeWS` product-calendar path is undocumented and is not selected as an integration path. [`40_cme_CL.json`](research/per-exchange-samples/40_cme_CL.json) records that unavailable capture rather than claiming it is provider data.
+
+Neither source is an issuer-disclosure provider. All cells remain empty until an implementation proposal establishes a documented, terms-compatible source and provider-native identifier cross-walk; price, quote and candle ingestion remains eToro's responsibility under the settled market-data source rule.
 
 ## FX — investigation ticket #522
 
