@@ -370,7 +370,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/api/portfolio.py",
-        399,
+        400,
         "portfolio-risk benchmark closes",
         "WINDOWED",
         ("caller_span_whole_history",),
