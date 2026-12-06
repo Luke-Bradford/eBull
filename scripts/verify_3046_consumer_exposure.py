@@ -410,7 +410,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/mcp_server.py",
-        234,
+        231,
         "instrument detail technical signals",
         "DERIVED_COLUMN",
         (*_RETURN_COLS, *_TA_COLS, "volatility_30d"),

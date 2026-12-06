@@ -35,10 +35,7 @@ _THESIS_SUMMARY_MAX_CHARS = 500
 @contextmanager
 def _read_connection() -> Iterator[psycopg.Connection[Any]]:
     """Open one read-only transaction, so a tool reads a consistent snapshot."""
-    with psycopg.connect(
-        settings.database_url,
-        options="-c default_transaction_read_only=on",
-    ) as conn:
+    with psycopg.connect(settings.database_url) as conn:
         conn.isolation_level = IsolationLevel.REPEATABLE_READ
         conn.read_only = True
         with conn.transaction():

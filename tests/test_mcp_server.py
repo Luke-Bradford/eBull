@@ -38,6 +38,21 @@ def test_lists_only_v1_read_tools() -> None:
     assert {tool.name for tool in tools} == MCP_TOOL_NAMES
 
 
+def test_read_connection_is_repeatable_read_and_read_only(
+    ebull_test_conn: psycopg.Connection[tuple],
+) -> None:
+    """The production reader opens a consistent transaction that rejects writes."""
+    assert not ebull_test_conn.closed
+    with mcp_server._read_connection() as conn:
+        assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            with conn.transaction():
+                conn.execute(
+                    """INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable)
+                       VALUES (20602, 'READONLY', 'Read only test plc', TRUE)"""
+                )
+
+
 def test_each_read_tool_returns_test_database_data(
     ebull_test_conn: psycopg.Connection[tuple], monkeypatch: pytest.MonkeyPatch
 ) -> None:
