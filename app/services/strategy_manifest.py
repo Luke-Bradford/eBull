@@ -164,6 +164,7 @@ from app.services.strategies.s12_cheapest_band_price_gated_breakout import (
     s12_identity,
     s12_signals,
 )
+from app.services.strategy_cadence import ConfirmationBasis, EvaluationCadence, validate_declaration
 from app.services.strategy_exit_levels_batch import (
     s4_exit_levels_batch,
     s5_exit_levels_batch,
@@ -411,6 +412,14 @@ class StrategyEntry:
     signal_kinds: frozenset[SignalKind]
     exit_regime: ExitRegimeFactory
     decision_calendar: DecisionCalendar
+    #: #2465. How often, and on what confirmed state, this strategy is evaluated.
+    #: Execution semantics, not presentation: a daily-close strategy evaluates only
+    #: AFTER the completed bar and targets the already-declared next executable fill.
+    #: Required, so no strategy can be registered without saying so. Identity-bearing
+    #: via ``strategy_cadence.cadence_identity_violations`` (the default adds nothing
+    #: to params, so no stored version rotates).
+    evaluation_cadence: EvaluationCadence
+    confirmation_basis: ConfirmationBasis
     #: ``per_series`` only.
     signals: PerSeriesSignals | None = None
     #: ``cross_sectional`` only, all three together.
@@ -452,6 +461,7 @@ class StrategyEntry:
             # exclusion in the UI and in a job note, which reads as "retired for no
             # reason" -- the silent skip this field exists to prevent.
             raise ValueError(f"{self.strategy_id} declares a blank retired_reason; retirement must name its reason")
+        validate_declaration(self.strategy_id, self.evaluation_cadence, self.confirmation_basis)
         if self.purpose not in STRATEGY_PURPOSES:
             raise ValueError(f"unknown strategy purpose {self.purpose!r}; must be one of {sorted(STRATEGY_PURPOSES)}")
         if self.strategy_class not in STRATEGY_CLASSES:
@@ -1145,6 +1155,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry", "exit"}),
             exit_regime=_s1_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s1_signals,
             retired_reason=_RETIRED_GROSS_NEGATIVE,
         ),
@@ -1156,6 +1168,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s2_exit_regime,
             decision_calendar=rebalance_dates,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             member=_s2_member,
             select=s2_select,
             min_participants=MIN_CROSS_SECTION,
@@ -1169,6 +1183,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry", "exit"}),
             exit_regime=_s3_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s3_signals,
             retired_reason=_RETIRED_SHORT_OF_THE_BAR,
         ),
@@ -1180,6 +1196,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s4_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s4_signals,
             exit_levels=_s4_exit_levels,
             exit_levels_batch=s4_exit_levels_batch,
@@ -1192,6 +1210,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s5_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s5_signals,
             exit_levels=_s5_exit_levels,
             exit_levels_batch=s5_exit_levels_batch,
@@ -1205,6 +1225,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s6_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s6_signals,
             exit_levels=_s6_exit_levels,
             exit_levels_batch=s6_exit_levels_batch,
@@ -1218,6 +1240,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry", "exit"}),
             exit_regime=_s7_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s7_signals,
             exit_levels=_s7_exit_levels,
             exit_levels_batch=s7_exit_levels_batch,
@@ -1231,6 +1255,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s8_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s8_signals,
             exit_levels=_s8_exit_levels,
             exit_levels_batch=s8_exit_levels_batch,
@@ -1243,6 +1269,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s9_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s9_signals,
             exit_levels=_s9_exit_levels,
             exit_levels_batch=s9_exit_levels_batch,
@@ -1256,6 +1284,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry", "exit"}),
             exit_regime=_s10_exit_regime,
             decision_calendar=s10_rebalance_dates,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             member=_s10_entry_member,
             select=s10_entry_select,
             min_participants=S10_MIN_CROSS_SECTION,
@@ -1284,6 +1314,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s11_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s11_signals,
             exit_levels=_s11_exit_levels,
             exit_levels_batch=s4_exit_levels_batch,
@@ -1305,6 +1337,8 @@ STRATEGY_MANIFEST: Mapping[str, StrategyEntry] = MappingProxyType(
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s12_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s12_signals,
             exit_levels=_s12_exit_levels,
             exit_levels_batch=s4_exit_levels_batch,

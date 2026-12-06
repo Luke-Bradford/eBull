@@ -449,6 +449,8 @@ class TestEntryRefusesAContradictoryRegistration:
                 signal_pair=True, level_based=False, max_hold_bars=None, rebalance_dates=None
             ),
             "decision_calendar": lambda calendar: None,
+            "evaluation_cadence": "completed_daily_bar",
+            "confirmation_basis": "completed_bar_close",
             "signals": STRATEGY_MANIFEST[SPEC_S1].signals,
         }
         base.update(overrides)

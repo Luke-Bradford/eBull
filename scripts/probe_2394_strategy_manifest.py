@@ -49,6 +49,8 @@ PROBES: tuple[Probe, ...] = (
             signal_kinds=frozenset({"entry"}),
             exit_regime=_s4_exit_regime,
             decision_calendar=_no_decision_calendar,
+            evaluation_cadence="completed_daily_bar",
+            confirmation_basis="completed_bar_close",
             signals=_s4_signals,
         ),
 """,

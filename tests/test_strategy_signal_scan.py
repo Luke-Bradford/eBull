@@ -333,6 +333,8 @@ class TestCrossSectionalResolution:
                 signal_kinds=entry.signal_kinds,
                 exit_regime=entry.exit_regime,
                 decision_calendar=entry.decision_calendar,
+                evaluation_cadence=entry.evaluation_cadence,
+                confirmation_basis=entry.confirmation_basis,
                 member=entry.member,
                 select=lambda when, scores: frozenset({999_999}),
                 min_participants=entry.min_participants,
