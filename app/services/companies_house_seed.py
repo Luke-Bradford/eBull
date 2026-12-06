@@ -154,3 +154,33 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
         conflicts=conflicts,
         errors=errors,
     )
+
+
+def find_instruments_needing_filing_backfill(conn: psycopg.Connection, *, limit: int = 200) -> list[str]:  # type: ignore[type-arg]
+    """Tradable instruments with a Companies House number and no CH filing yet.
+
+    The stream only carries events from its resume point forward, so these are
+    the companies whose history REST must supply once: newly seeded ones, and
+    earlier ones whose backfill failed or whose seeding preceded the stream.
+    """
+    rows = conn.execute(
+        """
+        SELECT i.instrument_id::text
+        FROM instruments i
+        JOIN external_identifiers ei
+          ON ei.instrument_id = i.instrument_id
+         AND ei.provider = 'companies_house'
+         AND ei.identifier_type = 'company_number'
+         AND ei.is_primary = TRUE
+        WHERE i.is_tradable = TRUE
+          AND NOT EXISTS (
+              SELECT 1 FROM filing_events fe
+              WHERE fe.instrument_id = i.instrument_id
+                AND fe.provider = 'companies_house'
+          )
+        ORDER BY i.instrument_id
+        LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]

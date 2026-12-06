@@ -85,4 +85,141 @@ def test_consumer_reconnects_from_the_last_acknowledged_timepoint(monkeypatch: p
     summary = consume_filing_stream(conn, client)
 
     assert summary.events_seen == 1
-    assert client.iter_events.call_args_list == [((None,), {}), ((None,), {})]
+    assert [c.args[0] for c in client.iter_events.call_args_list] == [None, None]
+
+
+class _Tx:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *_args):
+        return False
+
+
+def _conn() -> MagicMock:
+    conn = MagicMock()
+    conn.transaction.return_value = _Tx()
+    conn.execute.return_value.fetchall.return_value = []
+    return conn
+
+
+def _status_error(code: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", companies_house_stream.STREAM_URL)
+    return httpx.HTTPStatusError("x", request=request, response=httpx.Response(code, request=request))
+
+
+def _good_payload() -> dict:
+    fixture = Path(__file__).with_name("fixtures") / "companies_house_stream_filing_event.json"
+    return json.loads(fixture.read_text())
+
+
+def test_invalid_event_is_skipped_without_advancing_the_watermark(monkeypatch: pytest.MonkeyPatch) -> None:
+    marks: list[str] = []
+    client = MagicMock()
+    client.iter_events.return_value = iter([{"bad": 1}, _good_payload()])
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+    monkeypatch.setattr(companies_house_stream, "set_watermark", lambda *_a, **kw: marks.append(kw["watermark"]))
+
+    summary = consume_filing_stream(_conn(), client)
+
+    assert summary.events_seen == 1
+    assert marks == ["123456"]
+
+
+def test_only_invalid_events_never_set_the_watermark(monkeypatch: pytest.MonkeyPatch) -> None:
+    marks: list[str] = []
+    client = MagicMock()
+    client.iter_events.return_value = iter([{"bad": 1}])
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+    monkeypatch.setattr(companies_house_stream, "set_watermark", lambda *_a, **kw: marks.append(kw["watermark"]))
+
+    consume_filing_stream(_conn(), client)
+
+    assert marks == []
+
+
+def test_auth_failure_is_fatal_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = MagicMock()
+    client.iter_events.side_effect = _status_error(401)
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+    monkeypatch.setattr(companies_house_stream.time, "sleep", lambda *_a: pytest.fail("must not retry"))
+
+    with pytest.raises(companies_house_stream.StreamFatalError):
+        consume_filing_stream(_conn(), client)
+    assert client.iter_events.call_count == 1
+
+
+def test_stale_timepoint_416_resumes_from_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.watermarks import Watermark
+
+    client = MagicMock()
+    client.iter_events.side_effect = [_status_error(416), iter([])]
+    stored = MagicMock(spec=Watermark)
+    stored.watermark = "old"
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: stored)
+
+    consume_filing_stream(_conn(), client)
+
+    assert [c.args[0] for c in client.iter_events.call_args_list] == ["old", None]
+
+
+def test_server_error_retries_with_growing_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    client = MagicMock()
+    client.iter_events.side_effect = [_status_error(503), _status_error(503), iter([])]
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+    monkeypatch.setattr(companies_house_stream.time, "sleep", sleeps.append)
+
+    consume_filing_stream(_conn(), client)
+
+    assert sleeps == [1.0, 2.0]
+
+
+def test_deadline_is_passed_to_the_client_so_an_idle_stream_cannot_overshoot(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = MagicMock()
+    client.iter_events.return_value = iter([])
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+
+    consume_filing_stream(_conn(), client, max_seconds=5.0)
+
+    deadline = client.iter_events.call_args.args[1]
+    assert deadline is not None and deadline - companies_house_stream.time.monotonic() <= 5.0
+
+
+def test_client_stops_at_the_deadline_despite_keepalives_and_skips_bad_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = ["", "not json", "[1]", json.dumps(_good_payload()), "", ""]
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_lines(self):
+            yield from lines
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    class _Client:
+        def __init__(self, **_kw) -> None:
+            pass
+
+        def stream(self, *_a, **_kw):
+            return _Resp()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(companies_house_stream.httpx, "Client", _Client)
+    client = companies_house_stream.CompaniesHouseStreamClient("k")
+
+    live = list(client.iter_events(None, companies_house_stream.time.monotonic() + 60))
+    expired = list(client.iter_events(None, companies_house_stream.time.monotonic() - 1))
+
+    assert len(live) == 1
+    assert expired == []

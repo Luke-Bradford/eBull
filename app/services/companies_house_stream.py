@@ -30,10 +30,18 @@ PROVIDER = "companies_house"
 IDENTIFIER_TYPE = "company_number"
 MAX_CONSUME_SECONDS = 300.0
 _RECONNECT_DELAY_SECONDS = 1.0
+_MAX_RECONNECT_DELAY_SECONDS = 30.0
+_READ_TIMEOUT_SECONDS = 60.0
+_RETRYABLE_STATUSES = frozenset({408, 425, 429})
+_STALE_TIMEPOINT_STATUS = 416
 
 
-class StreamEventError(ValueError):
+class StreamEventError(Exception):
     """An event cannot be safely acknowledged with a newer timepoint."""
+
+
+class StreamFatalError(Exception):
+    """The stream rejected the request in a way a retry cannot fix (e.g. a 401)."""
 
 
 @dataclass(frozen=True)
@@ -51,7 +59,9 @@ class StreamSummary:
 
 
 class StreamClient(Protocol):
-    def iter_events(self, timepoint: str | None) -> Iterator[Mapping[str, object]]: ...
+    def iter_events(self, timepoint: str | None, deadline: float | None = None) -> Iterator[Mapping[str, object]]:
+        """Yield events until the stream ends or ``deadline`` (a ``time.monotonic`` value) passes."""
+        ...
 
 
 class CompaniesHouseStreamClient:
@@ -60,18 +70,31 @@ class CompaniesHouseStreamClient:
     def __init__(self, api_key: str) -> None:
         self._api_key = api_key
 
-    def iter_events(self, timepoint: str | None) -> Iterator[Mapping[str, object]]:
+    def iter_events(self, timepoint: str | None, deadline: float | None = None) -> Iterator[Mapping[str, object]]:
         params = {"timepoint": timepoint} if timepoint else None
-        timeout = httpx.Timeout(connect=30.0, read=60.0, write=30.0, pool=30.0)
+        # The read timeout never exceeds the time left, so an idle stream cannot
+        # hold the caller past its deadline.
+        read = _READ_TIMEOUT_SECONDS
+        if deadline is not None:
+            read = max(1.0, min(read, deadline - time.monotonic()))
+        timeout = httpx.Timeout(connect=30.0, read=read, write=30.0, pool=30.0)
         with httpx.Client(auth=(self._api_key, ""), timeout=timeout) as client:
             with client.stream("GET", STREAM_URL, params=params) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
-                    if not line:
+                    # Keepalive blank lines must not keep the connection past the deadline.
+                    if deadline is not None and time.monotonic() >= deadline:
+                        return
+                    if not line.strip():
                         continue
-                    payload = json.loads(line)
+                    try:
+                        payload = json.loads(line)
+                    except json.JSONDecodeError:
+                        logger.warning("Companies House stream: skipping a non-JSON line")
+                        continue
                     if not isinstance(payload, dict):
-                        raise StreamEventError("Companies House stream event must be an object")
+                        logger.warning("Companies House stream: skipping a non-object event")
+                        continue
                     yield payload
 
 
@@ -99,6 +122,17 @@ def parse_stream_event(payload: Mapping[str, object]) -> StreamFilingEvent:
     return StreamFilingEvent(company_number=uri_parts[1], filing=filing, timepoint=str(timepoint))
 
 
+def _wait_to_reconnect(started: float, max_seconds: float, failures: int, timepoint: str | None) -> bool:
+    """Back off before a reconnect; True when the time cap leaves no room for one."""
+    delay = min(_RECONNECT_DELAY_SECONDS * 2 ** (failures - 1), _MAX_RECONNECT_DELAY_SECONDS)
+    remaining = max_seconds - (time.monotonic() - started)
+    if remaining <= delay:
+        return True
+    logger.warning("Companies House stream disconnected; reconnecting from timepoint %s in %.0fs", timepoint, delay)
+    time.sleep(delay)
+    return False
+
+
 def consume_filing_stream(
     conn: psycopg.Connection[Any],
     client: StreamClient,
@@ -109,16 +143,27 @@ def consume_filing_stream(
     watermark = get_watermark(conn, WATERMARK_SOURCE, WATERMARK_KEY)
     timepoint = watermark.watermark if watermark else None
     started = time.monotonic()
-    events_seen = filings_upserted = 0
+    deadline = started + max_seconds
+    events_seen = filings_upserted = events_rejected = 0
     capped = False
+    failures = 0
 
     while True:
         try:
-            for payload in client.iter_events(timepoint):
-                if time.monotonic() - started >= max_seconds:
+            for payload in client.iter_events(timepoint, deadline):
+                if time.monotonic() >= deadline:
                     capped = True
                     break
-                event = parse_stream_event(payload)
+                try:
+                    event = parse_stream_event(payload)
+                except StreamEventError:
+                    # Passed over without acknowledgement: only a later valid
+                    # event moves the cursor, so a bad one never advances it
+                    # and never blocks the stream.
+                    events_rejected += 1
+                    logger.warning("Companies House stream: skipping an invalid event", exc_info=True)
+                    continue
+                failures = 0
                 events_seen += 1
                 with conn.transaction():
                     instrument_rows = conn.execute(
@@ -132,6 +177,8 @@ def consume_filing_stream(
                         """,
                         (PROVIDER, IDENTIFIER_TYPE, event.company_number),
                     ).fetchall()
+                    # _upsert_filing stores the raw filing payload in
+                    # filing_events.raw_payload_json in this same transaction.
                     results = _normalise_filings(event.company_number, [event.filing], None, None, None)
                     for (instrument_id,) in instrument_rows:
                         for result in results:
@@ -139,6 +186,7 @@ def consume_filing_stream(
                                 filings_upserted += 1
                     # An event for a company outside our universe still advances this
                     # global cursor; otherwise that one event would replay forever.
+                    # Such companies get their history from the REST backfill once seeded.
                     set_watermark(
                         conn,
                         source=WATERMARK_SOURCE,
@@ -147,16 +195,30 @@ def consume_filing_stream(
                     )
                 timepoint = event.timepoint
             break
-        except httpx.HTTPError:
-            if time.monotonic() - started >= max_seconds:
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == _STALE_TIMEPOINT_STATUS and timepoint is not None:
+                # The stored cursor is outside the stream's retention window.
+                # Resume from the live edge; the gap is closed by REST backfill.
+                logger.error("Companies House stream rejected timepoint %s (416); resuming from live", timepoint)
+                timepoint = None
+                continue
+            if status < 500 and status not in _RETRYABLE_STATUSES:
+                raise StreamFatalError(f"Companies House stream refused the request: HTTP {status}") from exc
+            failures += 1
+            if _wait_to_reconnect(started, max_seconds, failures, timepoint):
                 capped = True
                 break
-            logger.warning("Companies House stream disconnected; reconnecting from timepoint %s", timepoint)
-            time.sleep(_RECONNECT_DELAY_SECONDS)
+        except httpx.HTTPError, httpx.StreamError:
+            failures += 1
+            if _wait_to_reconnect(started, max_seconds, failures, timepoint):
+                capped = True
+                break
 
     logger.info(
-        "Companies House stream: events=%d filings_upserted=%d capped=%s",
+        "Companies House stream: events=%d rejected=%d filings_upserted=%d capped=%s",
         events_seen,
+        events_rejected,
         filings_upserted,
         capped,
     )

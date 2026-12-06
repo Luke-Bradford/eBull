@@ -84,6 +84,7 @@ def test_daily_research_refresh_uses_autocommit_for_rest_backfill(monkeypatch: p
         "seed_company_numbers",
         MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",))),
     )
+    monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=[]))
     received: list[bool] = []
 
     def _refresh(**kwargs: Any) -> MagicMock:
@@ -221,3 +222,62 @@ def test_daily_research_refresh_skips_ch_rest_backfill_when_seed_raises(monkeypa
     scheduler.daily_research_refresh()
 
     assert providers == []
+
+
+def test_daily_research_refresh_backfills_seeded_and_unbackfilled_companies_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_tracked_job(monkeypatch)
+    stub_settings = MagicMock()
+    stub_settings.companies_house_api_key = "key"
+    stub_settings.companies_house_stream_api_key = None
+    stub_settings.enable_filings_fetch_dedupe = True
+    monkeypatch.setattr(scheduler, "settings", stub_settings)
+    monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
+    monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
+    monkeypatch.setattr(
+        ch_seed, "seed_company_numbers", MagicMock(return_value=MagicMock(seeded_instrument_ids=("1", "2")))
+    )
+    monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=["2", "3"]))
+    ids: list[Any] = []
+
+    def _refresh(**kwargs: Any) -> MagicMock:
+        ids.append(kwargs["instrument_ids"])
+        return _summary()
+
+    monkeypatch.setattr(scheduler, "refresh_filings", _refresh)
+
+    scheduler.daily_research_refresh()
+
+    assert ids == [["1", "2", "3"]]
+
+
+def test_daily_research_refresh_survives_a_stream_failure_and_still_backfills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import companies_house_stream as stream_mod
+
+    _stub_tracked_job(monkeypatch)
+    stub_settings = MagicMock()
+    stub_settings.companies_house_api_key = "key"
+    stub_settings.companies_house_stream_api_key = "stream-key"
+    stub_settings.enable_filings_fetch_dedupe = True
+    monkeypatch.setattr(scheduler, "settings", stub_settings)
+    monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
+    monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
+    monkeypatch.setattr(stream_mod, "consume_filing_stream", MagicMock(side_effect=RuntimeError("boom")))
+    monkeypatch.setattr(
+        ch_seed, "seed_company_numbers", MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",)))
+    )
+    monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=[]))
+    providers: list[str] = []
+
+    def _refresh(**kwargs: Any) -> MagicMock:
+        providers.append(kwargs["provider_name"])
+        return _summary()
+
+    monkeypatch.setattr(scheduler, "refresh_filings", _refresh)
+
+    scheduler.daily_research_refresh()
+
+    assert providers == ["companies_house"]

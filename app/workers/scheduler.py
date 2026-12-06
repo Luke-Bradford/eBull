@@ -5293,12 +5293,17 @@ def daily_research_refresh() -> None:
         if settings.companies_house_stream_api_key:
             from app.services.companies_house_stream import CompaniesHouseStreamClient, consume_filing_stream
 
-            with connect_job(autocommit=True) as conn:
-                stream_summary = consume_filing_stream(
-                    conn,
-                    CompaniesHouseStreamClient(settings.companies_house_stream_api_key),
-                )
-            total_rows += stream_summary.filings_upserted
+            # Fail-soft: a stream failure must not skip the REST backfill or
+            # the rest of the job.  The window is capped (MAX_CONSUME_SECONDS).
+            try:
+                with connect_job(autocommit=True) as conn:
+                    stream_summary = consume_filing_stream(
+                        conn,
+                        CompaniesHouseStreamClient(settings.companies_house_stream_api_key),
+                    )
+                total_rows += stream_summary.filings_upserted
+            except Exception:
+                logger.warning("CH filing stream failed; continuing with the rest of the job", exc_info=True)
 
         # REST remains only for the one-time history backfill immediately after
         # an identifier was seeded for a newly discovered UK company.
@@ -5309,14 +5314,23 @@ def daily_research_refresh() -> None:
             ):
                 # #509: resolve company_number for uk_equity instruments first;
                 # unmatched names are logged, never guessed.
-                from app.services.companies_house_seed import seed_company_numbers
+                from app.services.companies_house_seed import (
+                    find_instruments_needing_filing_backfill,
+                    seed_company_numbers,
+                )
 
                 try:
                     seed_summary = seed_company_numbers(conn, ch)
                 except Exception:
                     logger.warning("CH seed failed; skipping REST history backfill", exc_info=True)
                 else:
-                    backfill_ids = list(seed_summary.seeded_instrument_ids)
+                    # Newly seeded companies plus any earlier one still without
+                    # a CH filing (failed earlier backfill, or seeded before the stream).
+                    backfill_ids = list(
+                        dict.fromkeys(
+                            [*seed_summary.seeded_instrument_ids, *find_instruments_needing_filing_backfill(conn)]
+                        )
+                    )
                     if backfill_ids:
                         ch_summary: FilingsRefreshSummary = refresh_filings(
                             provider=ch,
