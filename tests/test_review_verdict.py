@@ -75,7 +75,8 @@ def test_the_review_job_gates_on_this_script_for_every_reviewed_pr() -> None:
     assert "STOP_REASON" not in gate["run"]
     # The required `review` check is always posted last, from the verdict; failure when none was reached.
     check = steps[names.index("Post the review check")]
-    assert check["if"] == "always()"
+    # Not always(): a cancelled run must not post a false failure (PR #4065 review).
+    assert check["if"] == "${{ !cancelled() }}"
     assert names.index("Post the review check") == len(steps) - 1
     assert "-f name=review" in check["run"]
     assert "steps.verdict.outputs.conclusion" in check["env"]["CONCLUSION"]

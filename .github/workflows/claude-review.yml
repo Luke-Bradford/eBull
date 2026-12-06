@@ -550,11 +550,12 @@ jobs:
           fi
           echo "Review verdict: $VERDICT"
 
-      # Always posts the required `review` check on the PR head, so a PR never waits
-      # on a missing check: the verdict above; success for a doc-only skip; failure
-      # when an earlier step failed (no verdict was reached).
+      # Posts the required `review` check on the PR head, so a PR never waits on a
+      # missing check: the verdict above; success for a doc-only skip; failure when an
+      # earlier step failed (no verdict was reached). A cancelled run posts nothing, so
+      # it never leaves a false failure; the next push or a re-run posts the check.
       - name: Post the review check
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
