@@ -27,16 +27,18 @@ afterEach(() => {
 });
 
 describe("ThemeProvider", () => {
-  it("defaults to system preference when no localStorage entry exists", () => {
+  it("defaults to dark preference when no localStorage entry exists", () => {
     render(
       <ThemeProvider>
         <Probe />
       </ThemeProvider>,
     );
-    expect(screen.getByTestId("pref")).toHaveTextContent("system");
+    expect(screen.getByTestId("pref")).toHaveTextContent("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
   it("setPreference('dark') persists to localStorage and toggles <html class='dark'>", async () => {
+    window.localStorage.setItem("ebull.theme", "light");
     render(
       <ThemeProvider>
         <Probe />
@@ -73,14 +75,14 @@ describe("ThemeProvider", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
-  it("ignores garbage in localStorage and falls back to system", () => {
+  it("ignores garbage in localStorage and falls back to dark", () => {
     window.localStorage.setItem("ebull.theme", "neon");
     render(
       <ThemeProvider>
         <Probe />
       </ThemeProvider>,
     );
-    expect(screen.getByTestId("pref")).toHaveTextContent("system");
+    expect(screen.getByTestId("pref")).toHaveTextContent("dark");
   });
 
   it("system preference resolves via prefers-color-scheme media query", () => {

@@ -3,6 +3,7 @@ import { BootstrapNudgeBanner } from "@/components/dashboard/BootstrapNudgeBanne
 import { OpenFigiKeyNudgeBanner } from "@/components/dashboard/OpenFigiKeyNudgeBanner";
 import { Sidebar } from "@/layout/Sidebar";
 import { Header } from "@/layout/Header";
+import { StatusBar } from "@/layout/StatusBar";
 
 export function AppShell() {
   return (
@@ -48,9 +49,10 @@ export function AppShell() {
             and it does NOT capture `position:fixed` descendants, so
             Modal's `fixed inset-0` overlay still anchors to the
             viewport. See docs/review-prevention-log.md. */}
-        <main className="relative flex-1 overflow-auto px-6 pb-6">
+        <main className="relative flex-1 overflow-auto px-3 pb-3">
           <Outlet />
         </main>
+        <StatusBar />
       </div>
     </div>
   );
