@@ -739,8 +739,9 @@ def _value_score(
     thesis_stance: str | None = None,
 ) -> tuple[float, list[str]]:
     """
-    Fundamentals-derived value score: P/E attractiveness (50%) and FCF yield
-    (50%), re-normalised across the available components.
+    Fundamentals-derived value score: P/E attractiveness and FCF yield,
+    equally weighted (0.35 each) and re-normalised across the available
+    components.
 
     #3624 — no absolute price target enters this score. The thesis' bear/base/bull
     per-share values (and any analyst target) are uninformative in absolute
