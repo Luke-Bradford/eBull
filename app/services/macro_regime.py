@@ -11,7 +11,9 @@ portfolio weights or alter order decisions.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
 from enum import StrEnum
@@ -19,6 +21,7 @@ from typing import Final
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Json
 
 RULE_SET_VERSION: Final = "oecd-business-cycle-clock-v1"
 TREND_LEVEL: Final = Decimal("0")
@@ -33,6 +36,15 @@ _REQUIRED_DATASETS: Final = {
     "fred_breakeven_inflation": "T10YIE",
     "fred_vix": "VIXCLS",
 }
+MACRO_REGIME_DATASET_KEYS: Final = tuple(_REQUIRED_DATASETS)
+
+
+@dataclass(frozen=True)
+class DerivedMacroRegime:
+    """One deterministic classification and the source-observation cutoff."""
+
+    as_of_date: date
+    regime: MacroRegime
 
 
 class MacroRegime(StrEnum):
@@ -86,6 +98,88 @@ def growth_composite(
     return (pmi_z_score - claims_z_score + yield_curve_z_score) / GROWTH_COMPOSITE_COMPONENTS
 
 
+def yield_curve_slopes(
+    *, long_yields: Sequence[tuple[date, Decimal]], short_yields: Sequence[tuple[date, Decimal]]
+) -> tuple[tuple[date, Decimal], ...]:
+    """Return matched-date 10-year minus 3-month Treasury slopes.
+
+    FRED series can omit a holiday or correction date independently.  Joining
+    by observation date avoids treating the next available short yield as the
+    same observation as a missing one.
+    """
+    short_by_date = {when: value for when, value in short_yields}
+    return tuple((when, value - short_by_date[when]) for when, value in long_yields if when in short_by_date)
+
+
+def _latest_at_or_before(series: Sequence[tuple[date, Decimal]], cutoff: date) -> Decimal | None:
+    return next((value for when, value in reversed(series) if when <= cutoff), None)
+
+
+def _three_months_before(value: date) -> date:
+    month = value.month - 3
+    year = value.year
+    if month <= 0:
+        year -= 1
+        month += 12
+    return date(year, month, min(value.day, monthrange(year, month)[1]))
+
+
+def derive_macro_regime(
+    observations: Mapping[str, Sequence[tuple[date, Decimal]]],
+) -> DerivedMacroRegime | None:
+    """Derive a regime from one complete, date-aligned FRED snapshot set.
+
+    Each component is standardized against the same history through the
+    selected cutoff; the direction then compares that standardized level with
+    the level three calendar months earlier.
+    """
+    if set(observations) != set(_REQUIRED_DATASETS):
+        return None
+    values = {key: tuple(sorted(series)) for key, series in observations.items()}
+    if any(not values[key] for key in _REQUIRED_DATASETS):
+        return None
+    as_of = min(series[-1][0] for series in values.values())
+    pmi_history = tuple((when, value) for when, value in values["fred_pmi"] if when <= as_of)
+    claims_history = tuple((when, value) for when, value in values["fred_initial_claims"] if when <= as_of)
+    slopes = tuple(
+        (when, value)
+        for when, value in yield_curve_slopes(long_yields=values["fred_dgs10"], short_yields=values["fred_dgs3mo"])
+        if when <= as_of
+    )
+    pmi = _latest_at_or_before(pmi_history, as_of)
+    claims = _latest_at_or_before(claims_history, as_of)
+    slope = _latest_at_or_before(slopes, as_of)
+    if pmi is None or claims is None or slope is None:
+        return None
+    pmi_values = tuple(value for _, value in pmi_history)
+    claims_values = tuple(value for _, value in claims_history)
+    slope_values = tuple(value for _, value in slopes)
+    pmi_z = z_score(value=pmi, trailing_values=pmi_values)
+    claims_z = z_score(value=claims, trailing_values=claims_values)
+    slope_z = z_score(value=slope, trailing_values=slope_values)
+    if pmi_z is None or claims_z is None or slope_z is None:
+        return None
+    prior_cutoff = _three_months_before(as_of)
+    prior_pmi = _latest_at_or_before(pmi_history, prior_cutoff)
+    prior_claims = _latest_at_or_before(claims_history, prior_cutoff)
+    prior_slope = _latest_at_or_before(slopes, prior_cutoff)
+    if prior_pmi is None or prior_claims is None or prior_slope is None:
+        return None
+    prior_pmi_z = z_score(value=prior_pmi, trailing_values=pmi_values)
+    prior_claims_z = z_score(value=prior_claims, trailing_values=claims_values)
+    prior_slope_z = z_score(value=prior_slope, trailing_values=slope_values)
+    if prior_pmi_z is None or prior_claims_z is None or prior_slope_z is None:
+        return None
+    level = growth_composite(pmi_z_score=pmi_z, claims_z_score=claims_z, yield_curve_z_score=slope_z)
+    prior_level = growth_composite(
+        pmi_z_score=prior_pmi_z,
+        claims_z_score=prior_claims_z,
+        yield_curve_z_score=prior_slope_z,
+    )
+    regime = classify_macro_regime(level=level, three_month_change=level - prior_level)
+    return DerivedMacroRegime(as_of_date=as_of, regime=regime) if regime is not None else None
+
+
 def record_current_macro_regime(
     conn: psycopg.Connection[object], *, snapshot_ids: Mapping[str, int]
 ) -> MacroRegime | None:
@@ -107,53 +201,22 @@ def record_current_macro_regime(
         values[str(row["dataset_key"])].append((row["observation_date"], Decimal(row["value"])))
     if any(not values[key] for key in _REQUIRED_DATASETS):
         return None
-    as_of = min(series[-1][0] for series in values.values())
-
-    def latest(series: list[tuple[date, Decimal]], cutoff: date) -> Decimal | None:
-        return next((value for when, value in reversed(series) if when <= cutoff), None)
-
-    pmi = latest(values["fred_pmi"], as_of)
-    claims = latest(values["fred_initial_claims"], as_of)
-    short = latest(values["fred_dgs3mo"], as_of)
-    long = latest(values["fred_dgs10"], as_of)
-    if pmi is None or claims is None or short is None or long is None:
-        return None
-    pmi_history = [v for d, v in values["fred_pmi"] if d <= as_of]
-    claims_history = [v for d, v in values["fred_initial_claims"] if d <= as_of]
-    pmi_z = z_score(value=pmi, trailing_values=pmi_history)
-    claims_z = z_score(value=claims, trailing_values=claims_history)
-    paired = zip(values["fred_dgs10"], values["fred_dgs3mo"], strict=False)
-    slopes = [long_value - short_value for (_, long_value), (_, short_value) in paired]
-    slope_z = z_score(value=slopes[-1], trailing_values=slopes)
-    if pmi_z is None or claims_z is None or slope_z is None:
-        return None
-    if min(len(pmi_history), len(claims_history), len(slopes)) < 4:
-        return None
-    level = growth_composite(pmi_z_score=pmi_z, claims_z_score=claims_z, yield_curve_z_score=slope_z)
-    prior_pmi = z_score(value=pmi_history[-4], trailing_values=pmi_history[:-3])
-    prior_claims = z_score(value=claims_history[-4], trailing_values=claims_history[:-3])
-    prior_slope = z_score(value=slopes[-4], trailing_values=slopes[:-3])
-    if prior_pmi is None or prior_claims is None or prior_slope is None:
-        return None
-    prior_level = growth_composite(pmi_z_score=prior_pmi, claims_z_score=prior_claims, yield_curve_z_score=prior_slope)
-    three_month_change = level - prior_level
-    regime = classify_macro_regime(level=level, three_month_change=three_month_change)
-    if regime is None:
+    derived = derive_macro_regime(values)
+    if derived is None:
         return None
     with conn.cursor() as cursor:
         cursor.execute(
             """INSERT INTO macro_regime_daily (as_of_date, regime, rule_set_version, source_snapshot_ids)
             VALUES (%(as_of_date)s, %(regime)s, %(rule_set_version)s, %(source_snapshot_ids)s)
-            ON CONFLICT (as_of_date) DO UPDATE SET regime=EXCLUDED.regime, rule_set_version=EXCLUDED.rule_set_version,
-            source_snapshot_ids=EXCLUDED.source_snapshot_ids""",
+            ON CONFLICT (source_snapshot_ids) DO NOTHING""",
             {
-                "as_of_date": as_of,
-                "regime": regime.value,
+                "as_of_date": derived.as_of_date,
+                "regime": derived.regime.value,
                 "rule_set_version": RULE_SET_VERSION,
-                "source_snapshot_ids": dict(snapshot_ids),
+                "source_snapshot_ids": Json(dict(snapshot_ids)),
             },
         )
-    return regime
+    return derived.regime
 
 
 def read_current_macro_regime(conn: psycopg.Connection[object]) -> Mapping[str, object] | None:
@@ -161,20 +224,24 @@ def read_current_macro_regime(conn: psycopg.Connection[object]) -> Mapping[str, 
     with conn.cursor(row_factory=dict_row) as cursor:
         cursor.execute(
             """SELECT as_of_date, regime, rule_set_version, source_snapshot_ids, created_at
-                FROM macro_regime_daily ORDER BY as_of_date DESC LIMIT 1"""
+                FROM macro_regime_daily ORDER BY as_of_date DESC, created_at DESC LIMIT 1"""
         )
         return cursor.fetchone()
 
 
 __all__ = [
     "MacroRegime",
+    "DerivedMacroRegime",
     "GROWTH_COMPOSITE_COMPONENTS",
+    "MACRO_REGIME_DATASET_KEYS",
     "RULE_SET_VERSION",
     "THREE_MONTH_DIRECTION_NEUTRAL",
     "TREND_LEVEL",
     "classify_macro_regime",
+    "derive_macro_regime",
     "growth_composite",
     "record_current_macro_regime",
     "read_current_macro_regime",
+    "yield_curve_slopes",
     "z_score",
 ]

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+from typing import Literal
+
 import psycopg
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
 from app.api.auth import require_session_or_service_token
 from app.db import get_conn
@@ -14,8 +18,30 @@ router = APIRouter(
 )
 
 
-@router.get("")
-def get_current_macro_regime(conn: psycopg.Connection[object] = Depends(get_conn)) -> dict[str, object] | None:
-    """Return the latest auditable macro regime, or null when evidence is incomplete."""
+class MacroRegimeAvailableResponse(BaseModel):
+    """An auditable regime derived from one complete FRED snapshot set."""
+
+    available: Literal[True] = True
+    as_of_date: date
+    regime: str
+    rule_set_version: str
+    source_snapshot_ids: dict[str, int]
+    created_at: datetime
+
+
+class MacroRegimeUnavailableResponse(BaseModel):
+    """No complete set of macro evidence has been classified yet."""
+
+    available: Literal[False] = False
+
+
+MacroRegimeResponse = MacroRegimeAvailableResponse | MacroRegimeUnavailableResponse
+
+
+@router.get("", response_model=MacroRegimeResponse)
+def get_current_macro_regime(conn: psycopg.Connection[object] = Depends(get_conn)) -> MacroRegimeResponse:
+    """Return the latest auditable macro regime or its explicit unavailable state."""
     row = read_current_macro_regime(conn)
-    return dict(row) if row is not None else None
+    if row is None:
+        return MacroRegimeUnavailableResponse()
+    return MacroRegimeAvailableResponse.model_validate({"available": True, **dict(row)})

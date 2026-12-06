@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from app.services.macro_regime import MacroRegime, classify_macro_regime, growth_composite, z_score
+from app.services.macro_regime import (
+    MacroRegime,
+    classify_macro_regime,
+    derive_macro_regime,
+    growth_composite,
+    yield_curve_slopes,
+    z_score,
+)
 
 
 @pytest.mark.parametrize(
@@ -40,3 +48,57 @@ def test_growth_composite_equally_weights_pmi_inverted_claims_and_yield_slope() 
 def test_z_score_returns_none_for_insufficient_or_constant_history() -> None:
     assert z_score(value=Decimal("1"), trailing_values=(Decimal("1"),)) is None
     assert z_score(value=Decimal("1"), trailing_values=(Decimal("1"), Decimal("1"))) is None
+
+
+def test_yield_curve_slopes_align_observations_by_date_not_position() -> None:
+    long_yields = (
+        (date(2026, 1, 1), Decimal("2")),
+        (date(2026, 1, 2), Decimal("4")),
+        (date(2026, 1, 3), Decimal("6")),
+    )
+    short_yields = (
+        (date(2026, 1, 1), Decimal("1")),
+        (date(2026, 1, 3), Decimal("3")),
+    )
+
+    assert yield_curve_slopes(long_yields=long_yields, short_yields=short_yields) == (
+        (date(2026, 1, 1), Decimal("1")),
+        (date(2026, 1, 3), Decimal("3")),
+    )
+
+
+def test_derive_macro_regime_refuses_incomplete_yield_curve_evidence() -> None:
+    values = {
+        "fred_dgs3mo": (),
+        "fred_dgs10": (),
+        "fred_pmi": ((date(2026, 4, 1), Decimal("50")),),
+        "fred_initial_claims": ((date(2026, 4, 1), Decimal("200000")),),
+        "fred_cpi": ((date(2026, 4, 1), Decimal("300")),),
+        "fred_breakeven_inflation": ((date(2026, 4, 1), Decimal("2")),),
+        "fred_vix": ((date(2026, 4, 1), Decimal("20")),),
+    }
+
+    assert derive_macro_regime(values) is None
+
+
+def test_derive_macro_regime_uses_a_single_historical_baseline_for_direction() -> None:
+    dates = tuple(date(2026, month, 1) for month in range(1, 5))
+
+    def series(*values: str) -> tuple[tuple[date, Decimal], ...]:
+        return tuple(zip(dates, map(Decimal, values), strict=True))
+
+    derived = derive_macro_regime(
+        {
+            "fred_dgs3mo": series("0", "0", "0", "0"),
+            "fred_dgs10": series("1", "2", "3", "4"),
+            "fred_pmi": series("1", "2", "3", "4"),
+            "fred_initial_claims": series("4", "3", "2", "1"),
+            "fred_cpi": series("1", "2", "3", "4"),
+            "fred_breakeven_inflation": series("1", "2", "3", "4"),
+            "fred_vix": series("4", "3", "2", "1"),
+        }
+    )
+
+    assert derived is not None
+    assert derived.as_of_date == date(2026, 4, 1)
+    assert derived.regime is MacroRegime.EXPANSION
