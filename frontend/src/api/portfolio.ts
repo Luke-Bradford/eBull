@@ -3,6 +3,8 @@ import type {
   ActivityResponse,
   InstrumentPositionDetail,
   PortfolioResponse,
+  PortfolioExposureResponse,
+  PortfolioRiskMetricsResponse,
   RollingPnlResponse,
   ValueHistoryRange,
   ValueHistoryResponse,
@@ -10,6 +12,14 @@ import type {
 
 export function fetchPortfolio(): Promise<PortfolioResponse> {
   return apiFetch<PortfolioResponse>("/portfolio");
+}
+
+export function fetchPortfolioExposure(): Promise<PortfolioExposureResponse> {
+  return apiFetch<PortfolioExposureResponse>("/portfolio/exposure");
+}
+
+export function fetchPortfolioRiskMetrics(): Promise<PortfolioRiskMetricsResponse> {
+  return apiFetch<PortfolioRiskMetricsResponse>("/portfolio/risk-metrics");
 }
 
 export function fetchInstrumentPositions(instrumentId: number): Promise<InstrumentPositionDetail> {

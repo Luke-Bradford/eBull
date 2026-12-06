@@ -726,6 +726,22 @@ export interface InstrumentRiskMetrics {
   series: RiskSeries | null;
 }
 
+export interface PortfolioExposureResponse {
+  total_market_value: string;
+  top_five_concentration: string | null;
+  sectors: { sector: string; market_value: string; weight: string }[];
+}
+
+export interface PortfolioRiskMetricsResponse {
+  status: string;
+  observations: number;
+  aligned_observations: number;
+  beta: string | null;
+  volatility: string | null;
+  max_drawdown: string | null;
+  sharpe: string | null;
+}
+
 /** FINRA Reg SHO daily short-sale volume, consolidated file (#3390). Mirrors
  *  RegShoDayModel / InstrumentShortVolume in app/api/instruments.py. Decimals
  *  → string; `days` newest first; `withheld_reason` set (with `days` empty)

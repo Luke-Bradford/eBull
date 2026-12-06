@@ -1391,7 +1391,7 @@ def _cover_and_performance(
     return cover, performance
 
 
-def _gics_sectors(
+def gics_sectors(
     conn: psycopg.Connection[Any],
     instrument_ids: list[int],
 ) -> dict[int, str]:
@@ -1808,7 +1808,7 @@ def generate_weekly_report(
         period_start=period_start,
         period_end=period_end,
     )
-    gics_by_id = _gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
+    gics_by_id = gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
     holdings = _holdings_section(
         valuation,
         prior_positions,
@@ -1900,7 +1900,7 @@ def generate_monthly_report(
         period_start=period_start,
         period_end=period_end,
     )
-    gics_by_id = _gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
+    gics_by_id = gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
     holdings = _holdings_section(
         valuation,
         prior_positions,

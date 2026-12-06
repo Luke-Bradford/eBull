@@ -369,6 +369,14 @@ INVENTORY: tuple[Occurrence, ...] = (
         "carry-forward series over the requested span",
     ),
     Occurrence(
+        "app/api/portfolio.py",
+        400,
+        "portfolio-risk benchmark closes",
+        "WINDOWED",
+        ("caller_span_whole_history",),
+        "SPX500 return pairs aligned to the full available EOD portfolio series",
+    ),
+    Occurrence(
         "app/api/instruments.py",
         1232,
         "price-history (max range)",
