@@ -10,6 +10,7 @@ import pytest
 
 from app.services.strategy_decision_context import MarketClassification
 from app.services.strategy_horizon_context import (
+    BUILDER_REVISION,
     DEFINITION,
     HORIZON_CONTEXT_VERSION,
     HORIZON_MEASURE_COLUMNS,
@@ -120,7 +121,7 @@ def test_horizon_version_changes_with_each_identity_part() -> None:
         )
     assert horizon_context_version(DEFINITION, "other-regime", CLASSIFIER_VERSION) != base
     assert horizon_context_version(DEFINITION, REGIME_VERSION, "other-classifier") != base
-    assert isinstance(HorizonContextDefinition(), HorizonContextDefinition)
+    assert HorizonContextDefinition() == DEFINITION
 
 
 def test_components_reconcile_to_instrument_return() -> None:
@@ -226,3 +227,15 @@ def test_unconsumed_intraday_is_never_recorded_or_refused() -> None:
     ctx = _build(intraday=IntradayCoverage("harvest-v1", Decimal("0.5"), 390, 195))
     assert ctx.verdict == "usable", ctx.refusal_reason
     assert (ctx.intraday_state, ctx.intraday_source_version, ctx.intraday_coverage) == ("not_consumed", None, None)
+
+
+def test_builder_output_is_pinned_so_logic_changes_force_a_revision_bump() -> None:
+    import hashlib
+
+    ctx = _build()
+    digest = hashlib.sha256(
+        repr(sorted((name, str(ctx.measures[name])) for name in HORIZON_MEASURE_COLUMNS)).encode()
+    ).hexdigest()[:16]
+    # If this fails the builder's output changed: bump BUILDER_REVISION in
+    # app/services/strategy_horizon_context.py, then update this pin.
+    assert (ctx.verdict, BUILDER_REVISION, digest) == ("usable", "builder-r1", "ddaee6dfdc3fcab9")
