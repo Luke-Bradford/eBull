@@ -50,13 +50,13 @@ def z_score(*, value: Decimal, trailing_values: Sequence[Decimal]) -> Decimal | 
     """
     if len(trailing_values) < 2:
         return None
-    count = Decimal(len(trailing_values))
-    mean = sum(trailing_values, start=Decimal("0")) / count
-    variance = sum(((item - mean) ** 2 for item in trailing_values), start=Decimal("0")) / count
-    if variance == 0:
-        return None
     with localcontext() as context:
         context.prec += 12
+        count = Decimal(len(trailing_values))
+        mean = sum(trailing_values, start=Decimal("0")) / count
+        variance = sum(((item - mean) ** 2 for item in trailing_values), start=Decimal("0")) / count
+        if variance == 0:
+            return None
         return (value - mean) / variance.sqrt()
 
 
