@@ -1,8 +1,10 @@
 """Contract tests for the read-only eBull MCP server."""
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -32,7 +34,8 @@ def test_lists_only_v1_read_tools() -> None:
             "get_budget_status",
         }
     )
-    assert set(create_mcp_server()._tool_manager._tools) == MCP_TOOL_NAMES  # noqa: SLF001 — SDK registration contract
+    tools = asyncio.run(create_mcp_server().list_tools())
+    assert {tool.name for tool in tools} == MCP_TOOL_NAMES
 
 
 def test_each_read_tool_returns_test_database_data(
@@ -70,7 +73,7 @@ def test_each_read_tool_returns_test_database_data(
     )
     ebull_test_conn.execute(
         """INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, revenue_ttm)
-           VALUES (20601, '2026-12-04', 42)"""
+           VALUES (20601, '2026-12-04', 42.1234)"""
     )
     ebull_test_conn.execute(
         """INSERT INTO price_daily (instrument_id, price_date, close)
@@ -99,14 +102,63 @@ def test_each_read_tool_returns_test_database_data(
 
     monkeypatch.setattr(mcp_server, "_read_connection", test_connection)
 
-    assert mcp_server.get_portfolio_summary()["position_count"] == 1
+    portfolio = mcp_server.get_portfolio_summary()
+    assert portfolio["position_count"] == 1
+    assert Decimal(portfolio["market_value_by_currency"]["USD"]) == Decimal("24")
+    assert Decimal(portfolio["cash_balance_by_currency"]["USD"]) == Decimal("100")
     assert mcp_server.get_top_ranked(10)["items"][0]["symbol"] == "MCP"
     assert mcp_server.get_thesis("MCP")["thesis"]["memo_markdown"] == "Test thesis"
     assert len(mcp_server.get_score_history("MCP", 10)["items"]) == 1
-    assert mcp_server.get_instrument_detail("MCP")["fundamentals"]["revenue_ttm"] == 42.0
+    detail = mcp_server.get_instrument_detail("MCP")
+    assert detail["fundamentals"]["revenue_ttm"] == "42.1234"
+    assert set(detail["fundamentals"]) == {
+        "as_of_date",
+        "revenue_ttm",
+        "gross_margin",
+        "operating_margin",
+        "fcf",
+        "cash",
+        "debt",
+        "net_debt",
+        "shares_outstanding",
+        "book_value",
+        "eps",
+    }
+    assert set(detail["technical_signals"]) == {
+        "price_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "return_1w",
+        "return_1m",
+        "return_3m",
+        "return_6m",
+        "return_1y",
+        "volatility_30d",
+        "sma_20",
+        "sma_50",
+        "sma_200",
+        "ema_12",
+        "ema_26",
+        "macd_line",
+        "macd_signal",
+        "macd_histogram",
+        "rsi_14",
+        "stoch_k",
+        "stoch_d",
+        "bb_upper",
+        "bb_lower",
+        "atr_14",
+    }
     assert mcp_server.get_weekly_report()["report"]["snapshot_json"] == {"performance": "test"}
     assert mcp_server.get_job_status(10)["runs"][0]["job_name"] == "mcp_test_job"
-    assert mcp_server.get_budget_status()["cash_balance"] == 100.0
+    assert Decimal(mcp_server.get_budget_status()["cash_balance_by_currency"]["USD"]) == Decimal("100")
+
+
+def test_jsonable_preserves_decimal_precision() -> None:
+    assert mcp_server._jsonable(Decimal("123456789012.123456")) == "123456789012.123456"
 
 
 def test_unknown_instrument_is_reported_without_mutation(ebull_test_conn: psycopg.Connection[tuple]) -> None:

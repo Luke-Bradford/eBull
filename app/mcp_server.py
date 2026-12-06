@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
@@ -28,24 +28,25 @@ MCP_TOOL_NAMES = frozenset(
 )
 
 _MAX_RESULT_LIMIT = 100
+_THESIS_SUMMARY_MAX_CHARS = 500
 
 
 @contextmanager
-def _read_connection() -> Any:
-    """Open an autocommit connection: the MCP process has no write transaction."""
+def _read_connection() -> Iterator[psycopg.Connection[Any]]:
+    """Open one read-only transaction, so a tool reads a consistent snapshot."""
     with psycopg.connect(
         settings.database_url,
-        autocommit=True,
         options="-c default_transaction_read_only=on",
     ) as conn:
-        yield conn
+        with conn.transaction():
+            yield conn
 
 
 def _jsonable(value: Any) -> Any:
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, Decimal):
-        return float(value)
+        return str(value)
     if isinstance(value, dict):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -99,17 +100,36 @@ def _portfolio_summary(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             """
         )
         positions = cur.fetchall()
-        cur.execute("SELECT SUM(amount) AS cash_balance FROM cash_ledger")
-        cash_row = cur.fetchone() or {"cash_balance": None}
+        cur.execute(
+            """
+            SELECT COALESCE(currency, 'unknown') AS currency, SUM(amount) AS cash_balance
+            FROM cash_ledger
+            GROUP BY currency
+            ORDER BY currency
+            """
+        )
+        cash_rows = cur.fetchall()
 
-    total_market_value = sum(Decimal(str(row["market_value"] or 0)) for row in positions)
+    market_value_by_currency: dict[str, Decimal] = {}
+    for row in positions:
+        currency = row["currency"] or "unknown"
+        market_value_by_currency[currency] = market_value_by_currency.get(currency, Decimal(0)) + Decimal(
+            str(row["market_value"] or 0)
+        )
     allocations = [
         {
             "symbol": row["symbol"],
             "sector": row["sector"],
+            "currency": row["currency"] or "unknown",
             "market_value": row["market_value"],
             "allocation_pct": (
-                float(Decimal(str(row["market_value"] or 0)) / total_market_value * 100) if total_market_value else 0.0
+                float(
+                    Decimal(str(row["market_value"] or 0))
+                    / market_value_by_currency[row["currency"] or "unknown"]
+                    * 100
+                )
+                if market_value_by_currency[row["currency"] or "unknown"]
+                else 0.0
             ),
         }
         for row in positions
@@ -118,8 +138,8 @@ def _portfolio_summary(conn: psycopg.Connection[Any]) -> dict[str, Any]:
         {
             "positions": positions,
             "position_count": len(positions),
-            "market_value": total_market_value,
-            "cash_balance": cash_row["cash_balance"],
+            "market_value_by_currency": market_value_by_currency,
+            "cash_balance_by_currency": {row["currency"]: row["cash_balance"] for row in cash_rows},
             "allocation": allocations,
         }
     )
@@ -132,7 +152,7 @@ def _top_ranked(conn: psycopg.Connection[Any], limit: int) -> dict[str, Any]:
             WITH latest AS (SELECT MAX(scored_at) AS scored_at FROM scores)
             SELECT i.symbol, i.company_name, s.rank, s.total_score, s.value_score,
                    s.quality_score, s.momentum_score, s.sentiment_score, s.explanation,
-                   t.stance, t.memo_markdown AS thesis_summary
+                   t.stance, LEFT(t.memo_markdown, %(summary_limit)s) AS thesis_summary
             FROM scores s
             JOIN latest l ON l.scored_at = s.scored_at
             JOIN instruments i USING (instrument_id)
@@ -147,7 +167,7 @@ def _top_ranked(conn: psycopg.Connection[Any], limit: int) -> dict[str, Any]:
             ORDER BY s.rank ASC NULLS LAST, s.total_score DESC NULLS LAST, i.symbol ASC
             LIMIT %(limit)s
             """,
-            {"limit": limit},
+            {"limit": limit, "summary_limit": _THESIS_SUMMARY_MAX_CHARS},
         )
         rows = cur.fetchall()
     return _jsonable({"items": rows, "limit": limit})
@@ -199,13 +219,19 @@ def _instrument_detail(conn: psycopg.Connection[Any], symbol: str) -> dict[str, 
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         params = {"instrument_id": instrument["instrument_id"]}
         cur.execute(
-            """SELECT to_jsonb(f) AS fundamentals FROM fundamentals_snapshot f
+            """SELECT as_of_date, revenue_ttm, gross_margin, operating_margin, fcf, cash,
+                      debt, net_debt, shares_outstanding, book_value, eps
+               FROM fundamentals_snapshot f
                WHERE instrument_id = %(instrument_id)s ORDER BY as_of_date DESC LIMIT 1""",
             params,
         )
         fundamentals = cur.fetchone()
         cur.execute(
-            """SELECT to_jsonb(p) AS technical_signals FROM price_daily p
+            """SELECT price_date, open, high, low, close, volume, return_1w, return_1m,
+                      return_3m, return_6m, return_1y, volatility_30d, sma_20, sma_50,
+                      sma_200, ema_12, ema_26, macd_line, macd_signal, macd_histogram,
+                      rsi_14, stoch_k, stoch_d, bb_upper, bb_lower, atr_14
+               FROM price_daily p
                WHERE instrument_id = %(instrument_id)s ORDER BY price_date DESC LIMIT 1""",
             params,
         )
@@ -220,8 +246,8 @@ def _instrument_detail(conn: psycopg.Connection[Any], symbol: str) -> dict[str, 
         {
             "found": True,
             "instrument": instrument,
-            "fundamentals": fundamentals["fundamentals"] if fundamentals else None,
-            "technical_signals": technicals["technical_signals"] if technicals else None,
+            "fundamentals": fundamentals,
+            "technical_signals": technicals,
             "social_sentiment": {"available": False, "reason": "No social-data source is configured."},
             "news_sentiment": sentiment,
             "earnings_dates": {"available": False, "reason": "No forward earnings calendar is ingested."},
@@ -261,14 +287,30 @@ def _job_status(conn: psycopg.Connection[Any], limit: int) -> dict[str, Any]:
 
 def _budget_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
-        cur.execute("SELECT SUM(amount) AS cash_balance FROM cash_ledger")
-        cash = cur.fetchone() or {"cash_balance": None}
-        cur.execute("SELECT SUM(cost_basis) AS deployed_capital FROM positions WHERE current_units > 0")
-        deployed = cur.fetchone() or {"deployed_capital": 0}
+        cur.execute(
+            """
+            SELECT COALESCE(currency, 'unknown') AS currency, SUM(amount) AS cash_balance
+            FROM cash_ledger
+            GROUP BY currency
+            ORDER BY currency
+            """
+        )
+        cash_rows = cur.fetchall()
+        cur.execute(
+            """
+            SELECT COALESCE(i.currency, 'unknown') AS currency, SUM(p.cost_basis) AS deployed_capital
+            FROM positions p
+            JOIN instruments i USING (instrument_id)
+            WHERE p.current_units > 0
+            GROUP BY i.currency
+            ORDER BY i.currency
+            """
+        )
+        deployed_rows = cur.fetchall()
     return _jsonable(
         {
-            "cash_balance": cash["cash_balance"],
-            "deployed_capital": deployed["deployed_capital"] or 0,
+            "cash_balance_by_currency": {row["currency"]: row["cash_balance"] for row in cash_rows},
+            "deployed_capital_by_currency": {row["currency"]: row["deployed_capital"] for row in deployed_rows},
             "tax_reserve": None,
             "tax_reserve_note": "Tax reserve is calculated by the tax ledger and is not stored as a budget balance.",
         }
