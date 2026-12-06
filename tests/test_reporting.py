@@ -1281,8 +1281,12 @@ class TestRetentionDeletionIsDeliberatelyAbsent2180:
 def _snapshots(result: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     from app.services.reporting import _budget_snapshot, _tax_provision_snapshot
 
-    compute = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
-    with patch(f"{_REPORTING}.compute_budget_state", **compute):
+    compute = MagicMock()
+    if isinstance(result, Exception):
+        compute.side_effect = result
+    else:
+        compute.return_value = result
+    with patch(f"{_REPORTING}.compute_budget_state", compute):
         budget = _budget_snapshot(MagicMock())
         provision = _tax_provision_snapshot(MagicMock())
     json.dumps([budget, provision])  # both must be JSON-safe

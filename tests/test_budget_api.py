@@ -21,8 +21,12 @@ from tests.fixtures.tax_reserve import make_reserve, make_state
 
 @contextmanager
 def _computed(result: BudgetState | Exception) -> Iterator[MagicMock]:
-    compute = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
-    with patch("app.api.budget.snapshot_read") as snap, patch("app.api.budget.compute_budget_state", **compute):
+    compute = MagicMock()
+    if isinstance(result, Exception):
+        compute.side_effect = result
+    else:
+        compute.return_value = result
+    with patch("app.api.budget.snapshot_read") as snap, patch("app.api.budget.compute_budget_state", compute):
         yield snap
 
 
