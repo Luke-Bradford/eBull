@@ -507,6 +507,7 @@ _PLANNER_TABLES: tuple[str, ...] = (
     # copy_mirror_closed_positions (#1927) has NO FK to the copy cluster
     # (bare LIKE) → a CASCADE truncate of copy_mirror_positions never
     # reaches it; listed explicitly so archive rows do not leak.
+    "copy_trader_gain_fetches",
     "copy_trader_gain_history",
     "copy_trader_snapshots",
     "copy_mirror_closed_positions",

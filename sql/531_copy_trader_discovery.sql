@@ -42,11 +42,20 @@ CREATE TABLE IF NOT EXISTS copy_trader_gain_history (
     period_start TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (parent_cid, granularity, period_start),
     gain        NUMERIC(14, 4) NOT NULL,
-    captured_at TIMESTAMPTZ    NOT NULL,
-    raw_payload JSONB          NOT NULL
+    captured_at TIMESTAMPTZ    NOT NULL
 );
 
--- Databases that applied an earlier 531 keep the old table; add the column for them.
-ALTER TABLE copy_trader_gain_history ADD COLUMN IF NOT EXISTS raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb;
+-- An earlier draft of 531 put raw_payload on each gain row; the full response now lives once per
+-- fetch in copy_trader_gain_fetches, so drop the per-row column where it was already applied.
+ALTER TABLE copy_trader_gain_history DROP COLUMN IF EXISTS raw_payload;
+
+-- The full /gain response body, one row per trader per day, kept even when it parses to zero rows.
+CREATE TABLE IF NOT EXISTS copy_trader_gain_fetches (
+    parent_cid  BIGINT      NOT NULL REFERENCES copy_traders(parent_cid),
+    captured_on DATE        NOT NULL,
+    PRIMARY KEY (parent_cid, captured_on),
+    captured_at TIMESTAMPTZ NOT NULL,
+    raw_payload JSONB       NOT NULL
+);
 
 COMMIT;

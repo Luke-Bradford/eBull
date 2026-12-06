@@ -107,12 +107,15 @@ def test_rank_traders_orders_by_quality(ebull_test_conn: psycopg.Connection[Any]
     assert [t.parent_cid for t in ranked] == [2, 1]
 
 
-def test_gain_rows_keep_raw_payload(ebull_test_conn: psycopg.Connection[Any]) -> None:
+def test_full_gain_body_kept_once_per_fetch_even_when_empty(ebull_test_conn: psycopg.Connection[Any]) -> None:
     conn = ebull_test_conn
-    run_discovery(conn, _Source([_item(1)]), clock=lambda: T0)
-    raws = [r[0] for r in conn.execute("SELECT raw_payload FROM copy_trader_gain_history").fetchall()]
-    assert len(raws) == 2
-    assert all(r["monthly"] and r["yearly"] for r in raws)  # the full get_gain body, not a fragment
+    empty = SocialResponse(200, {"monthly": [], "yearly": [], "extra": "kept"}, T0)
+    result = run_discovery(conn, _Source([_item(1), _item(2)], gain={"u2": empty}), clock=lambda: T0)
+    assert result.snapshots_written == 2
+    raws = dict(conn.execute("SELECT parent_cid, raw_payload FROM copy_trader_gain_fetches").fetchall())
+    assert raws[2] == {"monthly": [], "yearly": [], "extra": "kept"}
+    assert len(raws[1]["monthly"]) == 1 and len(raws) == 2
+    assert _count(conn, "copy_trader_gain_history") == 2  # only u1 parsed rows; u2 body kept, zero rows
 
 
 def test_malformed_search_row_is_skipped_not_fatal(ebull_test_conn: psycopg.Connection[Any]) -> None:

@@ -165,9 +165,9 @@ def walk_search(source: DiscoverySource) -> list[Trader]:
     return list(traders.values())
 
 
-def _parse_series(body: object, key: str) -> list[tuple[datetime, float, dict[str, Any]]]:
+def _parse_series(body: object, key: str) -> list[tuple[datetime, float]]:
     series = body.get(key) if isinstance(body, dict) else None
-    out: list[tuple[datetime, float, dict[str, Any]]] = []
+    out: list[tuple[datetime, float]] = []
     if not isinstance(series, list):
         return out
     for entry in series:
@@ -180,7 +180,7 @@ def _parse_series(body: object, key: str) -> list[tuple[datetime, float, dict[st
             when = datetime.fromisoformat(ts.replace("Z", "+00:00"))
         except ValueError:
             continue
-        out.append((when if when.tzinfo else when.replace(tzinfo=UTC), gain, entry))
+        out.append((when if when.tzinfo else when.replace(tzinfo=UTC), gain))
     return out
 
 
@@ -221,10 +221,17 @@ ON CONFLICT (parent_cid, captured_on, period) DO UPDATE SET
 """
 
 _UPSERT_GAIN_SQL = """
-INSERT INTO copy_trader_gain_history (parent_cid, granularity, period_start, gain, captured_at, raw_payload)
-VALUES (%(cid)s, %(granularity)s, %(period_start)s, %(gain)s, %(now)s, %(raw)s)
+INSERT INTO copy_trader_gain_history (parent_cid, granularity, period_start, gain, captured_at)
+VALUES (%(cid)s, %(granularity)s, %(period_start)s, %(gain)s, %(now)s)
 ON CONFLICT (parent_cid, granularity, period_start) DO UPDATE SET
-    gain = EXCLUDED.gain, captured_at = EXCLUDED.captured_at, raw_payload = EXCLUDED.raw_payload
+    gain = EXCLUDED.gain, captured_at = EXCLUDED.captured_at
+"""
+
+_UPSERT_GAIN_FETCH_SQL = """
+INSERT INTO copy_trader_gain_fetches (parent_cid, captured_on, captured_at, raw_payload)
+VALUES (%(cid)s, %(captured_on)s, %(now)s, %(raw)s)
+ON CONFLICT (parent_cid, captured_on) DO UPDATE SET
+    captured_at = EXCLUDED.captured_at, raw_payload = EXCLUDED.raw_payload
 """
 
 
@@ -241,7 +248,7 @@ def run_discovery(
     captured_on: date = now.astimezone(UTC).date()
 
     scored: list[tuple[Trader, float | None]] = [(t, trader_quality_score(t.metrics)) for t in traders]
-    new = 0
+    new = snapshots = 0
     with conn.transaction():
         for trader, score in scored:
             row = conn.execute(
@@ -256,7 +263,7 @@ def run_discovery(
             ).fetchone()
             if row is not None and row[0]:
                 new += 1
-            conn.execute(
+            snap = conn.execute(
                 _UPSERT_SNAPSHOT_SQL,
                 {
                     **trader.stats,
@@ -269,6 +276,7 @@ def run_discovery(
                     "raw": json.dumps(trader.raw),
                 },
             )
+            snapshots += snap.rowcount
 
     top = sorted((p for p in scored if p[1] is not None), key=lambda p: (-(p[1] or 0.0), p[0].cid))[:gain_top_n]
     fetched = failed = gain_rows = 0
@@ -285,10 +293,18 @@ def run_discovery(
             logger.warning("copy_trader_discovery: gain fetch for cid %d returned HTTP %d", trader.cid, response.status)
             failed += 1
             continue
-        raw_body = json.dumps(response.body)
         with conn.transaction():
+            conn.execute(
+                _UPSERT_GAIN_FETCH_SQL,
+                {
+                    "cid": trader.cid,
+                    "captured_on": captured_on,
+                    "now": response.observed_at,
+                    "raw": json.dumps(response.body),
+                },
+            )
             for granularity, key in (("monthly", "monthly"), ("yearly", "yearly")):
-                for when, gain, _entry in _parse_series(response.body, key):
+                for when, gain in _parse_series(response.body, key):
                     conn.execute(
                         _UPSERT_GAIN_SQL,
                         {
@@ -297,7 +313,6 @@ def run_discovery(
                             "period_start": when,
                             "gain": gain,
                             "now": response.observed_at,
-                            "raw": raw_body,
                         },
                     )
                     gain_rows += 1
@@ -306,7 +321,7 @@ def run_discovery(
     result = DiscoveryResult(
         traders_seen=len(traders),
         traders_new=new,
-        snapshots_written=len(traders),
+        snapshots_written=snapshots,
         gain_traders_fetched=fetched,
         gain_traders_failed=failed,
         gain_rows_written=gain_rows,
