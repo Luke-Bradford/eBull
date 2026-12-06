@@ -30,6 +30,11 @@ def _update() -> QuoteUpdate:
     )
 
 
+def _expired_at(last_seen: float) -> float:
+    """A time safely past the TTL; `last_seen + TTL` can round to just under TTL when subtracted back."""
+    return last_seen + _REMOTE_TOPIC_REF_TTL_S + 1.0
+
+
 class TestQuoteDistribution:
     def test_round_trips_a_tick_without_losing_decimal_precision(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
@@ -105,7 +110,7 @@ class TestQuoteDistribution:
 
         await distribution.deliver_subscription(payload)
         last_seen = distribution._remote_topic_last_seen["dead-worker"]
-        await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+        await distribution.expire_remote_subscriptions(now=_expired_at(last_seen))
 
         remove_instruments.assert_awaited_once_with([123])
         assert distribution._remote_topic_refs == {}
@@ -328,7 +333,7 @@ class TestQuoteDistribution:
             )
         )
         last_seen = distribution._remote_topic_last_seen["dead-worker"]
-        await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+        await distribution.expire_remote_subscriptions(now=_expired_at(last_seen))
         add_instruments.reset_mock()
         remove_instruments.reset_mock()
 
@@ -352,7 +357,7 @@ class TestQuoteDistribution:
 
         await distribution.deliver_subscription(subscribe)
         last_seen = distribution._remote_topic_last_seen["recovered-worker"]
-        await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+        await distribution.expire_remote_subscriptions(now=_expired_at(last_seen))
         add_instruments.reset_mock()
 
         await distribution.deliver_subscription(subscribe)
@@ -371,7 +376,7 @@ class TestQuoteDistribution:
         await distribution.deliver_subscription(subscribe)
         last_seen = distribution._remote_topic_last_seen["worker-a"]
         with pytest.raises(RuntimeError, match="WS unavailable"):
-            await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+            await distribution.expire_remote_subscriptions(now=_expired_at(last_seen))
 
         assert distribution._remote_topic_refs == {"worker-a": {123: 1}}
 
@@ -387,7 +392,7 @@ class TestQuoteDistribution:
         last_seen = distribution._remote_topic_last_seen["worker-a"]
 
         with pytest.raises(RuntimeError, match="WS unavailable"):
-            await distribution.expire_remote_subscriptions(now=last_seen + _REMOTE_TOPIC_REF_TTL_S)
+            await distribution.expire_remote_subscriptions(now=_expired_at(last_seen))
 
         assert remove_instruments.await_args_list == [call([123]), call([456])]
         assert distribution._remote_topic_refs == {"worker-a": {456: 1}}

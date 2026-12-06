@@ -124,6 +124,38 @@ describe("FundamentalsPage", () => {
     expect(screen.getByTestId("mock-fcf")).toBeInTheDocument();
   });
 
+  it("opens with a summary strip of six headline tiles above the panes (#2183)", async () => {
+    mockHappyPath();
+    renderAt("/instrument/GME/fundamentals");
+    const strip = await screen.findByTestId("fundamentals-summary");
+    for (const k of ["revenue", "gross_margin", "operating_margin", "fcf", "roic", "net_debt"]) {
+      expect(screen.getByTestId(`summary-tile-${k}`)).toBeInTheDocument();
+    }
+    expect(screen.getByTestId("summary-tile-revenue")).toHaveTextContent("100");
+    const firstBand = screen.getByTestId("fundamentals-band-profitability");
+    expect(
+      strip.compareDocumentPosition(firstBand) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("groups the nine panes under Profitability, Cash and Capital and returns (#2183)", async () => {
+    mockHappyPath();
+    renderAt("/instrument/GME/fundamentals");
+    await screen.findByTestId("mock-pnl");
+    const bands: Record<string, string[]> = {
+      profitability: ["pnl", "margins", "yoy"],
+      cash: ["waterfall", "fcf"],
+      capital: ["netdebt", "debt", "dupont", "roic"],
+    };
+    for (const [band, charts] of Object.entries(bands)) {
+      const el = screen.getByTestId(`fundamentals-band-${band}`);
+      for (const c of charts) {
+        expect(el).toContainElement(screen.getByTestId(`mock-${c}`));
+      }
+    }
+    expect(screen.getByRole("heading", { name: "Capital and returns" })).toBeInTheDocument();
+  });
+
   it("threads the statement's reported currency into every money chart (#2185)", async () => {
     // Money axes are ambiguous without it — `380.00B` of what? The identity
     // chart is gone, so the money charts are P&L, waterfall, net debt, debt

@@ -49,6 +49,7 @@ import psycopg
 import psycopg.rows
 from psycopg.types.json import Jsonb
 
+from app.db.snapshot import snapshot_read
 from app.services.budget import BudgetConfigCorrupt, BudgetState, FxRateUnavailable, compute_budget_state
 from app.services.portfolio import _load_mirror_equity
 from app.services.runtime_config import RuntimeConfig, RuntimeConfigCorrupt, get_runtime_config
@@ -559,9 +560,20 @@ def _check_budget(budget: BudgetState) -> RuleResult:
     """Check budget availability for BUY/ADD orders.
 
     Replaces the raw cash > 0 check with budget-aware logic that accounts
-    for tax provisions and cash buffer reserve.
+    for tax provisions and cash buffer reserve. An unavailable tax reserve
+    has no figure to hold back, so it blocks like an unknown cash balance
+    (fail closed); an incomplete one does not (the demo policy, 3d-4a
+    Design 7), but its availability must still be positive.
     """
-    if budget.available_for_deployment is None:
+    reserve = budget.tax_reserve
+    if reserve.status == "unavailable":
+        years = f" ({', '.join(reserve.reason_years)})" if reserve.reason_years else ""
+        return RuleResult(
+            rule="budget_available",
+            passed=False,
+            detail=f"tax reserve unavailable: {reserve.reason}{years}; cannot verify budget availability",
+        )
+    if budget.available_for_deployment is None or budget.estimated_tax_usd is None:
         return RuleResult(
             rule="budget_available",
             passed=False,
@@ -578,10 +590,14 @@ def _check_budget(budget: BudgetState) -> RuleResult:
                 f"buffer={budget.cash_buffer_reserve:.2f})"
             ),
         )
+    flags = ", ".join(f.code for f in reserve.flags) or "none"
     return RuleResult(
         rule="budget_available",
         passed=True,
-        detail=f"budget ok: available_for_deployment={budget.available_for_deployment:.2f}",
+        detail=(
+            f"budget ok: available_for_deployment={budget.available_for_deployment:.2f}; "
+            f"tax reserve {reserve.status} (flags: {flags})"
+        ),
     )
 
 
@@ -771,47 +787,50 @@ def evaluate_recommendation(
     budget_fx_unavailable: bool = False
 
     if action in ("BUY", "ADD"):
-        coverage = _load_coverage(conn, instrument_id)
-        thesis = _load_latest_thesis(conn, instrument_id)
-        quote = _load_quote(conn, instrument_id)
-        # Transaction cost state
-        try:
-            cost_config = get_transaction_cost_config(conn)
-        except TransactionCostConfigCorrupt:
-            cost_config_corrupt = True
-        cost_model_row = load_instrument_cost(conn, instrument_id)
-        # Budget-aware cash check: replaces raw _load_cash(conn).
-        # compute_budget_state reads budget_config, cash_ledger, positions,
-        # copy_mirrors, disposal_matches, and live_fx_rates. We then hand
-        # the resolved cash figure to _load_sector_exposure so both checks
-        # share a single cash_ledger snapshot (#46).
-        #
-        # If budget_config is corrupt we still need a real cash figure for
-        # the concentration check — falling back to 0.0 would report a
-        # spurious concentration_breach alongside the real budget_available
-        # failure and muddy the audit trail. Read cash_ledger directly in
-        # that one path.
-        try:
-            budget = compute_budget_state(conn)
-        except BudgetConfigCorrupt:
-            budget = None
-        except FxRateUnavailable:
-            # Fail closed on missing FX rate (#502 PR C). The budget
-            # check below treats this as a hard "block BUY/ADD"
-            # outcome — better than silently degrading
-            # ``estimated_tax_usd = 0`` and letting an order through
-            # with no tax provision. The guard surfaces a clear
-            # ``fx_rate_unavailable`` rule failure on the audit row.
-            budget = None
-            budget_fx_unavailable = True
-        if budget is not None and budget.cash_balance is not None:
-            cash_for_aum = float(budget.cash_balance)
-        else:
-            fallback_cash = _load_cash(conn)
-            cash_for_aum = fallback_cash if fallback_cash is not None else 0.0
-        instrument_found, sector, current_sector_pct, total_aum = _load_sector_exposure(
-            conn, instrument_id, cash_for_aum
-        )
+        # One REPEATABLE READ snapshot for every BUY/ADD load: the budget reads the effective tax matching run,
+        # which must agree with the cash, positions and concentration read beside it (3d-4a Design 1). EXIT opens none.
+        with snapshot_read(conn):
+            coverage = _load_coverage(conn, instrument_id)
+            thesis = _load_latest_thesis(conn, instrument_id)
+            quote = _load_quote(conn, instrument_id)
+            # Transaction cost state
+            try:
+                cost_config = get_transaction_cost_config(conn)
+            except TransactionCostConfigCorrupt:
+                cost_config_corrupt = True
+            cost_model_row = load_instrument_cost(conn, instrument_id)
+            # Budget-aware cash check: replaces raw _load_cash(conn).
+            # compute_budget_state reads budget_config, cash_ledger, positions,
+            # copy_mirrors, the effective tax matching run, and live_fx_rates. We then hand
+            # the resolved cash figure to _load_sector_exposure so both checks
+            # share a single cash_ledger snapshot (#46).
+            #
+            # If budget_config is corrupt we still need a real cash figure for
+            # the concentration check — falling back to 0.0 would report a
+            # spurious concentration_breach alongside the real budget_available
+            # failure and muddy the audit trail. Read cash_ledger directly in
+            # that one path.
+            try:
+                budget = compute_budget_state(conn)
+            except BudgetConfigCorrupt:
+                budget = None
+            except FxRateUnavailable:
+                # Fail closed on missing FX rate (#502 PR C). The budget
+                # check below treats this as a hard "block BUY/ADD"
+                # outcome — better than silently degrading
+                # ``estimated_tax_usd = 0`` and letting an order through
+                # with no tax provision. The guard surfaces a clear
+                # ``fx_rate_unavailable`` rule failure on the audit row.
+                budget = None
+                budget_fx_unavailable = True
+            if budget is not None and budget.cash_balance is not None:
+                cash_for_aum = float(budget.cash_balance)
+            else:
+                fallback_cash = _load_cash(conn)
+                cash_for_aum = fallback_cash if fallback_cash is not None else 0.0
+            instrument_found, sector, current_sector_pct, total_aum = _load_sector_exposure(
+                conn, instrument_id, cash_for_aum
+            )
 
     # --- Step 3: evaluate rules ---
     rule_results: list[RuleResult] = []

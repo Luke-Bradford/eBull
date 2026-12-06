@@ -102,6 +102,8 @@ def _seed_portfolio(conn: psycopg.Connection[tuple]) -> None:
         """
     )
     conn.commit()
+    # The reports' tax reserve reads the effective tax matching run in one snapshot, as the scheduler's report jobs do.
+    conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
 
 
 def test_weekly_v2_first_snapshot_parity(ebull_test_conn: psycopg.Connection[tuple]) -> None:  # noqa: F811

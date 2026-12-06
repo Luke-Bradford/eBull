@@ -1,10 +1,29 @@
 {
   "bottom_performers": [],
   "budget": {
-    "available_for_deployment": "900.0000000000",
+    "available_for_deployment": null,
     "cash_balance": "1000.000000",
+    "conversion_diagnostic": null,
     "deployed_capital": "1000.000000",
-    "estimated_tax_usd": "0"
+    "estimated_tax_usd": null,
+    "tax_reserve": {
+      "assumption_definitions": {},
+      "assumption_ids": [],
+      "figure_class": "provisional",
+      "flags": [],
+      "labels": [
+        "demo",
+        "account_only_hypothetical"
+      ],
+      "matching_run_id": null,
+      "reason": "no_effective_run",
+      "reason_years": [],
+      "reasons": [],
+      "scenario": "higher",
+      "status": "unavailable",
+      "total_gbp": null,
+      "years": []
+    }
   },
   "cover": {
     "benchmark_return": null,
@@ -31,7 +50,7 @@
     "unrealized_delta": null,
     "ytd_return": null
   },
-  "generated_at": "2026-07-30T23:50:31.428315+00:00",
+  "generated_at": "2026-12-06T02:47:45.346107+00:00",
   "holdings": [
     {
       "company_name": "Report Co",

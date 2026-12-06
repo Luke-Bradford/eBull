@@ -10,6 +10,7 @@ import {
   buildNetDebt,
   buildPnlBuckets,
   buildRoic,
+  buildSummary,
   buildYoyGrowth,
   joinStatements,
   safeDiv,
@@ -526,5 +527,84 @@ describe("buildFcf", () => {
     // A filer reporting capex as a negative outflow must not INFLATE FCF:
     // 150 - abs(-40) = 110, never 150 - (-40) = 190.
     expect(buildFcf(periods)[0]!.fcf).toBe(110);
+  });
+});
+
+describe("buildSummary", () => {
+  function periods() {
+    return joinStatements(
+      [
+        row("2024-12-31", { revenue: "100", gross_profit: "40", operating_income: "10" }),
+        row("2025-06-30", { revenue: "110", gross_profit: "44", operating_income: "11" }),
+        row("2025-12-31", { revenue: "150", gross_profit: "75", operating_income: "30" }),
+      ],
+      [row("2025-12-31", { long_term_debt: "80", cash: "30" })],
+      [
+        row("2024-12-31", { operating_cf: "20", capex: "5" }),
+        row("2025-12-31", { operating_cf: "50" }),
+      ],
+    );
+  }
+  const tile = (k: string) => buildSummary(periods()).find((t) => t.key === k)!;
+
+  it("returns the six headline tiles in order", () => {
+    expect(buildSummary(periods()).map((t) => t.key)).toEqual([
+      "revenue",
+      "gross_margin",
+      "operating_margin",
+      "fcf",
+      "roic",
+      "net_debt",
+    ]);
+  });
+
+  it("revenue: latest value and percent change vs the period a year earlier", () => {
+    const t = tile("revenue");
+    expect(t.latest).toBe(150);
+    expect(t.latestPeriodEnd).toBe("2025-12-31");
+    expect(t.delta).toBeCloseTo(50);
+    expect(t.deltaKind).toBe("pct");
+  });
+
+  it("margins: delta is in percentage points", () => {
+    const t = tile("gross_margin");
+    expect(t.latest).toBeCloseTo(50);
+    expect(t.delta).toBeCloseTo(10);
+    expect(t.deltaKind).toBe("pp");
+  });
+
+  it("fcf uses operating_cf minus abs(capex), null capex as 0", () => {
+    const t = tile("fcf");
+    expect(t.latest).toBe(50);
+    expect(t.delta).toBeCloseTo(233.33, 1);
+  });
+
+  it("net debt: latest value, no delta when the prior year is missing", () => {
+    const t = tile("net_debt");
+    expect(t.latest).toBe(50);
+    expect(t.delta).toBeNull();
+  });
+
+  it("a gap reads as missing: no delta when nothing is one year earlier", () => {
+    const only = joinStatements([row("2025-12-31", { revenue: "150" })], [], []);
+    const t = buildSummary(only).find((x) => x.key === "revenue")!;
+    expect(t.latest).toBe(150);
+    expect(t.delta).toBeNull();
+  });
+
+  it("no data gives null latest and zero coverage", () => {
+    const t = buildSummary(joinStatements([], [], [])).find((x) => x.key === "roic")!;
+    expect(t.latest).toBeNull();
+    expect(t.covered).toBe(0);
+  });
+
+  it("sparkline series keeps at most the last 8 non-null points", () => {
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      row(`20${String(10 + i).padStart(2, "0")}-12-31`, { revenue: String(i + 1) }),
+    );
+    const t = buildSummary(joinStatements(rows, [], [])).find((x) => x.key === "revenue")!;
+    expect(t.series).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(t.covered).toBe(12);
+    expect(t.total).toBe(12);
   });
 });

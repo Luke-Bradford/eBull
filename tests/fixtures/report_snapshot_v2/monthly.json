@@ -41,7 +41,7 @@
     "unrealized_delta": null,
     "ytd_return": null
   },
-  "generated_at": "2026-07-30T23:50:31.444596+00:00",
+  "generated_at": "2026-12-06T02:47:45.362020+00:00",
   "holdings": [
     {
       "company_name": "Report Co",
@@ -149,8 +149,27 @@
   "score_changes": [],
   "score_changes_total": 0,
   "tax_provision": {
-    "estimated_tax_gbp": "0",
-    "estimated_tax_usd": "0",
+    "conversion_diagnostic": null,
+    "estimated_tax_gbp": null,
+    "estimated_tax_usd": null,
+    "tax_reserve": {
+      "assumption_definitions": {},
+      "assumption_ids": [],
+      "figure_class": "provisional",
+      "flags": [],
+      "labels": [
+        "demo",
+        "account_only_hypothetical"
+      ],
+      "matching_run_id": null,
+      "reason": "no_effective_run",
+      "reason_years": [],
+      "reasons": [],
+      "scenario": "higher",
+      "status": "unavailable",
+      "total_gbp": null,
+      "years": []
+    },
     "tax_year": "2026/27"
   },
   "thesis_accuracy": [],
@@ -169,6 +188,7 @@
     "hits": 0,
     "misses": 0,
     "not_evaluable": 0,
+    "quarantined": 0,
     "total": 0
   },
   "trade_stats": {

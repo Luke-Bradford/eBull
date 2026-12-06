@@ -51,7 +51,7 @@ from app.services.tax_ledger import (
 )
 from app.services.tax_matching import TaxRunUnavailable
 from app.services.tax_view_reader import FundDisposalDetail, Identification, ShareDisposalDetail, resolve_and_read
-from app.services.tax_year_view import Flag, Reading, supported_tax_years, year_view
+from app.services.tax_year_view import LABELS, Flag, Reading, supported_tax_years, year_view
 
 router = APIRouter(
     prefix="/tax",
@@ -219,8 +219,6 @@ def get_tax_years(
 # ---------------------------------------------------------------------------
 # GET /tax/view (#3616 slice 3d-4a, Design 6)
 # ---------------------------------------------------------------------------
-
-LABELS: tuple[str, ...] = ("demo", "account_only_hypothetical")
 
 # Exact amounts as plain decimal strings ("0.00000000000000", never "0E-14").
 DecimalStr = Annotated[Decimal, PlainSerializer(lambda d: format(d, "f"), return_type=str)]

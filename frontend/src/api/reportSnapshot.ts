@@ -241,6 +241,12 @@ export interface BudgetV2 {
   available_for_deployment: string | null;
   /** Present (true) only on the degraded GBP→USD-rate-missing path. */
   fx_unavailable?: boolean;
+  /**
+   * The whole tax reserve (#3616 3d-4a, shape `TaxReserve` in `@/api/types`); absent on snapshots generated
+   * before it. Loosely typed like `tax_provision`: the fixture check types JSON literals as `string`.
+   */
+  tax_reserve?: Record<string, unknown>;
+  conversion_diagnostic?: string | null;
 }
 
 interface SnapshotV2Base {
