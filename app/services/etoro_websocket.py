@@ -817,6 +817,8 @@ def upsert_quote(conn: psycopg.Connection[Any], update: QuoteUpdate) -> None:
     )
 
 
+_FX_MISSING_WARNED: list[bool] = []
+
 # ---------------------------------------------------------------------
 # Watched-instruments selector
 # ---------------------------------------------------------------------
@@ -1010,7 +1012,8 @@ class EtoroWebSocketSubscriber:
 
         with self._pool.connection() as conn:
             missing = missing_required_symbols(conn)
-            if missing:
+            if missing and not _FX_MISSING_WARNED:
+                _FX_MISSING_WARNED.append(True)  # once per process, not on every reconnect
                 # #281: a required FX pair that is not a tradable eToro instrument
                 # cannot be subscribed; display falls back to Frankfurter for it.
                 logger.warning("eToro FX pairs not subscribable (not in instruments): %s", ", ".join(missing))

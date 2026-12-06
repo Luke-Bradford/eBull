@@ -7,6 +7,7 @@ and the display-loader overlay are integration-tested against ``ebull_test``.
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -126,6 +127,18 @@ class TestDb:
         # GBP -> USD display conversion now resolves via the eToro direct pair.
         assert fx.convert(Decimal(100), "GBP", "USD", rates) == Decimal(100) * Decimal("1.25")
 
+    def test_cross_does_not_replace_frankfurter_row(self, ebull_test_conn: psycopg.Connection[tuple]) -> None:
+        with ebull_test_conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO live_fx_rates (from_currency, to_currency, rate, quoted_at) VALUES ('GBP','EUR',1.15,%s)",
+                (NOW,),
+            )
+        now = datetime.now(UTC)
+        self._seed(ebull_test_conn, {"GBPUSD": ("1.25", "1.25", now), "EURUSD": ("1.10", "1.10", now)})
+        rates = fx.load_live_fx_rates(ebull_test_conn)
+        assert rates[("GBP", "EUR")] == Decimal("1.15")  # cross not laid over Frankfurter
+        assert rates[("GBP", "USD")] == Decimal("1.25")  # direct quote is
+
     def test_missing_required_symbols_and_watched_ids(self, ebull_test_conn: psycopg.Connection[tuple]) -> None:
         from app.services.etoro_websocket import fetch_watched_instrument_ids
 
@@ -144,5 +157,6 @@ class TestScope:
     )
     def test_module_does_not_use_fx_live(self, module: str) -> None:
         mod = importlib.import_module(module)
-        source = open(mod.__file__ or "").read()
+        source = Path(mod.__file__ or "").read_text()
+        assert source  # guards against a vacuous pass on an unreadable module
         assert "fx_live" not in source

@@ -65,11 +65,8 @@ def complete_via_usd(pairs: dict[_Pair, Decimal]) -> dict[_Pair, Decimal]:
     return {k: v[0] for k, v in done.items()}
 
 
-def load_etoro_fx_pairs(conn: psycopg.Connection[Any], *, now: datetime | None = None) -> dict[_Pair, _Stamped]:
-    """Fresh eToro FX mids from ``quotes``, completed through USD.
-
-    Keyed ``(from, to)`` -> ``(rate, quoted_at)``.
-    """
+def _load_direct_pairs(conn: psycopg.Connection[Any], *, now: datetime | None = None) -> dict[_Pair, _Stamped]:
+    """Fresh eToro FX mids from ``quotes`` as quoted (``(from, to)`` -> ``(rate, quoted_at)``)."""
     cutoff = (now or datetime.now(UTC)) - MAX_QUOTE_AGE
     rows = conn.execute(
         """
@@ -84,8 +81,12 @@ def load_etoro_fx_pairs(conn: psycopg.Connection[Any], *, now: datetime | None =
         """,
         {"cutoff": cutoff},
     ).fetchall()
-    pairs: dict[_Pair, _Stamped] = {(r[0][:3], r[0][3:]): (Decimal(r[1]), r[2]) for r in rows}
-    return _complete_via_usd(pairs)
+    return {(r[0][:3], r[0][3:]): (Decimal(r[1]), r[2]) for r in rows}
+
+
+def load_etoro_fx_pairs(conn: psycopg.Connection[Any], *, now: datetime | None = None) -> dict[_Pair, _Stamped]:
+    """Fresh eToro FX mids from ``quotes``, completed through USD."""
+    return _complete_via_usd(_load_direct_pairs(conn, now=now))
 
 
 def get_live_rate(conn: psycopg.Connection[Any], from_ccy: str, to_ccy: str, *, now: datetime | None = None) -> Decimal:
@@ -108,11 +109,15 @@ def overlay_live_rates(
 ) -> dict[_Pair, dict[str, Any]]:
     """Frankfurter rows (``{rate, quoted_at}``) with eToro rates laid over them.
 
-    Every pair eToro can resolve replaces (or adds to) the Frankfurter row;
-    pairs it cannot keep their Frankfurter rate.
+    A quoted pair (or its inverse) replaces the Frankfurter row.  A USD cross
+    is only added where Frankfurter has no row, never laid over one.
     """
     out = dict(base)
-    for key, (rate, at) in load_etoro_fx_pairs(conn).items():
+    direct = _load_direct_pairs(conn)
+    for key, (rate, at) in _complete_via_usd(direct).items():
+        is_cross = key not in direct and (key[1], key[0]) not in direct
+        if is_cross and key in base:
+            continue
         out[key] = {"rate": rate, "quoted_at": at}
     return out
 
