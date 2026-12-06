@@ -20,6 +20,8 @@ from app.mcp_server import (
 )
 from tests.fixtures.ebull_test_db import test_database_url
 
+_READ_ONLY_TEST_INSTRUMENT_ID = 2_000_000_001
+
 
 def test_lists_only_v1_read_tools() -> None:
     """The conversational surface is restricted to the ticket's v1 readers."""
@@ -48,15 +50,12 @@ def test_read_connection_is_repeatable_read_and_read_only(
     with mcp_server._read_connection() as conn:
         assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
         assert conn.execute("SELECT 1").fetchone() == (1,)
-        instrument_id_row = conn.execute("SELECT COALESCE(MAX(instrument_id), 0) + 1 FROM instruments").fetchone()
-        assert instrument_id_row is not None
-        instrument_id = instrument_id_row[0]
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
             with conn.transaction():
                 conn.execute(
                     """INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable)
                        VALUES (%s, 'READONLY', 'Read only test plc', TRUE)""",
-                    (instrument_id,),
+                    (_READ_ONLY_TEST_INSTRUMENT_ID,),
                 )
 
 
