@@ -88,9 +88,16 @@ def test_a_pot_exit_that_supersedes_a_pending_edit_records_its_evidence(
     _portfolio(broker, _position(stop_loss_rate=None, is_no_stop_loss=True))
     conn.execute("UPDATE quotes SET quoted_at = %s WHERE instrument_id = 2842", (due - timedelta(minutes=1),))
     conn.commit()
-    assert manage_owned_position(
-        conn, broker=broker, strategy_trade_id=trade_id, broker_position_id=_POSITION_ID, now=due - timedelta(minutes=1)
-    ).reason_code == "broker_edit_accepted"
+    assert (
+        manage_owned_position(
+            conn,
+            broker=broker,
+            strategy_trade_id=trade_id,
+            broker_position_id=_POSITION_ID,
+            now=due - timedelta(minutes=1),
+        ).reason_code
+        == "broker_edit_accepted"
+    )
 
     # The close that supersedes it has not fetched the position yet; the evidence must still be recorded.
     assert _manage_with_evidence(conn, broker, trade_id, due) == ("submitted", "broker_close_accepted", [2842])

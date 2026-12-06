@@ -1735,8 +1735,8 @@ def manage_owned_position(
     """Verify or de-risk one exact owned position.
 
     ``exit_evidence`` is called with the exit order's id and the observed broker position before every close this
-    function submits: an explicit ``close_reason``, the age-out, a ranking-pot exit and a demo-trial exit (#3611, ``execution_tca.exit_evidence``). Best-effort: it cannot
-    stop the close.
+    function submits: an explicit ``close_reason``, the age-out, a ranking-pot exit and a demo-trial exit (#3611,
+    ``execution_tca.exit_evidence``). Best-effort: it cannot stop the close.
 
     Kill switches intentionally do not block this path: they block new risk,
     while fixed-stop repair, ratcheting, timeout and explicit closes reduce
