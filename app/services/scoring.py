@@ -2117,13 +2117,7 @@ def _score_from_data(
     }
     # Families whose score on this row came from the thesis (a quarantined thesis is
     # already None here). #3624: value no longer reads the thesis at all.
-    thesis_fed = frozenset(
-        name
-        for name, fed in (
-            ("confidence", thesis_confidence is not None),
-        )
-        if fed
-    )
+    thesis_fed = frozenset(name for name, fed in (("confidence", thesis_confidence is not None),) if fed)
 
     family = FamilyScores(
         quality=q_score,
