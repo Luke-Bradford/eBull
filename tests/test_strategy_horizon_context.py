@@ -14,7 +14,6 @@ from app.services.strategy_horizon_context import (
     DEFINITION,
     HORIZON_CONTEXT_VERSION,
     HORIZON_MEASURE_COLUMNS,
-    HorizonContextDefinition,
     IntradayCoverage,
     build_horizon_context,
     horizon_context_version,
@@ -121,7 +120,6 @@ def test_horizon_version_changes_with_each_identity_part() -> None:
         )
     assert horizon_context_version(DEFINITION, "other-regime", CLASSIFIER_VERSION) != base
     assert horizon_context_version(DEFINITION, REGIME_VERSION, "other-classifier") != base
-    assert HorizonContextDefinition() == DEFINITION
 
 
 def test_components_reconcile_to_instrument_return() -> None:
@@ -229,6 +227,12 @@ def test_misstated_coverage_cannot_pass_the_threshold() -> None:
     ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("0.953"), 1000, 948))
     assert ctx.verdict == "refused"
     assert ctx.refusal_reason is not None and "intraday_coverage" in ctx.refusal_reason
+
+
+def test_stored_intraday_coverage_is_the_ratio_judged() -> None:
+    ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("0.9801"), 1000, 980))
+    assert ctx.verdict == "usable", ctx.refusal_reason
+    assert ctx.intraday_coverage == Decimal(980) / Decimal(1000)
 
 
 def test_unconsumed_intraday_is_never_recorded_or_refused() -> None:

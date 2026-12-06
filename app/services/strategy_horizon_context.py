@@ -225,7 +225,11 @@ def build_horizon_context(
         mechanism_reason=None if mechanism is None else mechanism.reason_code,
         intraday_state=intraday_state,
         intraday_source_version=intraday.source_version if requires_intraday and intraday is not None else None,
-        intraday_coverage=intraday.coverage if requires_intraday and intraday is not None else None,
+        intraday_coverage=(
+            Decimal(intraday.observed_bars) / Decimal(intraday.expected_bars)
+            if requires_intraday and intraday is not None
+            else None
+        ),
         measures=measures,
     )
 
