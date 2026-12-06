@@ -817,8 +817,6 @@ def upsert_quote(conn: psycopg.Connection[Any], update: QuoteUpdate) -> None:
     )
 
 
-_FX_MISSING_WARNED: list[bool] = []
-
 # ---------------------------------------------------------------------
 # Watched-instruments selector
 # ---------------------------------------------------------------------
@@ -1006,17 +1004,20 @@ class EtoroWebSocketSubscriber:
         # lifespan closes the pool, so an accepted broker push is not
         # lost to shutdown.
         self._private_writes: set[asyncio.Task[None]] = set()
+        self._fx_missing_warned: list[str] = []
 
     def _default_watched_ids(self) -> list[int]:
         from app.services.fx_live import missing_required_symbols
 
         with self._pool.connection() as conn:
             missing = missing_required_symbols(conn)
-            if missing and not _FX_MISSING_WARNED:
-                _FX_MISSING_WARNED.append(True)  # once per process, not on every reconnect
-                # #281: a required FX pair that is not a tradable eToro instrument
-                # cannot be subscribed; display falls back to Frankfurter for it.
-                logger.warning("eToro FX pairs not subscribable (not in instruments): %s", ", ".join(missing))
+            if missing != self._fx_missing_warned:
+                # Log when the missing set changes, not on every reconnect.
+                self._fx_missing_warned = missing
+                if missing:
+                    # #281: a required FX pair that is not a tradable eToro instrument
+                    # cannot be subscribed; display falls back to Frankfurter for it.
+                    logger.warning("eToro FX pairs not subscribable (not in instruments): %s", ", ".join(missing))
             return fetch_watched_instrument_ids(conn)
 
     def _record_auth_outcome(self, *, success: bool, error_detail: str | None) -> None:
