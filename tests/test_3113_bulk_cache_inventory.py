@@ -67,7 +67,7 @@ def test_unconsumed_archive_is_retained_never_inferred_from_age(tmp_path: Path) 
     plan = classify_cache(tmp_path, consumed={}, now=NOW)
     entry = _entry(plan, "insider_2025q1.zip")
     assert entry.disposition is Disposition.RETAINED
-    assert "no committed consumer record" in entry.reason
+    assert "sec_insider_ingest_from_dataset" in entry.reason and entry.reason.startswith("unconsumed")
     assert plan.reclaimable_bytes == 0
 
 
@@ -223,3 +223,29 @@ def test_backfill_is_deferred_when_headroom_is_short(tmp_path: Path) -> None:
     )
     assert low_disk.allowed is False
     assert "reserved" in low_disk.reason
+
+
+def test_failed_consumer_stage_holds_the_archive_despite_an_older_clean_commit(tmp_path: Path) -> None:
+    _seed(tmp_path, "nport_2025q1.zip", 500)
+    proof = {"nport_2025q1.zip": _proof("nport_2025q1.zip")}
+    plan = classify_cache(tmp_path, consumed=proof, failed_stages={"sec_nport_ingest_from_dataset"}, now=NOW)
+    entry = _entry(plan, "nport_2025q1.zip")
+    assert entry.disposition is Disposition.RETAINED
+    assert "sec_nport_ingest_from_dataset" in entry.reason
+
+
+def test_unconsumed_reason_names_every_missing_consumer(tmp_path: Path) -> None:
+    _seed(tmp_path, "submissions.zip", 500)
+    plan = classify_cache(tmp_path, consumed={}, now=NOW)
+    reason = _entry(plan, "submissions.zip").reason
+    assert "sec_submissions_ingest" in reason and "sec_first_install_drain" in reason
+
+
+def test_sidecar_beside_a_stale_partial_is_an_orphan(tmp_path: Path) -> None:
+    (tmp_path / "companyfacts.zip.etag").write_text('"old"')
+    partial = tmp_path / "companyfacts.zip.partial"
+    partial.write_bytes(b"p")
+    _age(partial, 3 * 60 * 60)
+    plan = classify_cache(tmp_path, consumed={}, now=NOW)
+    assert _entry(plan, "companyfacts.zip.partial").disposition is Disposition.RECLAIMABLE
+    assert _entry(plan, "companyfacts.zip.etag").disposition is Disposition.RECLAIMABLE

@@ -177,6 +177,7 @@ def _archive_verdict(
     *,
     proof: ConsumptionProof | None,
     failed: Collection[str],
+    failed_stages: Collection[str],
     bootstrap_running: bool,
 ) -> tuple[Disposition, str]:
     if bootstrap_running:
@@ -186,14 +187,15 @@ def _archive_verdict(
     consumers = declared_consumers(name)
     if not consumers:
         return Disposition.RETAINED, "no declared consumer: not a recognised archive"
+    blocked = [c for c in consumers if c in failed_stages]
+    if blocked:
+        return Disposition.RETAINED, f"failed or retrying scope: consumer(s) {', '.join(blocked)} not clean"
     committed = proof.committed_at if proof is not None else {}
-    if not committed:
-        return Disposition.RETAINED, "unconsumed: no committed consumer record"
     missing = [c for c in consumers if c not in committed]
     if missing:
         return Disposition.RETAINED, f"unconsumed: declared consumer(s) not committed: {', '.join(missing)}"
-    last_commit = min(committed[c] for c in consumers)
-    if last_commit < mtime:
+    earliest_commit = min(committed[c] for c in consumers)
+    if earliest_commit < mtime:
         return Disposition.RETAINED, "unconsumed: this version is newer than the last committed consumer"
     return Disposition.RECLAIMABLE, f"consumed by all declared consumers ({', '.join(consumers)})"
 
@@ -203,15 +205,32 @@ def classify_cache(
     *,
     consumed: Mapping[str, ConsumptionProof],
     failed: Collection[str] = (),
+    failed_stages: Collection[str] = (),
     bootstrap_running: bool = False,
     now: datetime | None = None,
 ) -> InventoryPlan:
-    """Classify every file under ``bulk_dir``. Read-only."""
+    """Classify every file under ``bulk_dir``. Read-only.
+
+    ``failed`` names archives held for recovery; ``failed_stages`` names
+    consumer stage keys whose latest run did not finish cleanly, which holds
+    every archive that stage consumes.
+    """
     now = now or datetime.now(UTC)
     files = sorted(p for p in bulk_dir.iterdir() if p.is_file()) if bulk_dir.is_dir() else []
     stats = {p.name: p.stat() for p in files}
     kinds = {p.name: _kind_and_owner(p.name) for p in files}
-    live_owners = {owner for _name, (kind, owner) in kinds.items() if kind in (FileKind.ARCHIVE, FileKind.PARTIAL)}
+
+    def _partial_is_live(name: str) -> bool:
+        age = (now - datetime.fromtimestamp(stats[name].st_mtime, UTC)).total_seconds()
+        return bootstrap_running or age < PARTIAL_GRACE_SECONDS
+
+    # A sidecar is kept only beside an archive or a partial that may still be
+    # written; a stale partial is itself reclaimable and owns nothing.
+    live_owners = {
+        owner
+        for name, (kind, owner) in kinds.items()
+        if kind is FileKind.ARCHIVE or (kind is FileKind.PARTIAL and _partial_is_live(name))
+    }
 
     archive_verdicts: dict[str, tuple[Disposition, str]] = {}
     for fname, (kind, _owner) in kinds.items():
@@ -222,6 +241,7 @@ def classify_cache(
                 mtime,
                 proof=consumed.get(fname),
                 failed=failed,
+                failed_stages=failed_stages,
                 bootstrap_running=bootstrap_running,
             )
 
@@ -235,8 +255,7 @@ def classify_cache(
             recreated = refresh_family(name) if disposition is Disposition.RECLAIMABLE else None
             entries.append(InventoryEntry(name, size, kind, disposition, reason, recreated))
         elif kind is FileKind.PARTIAL:
-            age = (now - datetime.fromtimestamp(stats[name].st_mtime, UTC)).total_seconds()
-            if bootstrap_running or age < PARTIAL_GRACE_SECONDS:
+            if _partial_is_live(name):
                 entries.append(
                     InventoryEntry(name, size, kind, Disposition.RETAINED, "possibly an active download (recent)")
                 )
@@ -293,6 +312,32 @@ def decide_backfill(
     return BackfillDecision(True, "admit: within byte budget and reserved headroom")
 
 
+@dataclass(frozen=True)
+class BootstrapActivity:
+    """Live bootstrap state that gates eviction."""
+
+    running: bool
+    failed_stages: frozenset[str]
+
+
+def load_bootstrap_activity(conn: psycopg.Connection) -> BootstrapActivity:
+    """Whether a bootstrap is running, and which stages of the latest run failed.
+
+    Only the newest run counts for failures: an old clean commit must not mask
+    a newer failed run, and an old failure is superseded by a later run.
+    """
+    running_row = conn.execute("SELECT EXISTS (SELECT 1 FROM bootstrap_runs WHERE status = 'running')").fetchone()
+    rows = conn.execute(
+        """
+        SELECT stage_key
+        FROM bootstrap_stages
+        WHERE bootstrap_run_id = (SELECT MAX(id) FROM bootstrap_runs)
+          AND status IN ('error', 'pending', 'running')
+        """
+    ).fetchall()
+    return BootstrapActivity(running=bool(running_row and running_row[0]), failed_stages=frozenset(r[0] for r in rows))
+
+
 def load_consumption_proof(conn: psycopg.Connection) -> dict[str, ConsumptionProof]:
     """Latest committed consumer record per (archive, stage) from bootstrap runs."""
     rows = conn.execute(
@@ -310,6 +355,7 @@ def load_consumption_proof(conn: psycopg.Connection) -> dict[str, ConsumptionPro
 
 __all__ = [
     "BackfillDecision",
+    "BootstrapActivity",
     "ConsumptionProof",
     "Disposition",
     "FileKind",
@@ -318,6 +364,7 @@ __all__ = [
     "classify_cache",
     "declared_consumers",
     "decide_backfill",
+    "load_bootstrap_activity",
     "load_consumption_proof",
     "refresh_family",
 ]

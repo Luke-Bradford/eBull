@@ -19,6 +19,8 @@ From the ticket's 2026-09-16 inventory (read-only):
 
 `job_runs.row_count` for these jobs is bytes transferred, not records. They must be shown apart from processed records (section 7).
 
+The script fills its safety inputs from the database: it reads whether a bootstrap is running and which stages of the newest run are error, pending or running, and holds every archive those stages consume. With `--no-db` it warns on stderr that these inputs are unchecked and, since nothing can be proved consumed, reclaims only orphan sidecars and stale partials.
+
 Not measured here: this seat's sandbox cannot read the data directory, so the live per-file dry-run was not run against the real cache. Run `scripts/measure_3113_bulk_cache.py` on the host (read-only) to get the actual reclaimable bytes. The tool is covered by tests against temporary directories only.
 
 ## 2. Producer / consumer / evictor matrix

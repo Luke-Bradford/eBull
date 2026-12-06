@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import psycopg
@@ -25,6 +26,7 @@ from app.services.sec_bulk_cache_inventory import (
     ConsumptionProof,
     Disposition,
     classify_cache,
+    load_bootstrap_activity,
     load_consumption_proof,
 )
 from app.services.sec_bulk_orchestrator_jobs import bulk_dir
@@ -41,10 +43,20 @@ def main() -> int:
 
     target = args.dir or bulk_dir()
     consumed: dict[str, ConsumptionProof] = {}
-    if not args.no_db:
+    failed_stages: frozenset[str] = frozenset()
+    running = False
+    if args.no_db:
+        print(
+            "WARNING: --no-db: failed scopes and the running-bootstrap flag are UNCHECKED; "
+            "no archive can be proved consumed, so none is reclaimable.",
+            file=sys.stderr,
+        )
+    else:
         with psycopg.connect(settings.database_url, options="-c statement_timeout=30000") as conn:
             consumed = load_consumption_proof(conn)
-    plan = classify_cache(target, consumed=consumed)
+            activity = load_bootstrap_activity(conn)
+        failed_stages, running = activity.failed_stages, activity.running
+    plan = classify_cache(target, consumed=consumed, failed_stages=failed_stages, bootstrap_running=running)
 
     summary = {
         "dir": str(target),
@@ -53,6 +65,9 @@ def main() -> int:
         "retained_bytes": plan.retained_bytes,
         "recreated_by_refresh_bytes": plan.recreated_bytes,
         "files": len(plan.entries),
+        "bootstrap_running": running,
+        "failed_stages": sorted(failed_stages),
+        "safety_inputs_checked": not args.no_db,
     }
     if args.json:
         rows = [
@@ -73,7 +88,7 @@ def main() -> int:
         refetch = f"  [re-fetched by {e.recreated_by}]" if e.recreated_by else ""
         print(f"{mark} {e.bytes:>14,d}  {e.name}  -- {e.reason}{refetch}")
     for key, value in summary.items():
-        print(f"{key}: {value:,}" if isinstance(value, int) else f"{key}: {value}")
+        print(f"{key}: {value:,}" if isinstance(value, int) and not isinstance(value, bool) else f"{key}: {value}")
     return 0
 
 
