@@ -1,0 +1,24 @@
+{
+  "exchange_id": 41,
+  "provider": "adx",
+  "provider_symbol": "FAB",
+  "instrument": "First Abu Dhabi Bank",
+  "captured": "2026-12-05",
+  "note": "Anonymous GET blocked with HTTP 403 (bot protection) on the site root; api.adx.ae refused the proxy tunnel. No disclosure payload could be captured.",
+  "probes": [
+    {
+      "url": "https://www.adx.ae/",
+      "http_status": 403,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": "4540",
+      "error": null
+    },
+    {
+      "url": "https://api.adx.ae/",
+      "http_status": 0,
+      "content_type": "",
+      "bytes": "0",
+      "error": "curl: (56) CONNECT tunnel failed, response 502"
+    }
+  ]
+}

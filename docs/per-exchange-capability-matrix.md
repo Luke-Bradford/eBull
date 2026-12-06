@@ -709,53 +709,60 @@ Venues: `24` Tadawul, `39` Dubai Financial Market, `41` Abu Dhabi.
 
 Source candidates: Tadawul disclosure portal (Saudi Arabia), ADX disclosure (Abu Dhabi), DFM disclosure (Dubai). One per-venue capability table follows.
 
+Investigation result (2026-12-05, anonymous GET with a browser User-Agent; no credentials used):
+
+- **Saudi Exchange (`24`)** — `saudiexchange.sa` returns HTTP 403 (bot protection) on every page probed. No public API documented. Fixture: `24_tadawul_2222.json` records the probes.
+- **DFM (`39`)** — site is reachable; disclosure PDFs are public on `feeds.dfm.ae`. The disclosure/dividend/corporate-action lists are loaded from `api2.dfm.ae`, which needs an API-management subscription key that the site ships in its page config. We did not use that key: it is the site's own client credential, not one issued to us. Next step if wanted: ask DFM for a data-access key. Fixture: `39_dfm_DEWA.json`.
+- **ADX (`41`)** — `adx.ae` returns HTTP 403; `api.adx.ae` refused the proxy tunnel. Fixture: `41_adx_FAB.json`.
+- Decision: every cell is `[]` under the free regulated-source-only posture. Aggregators (e.g. Argaam, Zawya) are commercial news sites, not regulated sources, so are not listed. Re-test from an unblocked network before treating the Saudi and ADX blocks as permanent.
+
 ### `24` — Tadawul
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #519_ |
-| fundamentals | _pending #519_ |
-| dividends | _pending #519_ |
-| insider | _pending #519_ |
-| analyst | _pending #519_ |
-| ratings | _pending #519_ |
-| esg | _pending #519_ |
-| ownership | _pending #519_ |
-| corporate_events | _pending #519_ |
-| business_summary | _pending #519_ |
-| officers | _pending #519_ |
+| filings | `[]` — Saudi Exchange (Tadawul) issuer announcements portal returns HTTP 403 to anonymous clients; no documented public API. Disclosures are also Arabic-first. |
+| fundamentals | `[]` — financial statements are only published as PDF/XLS attachments behind the blocked portal; no free XBRL feed reachable. |
+| dividends | `[]` — dividend announcements exist on the portal but it is unreachable; no free machine-readable source. |
+| insider | `[]` — no public insider-transaction feed found; CMA publishes board/major-holder notices only via the portal. |
+| analyst | `[]` — no free regulated source; broker research is commercial. |
+| ratings | `[]` — no free regulated source. |
+| esg | `[]` — Saudi Exchange ESG disclosure is voluntary and only in portal PDFs; no feed. |
+| ownership | `[]` — substantial-holder notices are portal-only; no reachable free source. |
+| corporate_events | `[]` — corporate-action notices are portal-only; blocked as above. |
+| business_summary | `[]` — company profiles live on the blocked portal; no free machine-readable source. |
+| officers | `[]` — board/management lists live on the blocked portal; no free machine-readable source. |
 
 ### `39` — Dubai Financial Market
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #519_ |
-| fundamentals | _pending #519_ |
-| dividends | _pending #519_ |
-| insider | _pending #519_ |
-| analyst | _pending #519_ |
-| ratings | _pending #519_ |
-| esg | _pending #519_ |
-| ownership | _pending #519_ |
-| corporate_events | _pending #519_ |
-| business_summary | _pending #519_ |
-| officers | _pending #519_ |
+| filings | `[]` — DFM disclosure PDFs are public on feeds.dfm.ae, but the listing endpoint (api2.dfm.ae/efsah/v1) needs a subscription key embedded in the site client, which we did not use; no keyless index. |
+| fundamentals | `[]` — statements are PDF attachments only; no structured feed. |
+| dividends | `[]` — DFM has a public dividends-distribution summary page (HTML, JS-rendered from the keyed API); no keyless machine-readable source. |
+| insider | `[]` — no public insider-transaction feed found. |
+| analyst | `[]` — no free regulated source. |
+| ratings | `[]` — no free regulated source. |
+| esg | `[]` — no free regulated feed; voluntary disclosures in PDFs. |
+| ownership | `[]` — no keyless ownership/substantial-holder source. |
+| corporate_events | `[]` — DFM corporate-actions page exists but is rendered from the keyed API; no keyless source. |
+| business_summary | `[]` — no keyless structured company-profile source. |
+| officers | `[]` — no keyless structured source. |
 
 ### `41` — Abu Dhabi
 
 | Capability | Providers |
 |------------|-----------|
-| filings | _pending #519_ |
-| fundamentals | _pending #519_ |
-| dividends | _pending #519_ |
-| insider | _pending #519_ |
-| analyst | _pending #519_ |
-| ratings | _pending #519_ |
-| esg | _pending #519_ |
-| ownership | _pending #519_ |
-| corporate_events | _pending #519_ |
-| business_summary | _pending #519_ |
-| officers | _pending #519_ |
+| filings | `[]` — ADX site returns HTTP 403 to anonymous clients and api.adx.ae refused connection; no reachable disclosure source. |
+| fundamentals | `[]` — unreachable as above; statements are PDF attachments. |
+| dividends | `[]` — unreachable as above. |
+| insider | `[]` — no public insider-transaction feed found. |
+| analyst | `[]` — no free regulated source. |
+| ratings | `[]` — no free regulated source. |
+| esg | `[]` — no free regulated feed. |
+| ownership | `[]` — unreachable as above. |
+| corporate_events | `[]` — unreachable as above. |
+| business_summary | `[]` — unreachable as above. |
+| officers | `[]` — unreachable as above. |
 
 ## Crypto — investigation ticket #520
 
