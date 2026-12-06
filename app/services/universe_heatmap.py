@@ -146,13 +146,12 @@ def _opt_float(value: object) -> float | None:
 def load_market_caps(conn: psycopg.Connection[object]) -> dict[int, Decimal]:
     """Live point-in-time market cap per instrument; instruments with no published cap are absent. Cached."""
     global _cap_cache
-    with _cap_lock:
+    with _cap_lock:  # held across the load so concurrent cold requests run the query once
         if _cap_cache is not None and time.monotonic() - _cap_cache[0] < _MARKET_CAP_TTL_SECONDS:
             return _cap_cache[1]
-    with conn.cursor(row_factory=psycopg.rows.tuple_row) as cur:
-        cur.execute("SELECT instrument_id, market_cap_live FROM instrument_valuation WHERE market_cap_live > 0")
-        caps = {int(iid): cap for iid, cap in cur.fetchall()}  # type: ignore[call-overload]
-    with _cap_lock:
+        with conn.cursor(row_factory=psycopg.rows.tuple_row) as cur:
+            cur.execute("SELECT instrument_id, market_cap_live FROM instrument_valuation WHERE market_cap_live > 0")
+            caps = {int(iid): cap for iid, cap in cur.fetchall()}  # type: ignore[call-overload]
         _cap_cache = (time.monotonic(), caps)
     return caps
 
