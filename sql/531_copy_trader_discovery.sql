@@ -46,4 +46,7 @@ CREATE TABLE IF NOT EXISTS copy_trader_gain_history (
     raw_payload JSONB          NOT NULL
 );
 
+-- Databases that applied an earlier 531 keep the old table; add the column for them.
+ALTER TABLE copy_trader_gain_history ADD COLUMN IF NOT EXISTS raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 COMMIT;

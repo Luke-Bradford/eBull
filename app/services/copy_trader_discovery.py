@@ -285,9 +285,10 @@ def run_discovery(
             logger.warning("copy_trader_discovery: gain fetch for cid %d returned HTTP %d", trader.cid, response.status)
             failed += 1
             continue
+        raw_body = json.dumps(response.body)
         with conn.transaction():
             for granularity, key in (("monthly", "monthly"), ("yearly", "yearly")):
-                for when, gain, entry in _parse_series(response.body, key):
+                for when, gain, _entry in _parse_series(response.body, key):
                     conn.execute(
                         _UPSERT_GAIN_SQL,
                         {
@@ -296,7 +297,7 @@ def run_discovery(
                             "period_start": when,
                             "gain": gain,
                             "now": response.observed_at,
-                            "raw": json.dumps(entry),
+                            "raw": raw_body,
                         },
                     )
                     gain_rows += 1

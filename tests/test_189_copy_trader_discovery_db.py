@@ -111,8 +111,8 @@ def test_gain_rows_keep_raw_payload(ebull_test_conn: psycopg.Connection[Any]) ->
     conn = ebull_test_conn
     run_discovery(conn, _Source([_item(1)]), clock=lambda: T0)
     raws = [r[0] for r in conn.execute("SELECT raw_payload FROM copy_trader_gain_history").fetchall()]
-    assert {"timestamp": "2026-10-01T00:00:00Z", "gain": 2.5} in raws
     assert len(raws) == 2
+    assert all(r["monthly"] and r["yearly"] for r in raws)  # the full get_gain body, not a fragment
 
 
 def test_malformed_search_row_is_skipped_not_fatal(ebull_test_conn: psycopg.Connection[Any]) -> None:
