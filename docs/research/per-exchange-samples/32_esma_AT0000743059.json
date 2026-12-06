@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":190,
+    "params":{
+      "q":"isin:AT0000743059 AND mic:WBAH",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"AT0000743059",
+        "mic":"WBAH",
+        "upcoming_rca":"AT",
+        "valid_from_date":"2023-01-05T00:00:00Z",
+        "gnr_full_name":"OMV AG",
+        "gnr_cfi_code":"ESVUFB"}]
+  }}

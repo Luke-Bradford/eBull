@@ -299,6 +299,36 @@
       "shared": true,
       "window": 60
     },
+    "GET /api/v1/user-info/people/search": {
+      "defaultPool": true,
+      "environment": "neutral",
+      "lane": "G_default_shared",
+      "limit": 60,
+      "pool": [
+        "GET /api/v1/user-info/people/search"
+      ],
+      "rate_limit_prose": "**Rate limit:** 60 requests per 60 seconds. This is the **default shared quota** — it is shared with every other endpoint that has no dedicated limit, so requests across those endpoints all draw from the same budget.",
+      "reached_by": [
+        "search_people"
+      ],
+      "shared": true,
+      "window": 60
+    },
+    "GET /api/v1/user-info/people/{username}/gain": {
+      "defaultPool": true,
+      "environment": "neutral",
+      "lane": "G_default_shared",
+      "limit": 60,
+      "pool": [
+        "GET /api/v1/user-info/people/{username}/gain"
+      ],
+      "rate_limit_prose": "**Rate limit:** 60 requests per 60 seconds. This is the **default shared quota** — it is shared with every other endpoint that has no dedicated limit, so requests across those endpoints all draw from the same budget.",
+      "reached_by": [
+        "get_gain"
+      ],
+      "shared": true,
+      "window": 60
+    },
     "GET /api/v1/user-info/people/{username}/portfolio/live": {
       "defaultPool": false,
       "environment": "neutral",
@@ -448,7 +478,7 @@
     }
   },
   "document_sha256": "9a4a63689cceaf9a7c43aa08d5c7befa27619572fe0f8a389a521f54ac20ecd0",
-  "extract_sha256": "17a1f8ff8096012b375f231cf13ffece30c6bf61125a678885e0c14e443bd5e5",
+  "extract_sha256": "5e376ce53c3e2801829659cafb3e8c9645f24d66990fdb9721b4d0cf038d2995",
   "orphan_peer_references": [
     "DELETE /api/v1/trading/execution/demo/limit-orders/{orderId}",
     "DELETE /api/v1/trading/execution/demo/market-open-orders/{orderId}",
@@ -475,7 +505,7 @@
   },
   "provenance": {
     "byte_length": 1787381,
-    "extracted_at": "2026-12-03T21:16:37.993029+00:00",
+    "extracted_at": "2026-12-06T00:32:53.787500+00:00",
     "extractor_version": 1,
     "fetched_at": "2026-09-13T21:02:19.472836+00:00",
     "hashed_bytes": "document_sha256 is over the RAW response body as received, before any decode. extract_sha256 is over canonical(extract) — sorted keys, compact separators, UTF-8 — and covers the blocks below and nothing else. fetched_at is when the bytes were taken from the portal; extracted_at is when this extract was last derived from them, which an --offline re-run moves and a fetch date must not.",

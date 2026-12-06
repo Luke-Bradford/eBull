@@ -1,0 +1,51 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "251",
+   "attributes": {
+    "period_end": "2020-12-31",
+    "country": "CZ",
+    "fxo_id": "529900S5R9YHJHYKKG94-2020-12-31-ESEF-CZ-0",
+    "date_added": "2021-05-20 00:00:00",
+    "processed": "2023-01-18 11:02:10.800336",
+    "published": null,
+    "sha256": "cd008f0137bc6c8579f30b865af010cd9a928dc80c11b03c3e87dac6d6d99d25",
+    "viewer_url": "/529900S5R9YHJHYKKG94/2020-12-31/ESEF/CZ/0/529900S5R9YHJHYKKG94-2020-12-31/reports/ixbrlviewer.html",
+    "package_url": "/529900S5R9YHJHYKKG94/2020-12-31/ESEF/CZ/0/529900S5R9YHJHYKKG94-2020-12-31.zip",
+    "report_url": "/529900S5R9YHJHYKKG94/2020-12-31/ESEF/CZ/0/529900S5R9YHJHYKKG94-2020-12-31/reports/cez-2020-12-31.xhtml",
+    "json_url": "/529900S5R9YHJHYKKG94/2020-12-31/ESEF/CZ/0/cez-2020-12-31.json",
+    "error_count": 0,
+    "warning_count": 0,
+    "inconsistency_count": 0
+   },
+   "relationships": {
+    "entity": {
+     "links": {
+      "related": "/api/entities/529900S5R9YHJHYKKG94"
+     }
+    },
+    "validation_messages": {
+     "links": {
+      "related": "/api/filings/251/validation_messages"
+     }
+    }
+   },
+   "links": {
+    "self": "/api/filings/251"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=CZ&page%5Bsize%5D=1",
+  "first": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=CZ&page%5Bsize%5D=1",
+  "last": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=CZ&page%5Bsize%5D=1&page%5Bnumber%5D=29",
+  "next": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=CZ&page%5Bsize%5D=1&page%5Bnumber%5D=2"
+ },
+ "meta": {
+  "count": 29
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}

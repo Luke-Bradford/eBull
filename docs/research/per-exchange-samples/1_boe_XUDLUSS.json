@@ -1,0 +1,1 @@
+{"provider":"boe","series":"XUDLUSS","probed":"2026-12-05","http_status":200,"format":"csv","columns":["DATE","XUDLUSS"],"note":"Body deliberately not committed: BoE exchange-rate data is excluded from the OGL and the repo is public (see app/providers/implementations/boe.py). Wired for tax FX in #3616; fixtures for that live under docs/research/3616-slice3b-inputs."}

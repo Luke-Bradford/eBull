@@ -1,0 +1,25 @@
+{
+  "source": "https://www.tsx.com/en/resource/3596",
+  "file": "tsx-tsxv-issuers-october-2026-en.xlsx",
+  "sheet": "TSX Issuers October 2026",
+  "retrieved": "2026-12-05",
+  "note": "single row excerpt; xlsx footer says (c) TSX Inc., no copy/distribute without consent, so only one row kept as a schema sample",
+  "row": {
+    "Co_ID": "ROY0003",
+    "Exchange": "TSX",
+    "Name": "Royal Bank of Canada",
+    "Root Ticker": "RY",
+    "Market Cap (C$) 31-October-2026": "393312697069.87",
+    "O/S Shares 31-October-2026": "1397972659",
+    "Sector": "Financial Services",
+    "HQ Location": "ON",
+    "HQ Region": "Canada",
+    "Listing Date": "19180702",
+    "Interlisted I": "NYSE",
+    "S&P/TSX Index": "60",
+    "Volume YTD 31-October-2026": "731661753",
+    "Value (C$) YTD 31-October-2026": "189943744822.5",
+    "Number of  Trades YTD 31-October-2026": "2383530",
+    "Number of Months of  Trading Data": "10"
+  }
+}

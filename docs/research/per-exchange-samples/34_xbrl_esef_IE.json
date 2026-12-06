@@ -1,0 +1,12 @@
+{
+ "data": [],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=IE&page%5Bsize%5D=1"
+ },
+ "meta": {
+  "count": 0
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}

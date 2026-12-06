@@ -1,0 +1,18 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":161,
+    "params":{
+      "q":"isin:NO0010096985 AND mic:XOSL",
+      "fl":"isin,mic,gnr_full_name,gnr_cfi_code,gnr_lei,upcoming_rca,valid_from_date,termination_date,gnr_currency",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":1,"start":0,"numFoundExact":true,"docs":[
+      {
+        "isin":"NO0010096985",
+        "mic":"XOSL",
+        "upcoming_rca":"NO",
+        "valid_from_date":"2021-01-30T00:00:00Z",
+        "gnr_full_name":"EQUINOR",
+        "gnr_cfi_code":"ESVUFR"}]
+  }}

@@ -1,0 +1,6 @@
+{
+  "provider": "cme",
+  "capture_status": "unavailable",
+  "source_url": "https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.contractSpecs.html",
+  "reason": "The public contract-specification page was identified, but no documented, terms-compatible structured response was captured. The previously considered CmeWS product-calendar path is undocumented and is not selected as an integration path."
+}

@@ -1,0 +1,10 @@
+{
+  "responseHeader":{
+    "status":0,
+    "QTime":1,
+    "params":{
+      "q":"isin:CH0038863350 AND mic:XSWX",
+      "rows":"1",
+      "wt":"json"}},
+  "response":{"numFound":0,"start":0,"numFoundExact":true,"docs":[]
+  }}

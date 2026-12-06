@@ -1,0 +1,51 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "5",
+   "attributes": {
+    "period_end": "2021-12-31",
+    "country": "PL",
+    "fxo_id": "2594002H3ZAFID0MP378-2021-12-31-ESEF-PL-0",
+    "date_added": "2022-03-15 00:00:00",
+    "processed": "2023-01-18 11:02:06.751194",
+    "published": null,
+    "sha256": "cd813dc0aa0c90bf67f382fffa7ac9a0cef0b3425cd2b62367a84aa32dd2aa98",
+    "viewer_url": "/2594002H3ZAFID0MP378/2021-12-31/ESEF/PL/0/PCC_EXOL_SPOLKA_AKCYJNA_20220309/reports/ixbrlviewer.html",
+    "package_url": "/2594002H3ZAFID0MP378/2021-12-31/ESEF/PL/0/PCC_EXOL_SPOLKA_AKCYJNA_20220309.zip",
+    "report_url": "/2594002H3ZAFID0MP378/2021-12-31/ESEF/PL/0/PCC_EXOL_SPOLKA_AKCYJNA_20220309/reports/GK PCC EXOL - SSF 2021.xhtml",
+    "json_url": "/2594002H3ZAFID0MP378/2021-12-31/ESEF/PL/0/GK PCC EXOL - SSF 2021.json",
+    "error_count": 0,
+    "warning_count": 1,
+    "inconsistency_count": 0
+   },
+   "relationships": {
+    "entity": {
+     "links": {
+      "related": "/api/entities/2594002H3ZAFID0MP378"
+     }
+    },
+    "validation_messages": {
+     "links": {
+      "related": "/api/filings/5/validation_messages"
+     }
+    }
+   },
+   "links": {
+    "self": "/api/filings/5"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=PL&page%5Bsize%5D=1",
+  "first": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=PL&page%5Bsize%5D=1",
+  "last": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=PL&page%5Bsize%5D=1&page%5Bnumber%5D=876",
+  "next": "https://filings.xbrl.org/api/filings?filter%5Bcountry%5D=PL&page%5Bsize%5D=1&page%5Bnumber%5D=2"
+ },
+ "meta": {
+  "count": 876
+ },
+ "jsonapi": {
+  "version": "1.0"
+ }
+}

@@ -63,6 +63,8 @@ from app.services.broker_credentials import (
     load_credential_with_id_for_provider_use,
 )
 from app.services.canonical_instrument_redirects import JOB_POPULATE_CANONICAL_REDIRECTS
+from app.services.copy_trader_discovery import DiscoveryPartial
+from app.services.copy_trader_discovery import run_discovery as run_copy_trader_discovery
 from app.services.coverage import (
     bootstrap_missing_coverage_rows,
     review_coverage,
@@ -597,6 +599,8 @@ JOB_ETORO_CROWD_SNAPSHOT = "etoro_crowd_snapshot"
 # #3381 slice 2 — the forward-only top-investor cohort record (ranking + live
 # positions). Same reason as above: eToro serves no position history.
 JOB_ETORO_INVESTOR_SNAPSHOT = "etoro_investor_snapshot"
+# #189 Track 2 — daily trader discovery (people/search), per-trader stats snapshots and gain series.
+JOB_COPY_TRADER_DISCOVERY = "copy_trader_discovery"
 # #3381 slice 3 — the forward-only daily record of rates, eligibility (incl. x1
 # short availability) and what-if open costs. eToro serves no history for any of them.
 JOB_ETORO_PERISHABLES_SNAPSHOT = "etoro_perishables_snapshot"
@@ -3292,6 +3296,21 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         prerequisite=_bootstrap_complete,
     ),
     ScheduledJob(
+        name=JOB_COPY_TRADER_DISCOVERY,
+        display_name="eToro trader discovery + gain history (#189)",
+        # Shares the #3381 recorders' SOURCE lane: the lane serialises everything that spends eToro's
+        # social quotas. 22:37 UTC is after the 22:07 investor snapshot and off the 5-minute grid.
+        source="etoro_crowd",
+        description=(
+            "Daily — sweep eToro people/search for popular investors, upsert them into copy_traders "
+            "(traders we do not copy included), snapshot their stats with a quality score and pull the "
+            "monthly/yearly gain series of the best-scored. Read-only; a human still approves who to copy."
+        ),
+        cadence=Cadence.daily(hour=22, minute=37),
+        catch_up_on_boot=True,
+        prerequisite=_bootstrap_complete,
+    ),
+    ScheduledJob(
         name=JOB_ETORO_PERISHABLES_SNAPSHOT,
         display_name="eToro perishables snapshot — rates, eligibility, what-if costs (#3381)",
         # Same SOURCE lane as the other two #3381 recorders (no new lane). 19:07 UTC is
@@ -5273,6 +5292,15 @@ def daily_research_refresh() -> None:
                 CompaniesHouseFilingsProvider(api_key=settings.companies_house_api_key) as ch,
                 connect_job(autocommit=True) as conn,  # #2273, as above
             ):
+                # #509: resolve company_number for uk_equity instruments first;
+                # unmatched names are logged, never guessed.
+                from app.services.companies_house_seed import seed_company_numbers
+
+                try:
+                    seed_company_numbers(conn, ch)
+                except Exception:
+                    # A seed failure must not block the filings refresh for already-seeded instruments.
+                    logger.warning("CH seed failed; continuing to filings refresh", exc_info=True)
                 ch_summary: FilingsRefreshSummary = refresh_filings(
                     provider=ch,
                     provider_name="companies_house",
@@ -8341,6 +8369,39 @@ class _CredentialsRotatedMidBatch(RuntimeError):
     would still be made with the superseded plaintext keys, so this is a run-level
     abort and not one instrument's failure.
     """
+
+
+def copy_trader_discovery() -> None:
+    """Sweep trader discovery and gain history (#189 Track 2). Read-only against the broker.
+
+    A sweep that committed but lost some gain fetches raises ``DiscoveryPartial`` after the commit, so
+    the run is recorded as a failure without discarding what was collected.
+    """
+    creds = _load_etoro_credentials(JOB_COPY_TRADER_DISCOVERY)
+    if creds is None:
+        _record_prereq_skip(JOB_COPY_TRADER_DISCOVERY, "etoro credentials missing")
+        return
+    api_key, user_key = creds
+
+    with _tracked_job(JOB_COPY_TRADER_DISCOVERY) as tracker:
+        with (
+            EtoroSocialProvider(api_key=api_key, user_key=user_key, env=settings.etoro_env) as provider,
+            connect_job() as conn,
+        ):
+            try:
+                result = run_copy_trader_discovery(conn, provider)
+            except DiscoveryPartial as exc:
+                tracker.row_count = exc.result.snapshots_written + exc.result.gain_rows_written
+                raise
+        tracker.row_count = result.snapshots_written + result.gain_rows_written
+        logger.info(
+            "copy_trader_discovery: %d traders (%d new), %d snapshots, gain for %d traders (%d rows)",
+            result.traders_seen,
+            result.traders_new,
+            result.snapshots_written,
+            result.gain_traders_fetched,
+            result.gain_rows_written,
+        )
 
 
 def etoro_investor_snapshot() -> None:
