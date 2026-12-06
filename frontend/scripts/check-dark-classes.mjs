@@ -155,7 +155,7 @@ const TINTED_BG_RE = new RegExp(
 );
 function findMissingTintedBgPartner(line) {
   if (!TINTED_BG_RE.test(line)) return null;
-  if (/dark:bg-/.test(line)) return null;
+  if (/dark:!?bg-/.test(line)) return null;
   return "tinted bg-<color>-(50|100|200) missing dark:bg- partner";
 }
 
