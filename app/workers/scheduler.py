@@ -9465,6 +9465,9 @@ def weekly_report() -> None:
         period_start = period_end - timedelta(days=6)  # Monday of that week
 
         with connect_job() as conn:
+            # The report's tax reserve reads the effective tax matching run, so the whole report is one
+            # REPEATABLE READ snapshot; the only write after generation is the snapshot insert.
+            conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
             report = generate_weekly_report(conn, period_start, period_end)
             persist_report_snapshot(
                 conn,
@@ -9488,6 +9491,9 @@ def monthly_report() -> None:
         period_start = period_end.replace(day=1)  # first day of prev month
 
         with connect_job() as conn:
+            # The report's tax reserve reads the effective tax matching run, so the whole report is one
+            # REPEATABLE READ snapshot; the only write after generation is the snapshot insert.
+            conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
             report = generate_monthly_report(conn, period_start, period_end)
             persist_report_snapshot(
                 conn,

@@ -30,8 +30,10 @@ import psycopg
 import psycopg.rows
 from psycopg import sql
 
+from app.config import settings
 from app.services.portfolio import _load_mirror_equity
-from app.services.tax_ledger import ANNUAL_EXEMPT
+from app.services.tax_view_reader import TaxReserve, tax_reserve
+from app.services.tax_year_view import to_usd_ceiling
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,7 @@ logger = logging.getLogger(__name__)
 CapitalEventType = Literal["injection", "withdrawal", "tax_provision", "tax_release"]
 CapitalEventSource = Literal["operator", "system", "broker_sync"]
 CgtScenario = Literal["basic", "higher"]
+ConversionDiagnostic = Literal["fx_rate_unavailable"]
 
 _ZERO = Decimal("0")
 
@@ -60,8 +63,8 @@ class BudgetConfigCorrupt(RuntimeError):
 
 class FxRateUnavailable(RuntimeError):
     """Raised when ``compute_budget_state`` cannot load the GBP→USD
-    rate it needs to convert the operator's estimated tax liability
-    into the USD basis the rest of the budget is denominated in.
+    rate it needs to convert a positive tax reserve into the USD
+    basis the rest of the budget is denominated in.
 
     Previously this path silently degraded ``estimated_tax_usd = 0``
     on a missing rate, which is an execution-safety hole — the
@@ -70,7 +73,16 @@ class FxRateUnavailable(RuntimeError):
     bill. Per the visibility-driven live-prices spec
     (#502 PR C), this is now fail-closed: callers on the BUY/ADD
     path must catch and translate into a guard block.
+
+    The conversion outcome is separate from the reserve's status: the exception carries the computed GBP
+    ``tax_reserve`` and the ``state`` with the USD amounts and ``available_for_deployment`` None and
+    ``conversion_diagnostic`` set, so a report can keep the reserve it did compute.
     """
+
+    def __init__(self, message: str, tax_reserve: TaxReserve, state: BudgetState) -> None:
+        super().__init__(message)
+        self.tax_reserve = tax_reserve
+        self.state = state
 
 
 # ---------------------------------------------------------------------------
@@ -93,14 +105,17 @@ class BudgetState:
     deployed_capital: Decimal
     mirror_equity: Decimal
     working_budget: Decimal | None
-    estimated_tax_gbp: Decimal
-    estimated_tax_usd: Decimal
+    # The reserve's GBP total and its USD conversion: None when the reserve is unavailable (no figure, not zero),
+    # and the USD amount is also None when the conversion failed (``conversion_diagnostic``).
+    estimated_tax_gbp: Decimal | None
+    estimated_tax_usd: Decimal | None
     gbp_usd_rate: Decimal | None
     cash_buffer_reserve: Decimal
     available_for_deployment: Decimal | None
     cash_buffer_pct: Decimal
     cgt_scenario: str
-    tax_year: str
+    tax_reserve: TaxReserve
+    conversion_diagnostic: ConversionDiagnostic | None = None
 
 
 @dataclass(frozen=True)
@@ -500,48 +515,6 @@ def _load_deployed_capital(conn: psycopg.Connection[Any]) -> Decimal:
     return Decimal(str(row["deployed"]))
 
 
-def _load_tax_estimates(
-    conn: psycopg.Connection[Any],
-    tax_year: str,
-) -> tuple[Decimal, Decimal]:
-    """Return ``(basic_estimate_gbp, higher_estimate_gbp)`` for ``tax_year``.
-
-    Reads ``disposal_matches`` and applies current-year CGT rates
-    (basic=18%, higher=24%) after the annual exempt amount.
-    """
-    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
-        cur.execute(
-            """
-            SELECT
-                COALESCE(SUM(CASE WHEN gain_or_loss_gbp > 0
-                                  THEN gain_or_loss_gbp ELSE 0 END), 0) AS total_gains,
-                COALESCE(SUM(gain_or_loss_gbp), 0) AS net_gain
-            FROM disposal_matches
-            WHERE tax_year = %(ty)s
-            """,
-            {"ty": tax_year},
-        )
-        row = cur.fetchone()
-
-    if row is None:
-        return (_ZERO, _ZERO)  # defensive
-
-    total_gains = Decimal(str(row["total_gains"]))
-    net_gain = Decimal(str(row["net_gain"]))
-
-    taxable_net = max(net_gain - ANNUAL_EXEMPT, _ZERO)
-    if total_gains <= _ZERO or taxable_net <= _ZERO:
-        return (_ZERO, _ZERO)
-
-    basic_rate = Decimal("0.18")
-    higher_rate = Decimal("0.24")
-
-    _TWO_DP = Decimal("0.01")
-    basic_est = (taxable_net * basic_rate).quantize(_TWO_DP)
-    higher_est = (taxable_net * higher_rate).quantize(_TWO_DP)
-    return (basic_est, higher_est)
-
-
 def _load_gbp_usd_rate(conn: psycopg.Connection[Any]) -> Decimal | None:
     """Load the GBP -> USD exchange rate from ``live_fx_rates``.
 
@@ -566,10 +539,13 @@ def compute_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
     """Compute a full budget state snapshot from current DB state.
 
     Reads from budget_config, cash_ledger, positions, copy_mirrors,
-    copy_mirror_positions, disposal_matches, and live_fx_rates.
+    copy_mirror_positions, the effective tax matching run and live_fx_rates.
+
+    The tax reserve is read from the effective matching run, so the caller must hold a REPEATABLE READ (or
+    SERIALIZABLE) transaction (``snapshot_read``): ``tax_reserve`` raises without one and never commits.
     """
     config = get_budget_config(conn)
-    tax_year = _current_uk_tax_year()
+    scenario: Literal["basic", "higher"] = "basic" if config.cgt_scenario == "basic" else "higher"
 
     cash_balance = _load_cash_balance(conn)
     deployed_capital = _load_deployed_capital(conn)
@@ -581,33 +557,7 @@ def compute_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
     else:
         working_budget = None
 
-    # Tax estimates
-    basic_est, higher_est = _load_tax_estimates(conn, tax_year)
-    if config.cgt_scenario == "basic":
-        estimated_tax_gbp = basic_est
-    else:
-        estimated_tax_gbp = higher_est
-
-    # FX conversion. A missing GBP→USD rate is a fail-closed
-    # condition on the BUY/ADD path: previously this defaulted to
-    # ``estimated_tax_usd = 0``, which would let an order through
-    # with no tax provision, treating all the operator's cash as
-    # deployable. The execution guard catches FxRateUnavailable and
-    # blocks. (#502 PR C, Codex round 2 finding 2 on PR #500.)
-    gbp_usd_rate = _load_gbp_usd_rate(conn)
-    if gbp_usd_rate is None:
-        if estimated_tax_gbp > _ZERO:
-            raise FxRateUnavailable(
-                f"GBP→USD rate missing; cannot convert estimated_tax_gbp={estimated_tax_gbp} "
-                "for budget computation. Bootstrap rate fetch may have failed; check "
-                "live_fx_rates table and Frankfurter connectivity."
-            )
-        # No GBP tax to convert → safe to use zero. Common in
-        # non-UK operator configs where the tax estimate is in USD
-        # already and gbp tax is structurally zero.
-        estimated_tax_usd = _ZERO
-    else:
-        estimated_tax_usd = estimated_tax_gbp * gbp_usd_rate
+    reserve = tax_reserve(conn, scenario, etoro_env=settings.etoro_env)
 
     # Cash buffer reserve — intentionally % of total AUM (working_budget),
     # not % of cash_balance.  Using cash as the base would create a feedback
@@ -618,23 +568,48 @@ def compute_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
     else:
         cash_buffer_reserve = _ZERO
 
-    # Available for deployment
-    if cash_balance is not None:
-        available_for_deployment = cash_balance - estimated_tax_usd - cash_buffer_reserve
-    else:
-        available_for_deployment = None
+    gbp_usd_rate = _load_gbp_usd_rate(conn)
 
-    return BudgetState(
-        cash_balance=cash_balance,
-        deployed_capital=deployed_capital,
-        mirror_equity=mirror_equity,
-        working_budget=working_budget,
-        estimated_tax_gbp=estimated_tax_gbp,
-        estimated_tax_usd=estimated_tax_usd,
-        gbp_usd_rate=gbp_usd_rate,
-        cash_buffer_reserve=cash_buffer_reserve,
-        available_for_deployment=available_for_deployment,
-        cash_buffer_pct=config.cash_buffer_pct,
-        cgt_scenario=config.cgt_scenario,
-        tax_year=tax_year,
-    )
+    def state(estimated_tax_usd: Decimal | None, diagnostic: ConversionDiagnostic | None = None) -> BudgetState:
+        # Available for deployment: None when the cash is unknown, the reserve is unavailable or the
+        # conversion failed; each means the tax to hold back is unknown.
+        available = (
+            cash_balance - estimated_tax_usd - cash_buffer_reserve
+            if cash_balance is not None and estimated_tax_usd is not None
+            else None
+        )
+        return BudgetState(
+            cash_balance=cash_balance,
+            deployed_capital=deployed_capital,
+            mirror_equity=mirror_equity,
+            working_budget=working_budget,
+            estimated_tax_gbp=reserve.total_gbp,
+            estimated_tax_usd=estimated_tax_usd,
+            gbp_usd_rate=gbp_usd_rate,
+            cash_buffer_reserve=cash_buffer_reserve,
+            available_for_deployment=available,
+            cash_buffer_pct=config.cash_buffer_pct,
+            cgt_scenario=config.cgt_scenario,
+            tax_reserve=reserve,
+            conversion_diagnostic=diagnostic,
+        )
+
+    # An unavailable reserve has no figure to convert and reports its own reason.
+    if reserve.total_gbp is None:
+        return state(None)
+    # FX conversion. A missing GBP→USD rate is a fail-closed condition on the BUY/ADD path: previously this
+    # defaulted to ``estimated_tax_usd = 0``, which would let an order through with no tax provision, treating all
+    # the operator's cash as deployable. The execution guard catches FxRateUnavailable and blocks.
+    # (#502 PR C, Codex round 2 finding 2 on PR #500.)
+    if gbp_usd_rate is None:
+        if reserve.total_gbp > _ZERO:
+            raise FxRateUnavailable(
+                f"GBP→USD rate missing; cannot convert tax reserve total_gbp={reserve.total_gbp} "
+                "for budget computation. Bootstrap rate fetch may have failed; check "
+                "live_fx_rates table and Frankfurter connectivity.",
+                reserve,
+                state(None, "fx_rate_unavailable"),
+            )
+        # No GBP tax to convert → safe to use zero.
+        return state(_ZERO)
+    return state(to_usd_ceiling(reserve.total_gbp, gbp_usd_rate))

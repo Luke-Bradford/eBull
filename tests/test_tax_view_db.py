@@ -20,7 +20,7 @@ from psycopg import IsolationLevel
 
 from app.api.tax import _share_disposal, get_tax_view
 from app.services.tax_matching import EffectiveMatching, TaxRunResolution, require_snapshot, resolve_tax_run
-from app.services.tax_view_reader import ShareDisposalDetail, read_tax_run
+from app.services.tax_view_reader import ShareDisposalDetail, read_tax_run, tax_reserve
 from app.services.tax_year_view import ShareDisposal
 from tests.fixtures.ebull_test_db import test_database_url
 from tests.test_tax_fund_determination_refresh_db import dets, fund_at, funds  # noqa: F401 - fixtures
@@ -165,3 +165,35 @@ def test_a_zero_gain_share_disposal_is_in_neither_reading() -> None:
         ShareDisposal(1, date(2026, 6, 1), "2026/27", "computed", D("1"), (), ()), ("lot",), D(1), D(6), D(5), ()
     )
     assert _share_disposal(gain, []).member_of == "both_readings"
+
+
+def test_reserve_of_the_spy_run_in_a_caller_owned_snapshot(determined: int) -> None:  # noqa: F811
+    """The reserve reads the run inside the caller's REPEATABLE READ transaction after an uncommitted write on the
+    same connection: it returns, leaves the isolation level alone, and the write rolls back afterwards."""
+    _spy_generation()
+    assert _run().outcome == "published"
+    with _conn() as conn:
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS t3d4a_reserve (x int)")
+        conn.commit()
+        conn.execute("INSERT INTO t3d4a_reserve VALUES (1)")  # opens the caller's REPEATABLE READ transaction
+        reserve = tax_reserve(conn, "higher", etoro_env="demo")
+        assert conn.isolation_level == IsolationLevel.REPEATABLE_READ
+        row = conn.execute("SELECT current_setting('transaction_isolation')").fetchone()
+        assert row is not None and row[0] == "repeatable read"
+        conn.rollback()
+        row = conn.execute("SELECT count(*) FROM t3d4a_reserve").fetchone()
+        assert row is not None and row[0] == 0
+    assert (reserve.status, reserve.reason, reserve.scenario) == ("incomplete", None, "higher")
+    # The one unresolved fund gain is reserved whole, in its year, and the capital reading adds nothing to it.
+    [year] = reserve.years
+    assert year.tax_year == "2026/27" and year.cgt_gbp == 0
+    assert year.income_buffer_gbp == reserve.total_gbp == D(_view("2026/27")["year"]["unresolved_gains"]) > 0
+    assert "dividends_not_computed" in {f.code for f in reserve.flags}
+
+
+def test_reserve_is_unavailable_against_another_environment(determined: int) -> None:  # noqa: F811
+    _spy_generation()
+    assert _run().outcome == "published"
+    with _conn() as conn, conn.transaction():
+        reserve = tax_reserve(conn, "basic", etoro_env="real")
+    assert (reserve.status, reserve.reason, reserve.total_gbp) == ("unavailable", "environment_mismatch", None)

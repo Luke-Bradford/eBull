@@ -311,7 +311,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/services/reporting.py",
-        1091,
+        1096,
         "_close (period endpoints)",
         "COMPOSED",
         ("caller_span_whole_history",),
