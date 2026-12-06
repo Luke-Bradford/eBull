@@ -10,8 +10,8 @@ from typing import Any
 
 import psycopg
 import psycopg.rows
-from psycopg import IsolationLevel
 from mcp.server.mcpserver import MCPServer
+from psycopg import IsolationLevel
 
 from app.config import settings
 
