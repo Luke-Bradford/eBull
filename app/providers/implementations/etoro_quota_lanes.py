@@ -442,6 +442,19 @@ CALL_SITES: tuple[CallSite, ...] = (
     CallSite(
         _SOCIAL, "get_rankings_page", "_http_rankings", "GET", "/api/v2/portfolios/rankings", "G_default_shared", 60
     ),
+    # --- #189 Track 2: trader discovery, default shared pool (OpenAPI x-ratelimit: shared, defaultPool) ---
+    CallSite(
+        _SOCIAL, "search_people", "_http_rankings", "GET", "/api/v1/user-info/people/search", "G_default_shared", 60
+    ),
+    CallSite(
+        _SOCIAL,
+        "get_gain",
+        "_http_rankings",
+        "GET",
+        "/api/v1/user-info/people/{username}/gain",
+        "G_default_shared",
+        60,
+    ),
     CallSite(
         _SOCIAL,
         "get_live_portfolio",
@@ -489,7 +502,7 @@ EXPRESSION_COUNTS: dict[tuple[str, str], int] = {
     # endpoint has its own client.
     (_BROKER, "_http_history"): 1,
     (_MARKET, "_http"): 9,
-    (_SOCIAL, "_http_rankings"): 1,
+    (_SOCIAL, "_http_rankings"): 3,
     (_SOCIAL, "_http_live"): 1,
     # get_rates + get_closing_prices: two call expressions on one lane-F client (#3740), not a weight.
     (_PERISH, "_http_rates"): 2,
