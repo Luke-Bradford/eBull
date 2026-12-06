@@ -88,6 +88,11 @@ Current namespaces:
       page walker at ``app/services/sec_submissions_files_walk.py``.
       Key = ``<cik>:<page_name>``.
 * ``sec.13f.filer-directory`` / ``<quarter>``        — discovery sweep.
+* ``companies_house.filing-history-stream`` / ``global`` — Streaming API
+  filing-history cursor. ``watermark`` is the opaque stream ``timepoint``;
+  the bounded scheduled consumer in ``app.services.companies_house_stream``
+  commits it with each filing-event write. Never share the REST credential
+  with this contract: the Streaming API uses its own key.
 """
 
 from __future__ import annotations

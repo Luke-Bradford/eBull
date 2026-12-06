@@ -68,17 +68,22 @@ def _summary() -> MagicMock:
     return MagicMock(instruments_attempted=1, filings_upserted=0, instruments_skipped=0)
 
 
-def test_daily_research_refresh_walks_filings_on_autocommit_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_daily_research_refresh_uses_autocommit_for_rest_backfill(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub_tracked_job(monkeypatch)
     stub_settings = MagicMock()
     stub_settings.companies_house_api_key = "key"
+    stub_settings.companies_house_stream_api_key = None
     stub_settings.enable_filings_fetch_dedupe = False
     monkeypatch.setattr(scheduler, "settings", stub_settings)
     monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
     monkeypatch.setattr(scheduler, "SecFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
     monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=_cm(MagicMock())))
     # #509: the seed has its own tests; this one only checks connection mode.
-    monkeypatch.setattr(ch_seed, "seed_company_numbers", MagicMock())
+    monkeypatch.setattr(
+        ch_seed,
+        "seed_company_numbers",
+        MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",))),
+    )
     received: list[bool] = []
 
     def _refresh(**kwargs: Any) -> MagicMock:
@@ -89,7 +94,7 @@ def test_daily_research_refresh_walks_filings_on_autocommit_connections(monkeypa
 
     scheduler.daily_research_refresh()
 
-    assert received == [True, True], "SEC and Companies House walks must each get an autocommit connection"
+    assert received == [True, True], "SEC and scoped Companies House REST backfill must use autocommit connections"
 
 
 def test_filings_history_seed_walks_filings_on_an_autocommit_connection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,10 +200,11 @@ def test_backfill_cusip_coverage_commits_each_sweep_pass(monkeypatch: pytest.Mon
     assert commits_before_pass[2] > commits_before_pass[1]
 
 
-def test_daily_research_refresh_still_refreshes_ch_filings_when_seed_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_daily_research_refresh_skips_ch_rest_backfill_when_seed_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub_tracked_job(monkeypatch)
     stub_settings = MagicMock()
     stub_settings.companies_house_api_key = "key"
+    stub_settings.companies_house_stream_api_key = None
     stub_settings.enable_filings_fetch_dedupe = True
     monkeypatch.setattr(scheduler, "settings", stub_settings)
     monkeypatch.setattr(scheduler, "connect_job", _ConnRecorder(fetchall=[("AAPL", "1")]))
@@ -214,4 +220,4 @@ def test_daily_research_refresh_still_refreshes_ch_filings_when_seed_raises(monk
 
     scheduler.daily_research_refresh()
 
-    assert providers == ["companies_house"]
+    assert providers == []

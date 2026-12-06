@@ -5207,8 +5207,8 @@ def daily_research_refresh() -> None:
     T3 instruments, enabling the weekly coverage review to promote them
     to T2 on deterministic signals alone.
     """
-    if not settings.companies_house_api_key:
-        logger.warning("daily_research_refresh: COMPANIES_HOUSE_API_KEY not set, skipping CH filings")
+    if not settings.companies_house_stream_api_key:
+        logger.warning("daily_research_refresh: COMPANIES_HOUSE_STREAM_API_KEY not set, skipping CH stream")
 
     with _tracked_job(JOB_DAILY_RESEARCH_REFRESH) as tracker:
         with connect_job() as conn:
@@ -5286,7 +5286,22 @@ def daily_research_refresh() -> None:
                 sec_summary.instruments_skipped,
             )
 
-        # Filings — Companies House
+        # Filings — Companies House Streaming API.  The bounded consumer resumes
+        # from its global timepoint and replaces the former full-universe REST
+        # polling loop.  A persistent worker is unnecessary while the daily
+        # delivery delay remains acceptable.
+        if settings.companies_house_stream_api_key:
+            from app.services.companies_house_stream import CompaniesHouseStreamClient, consume_filing_stream
+
+            with connect_job(autocommit=True) as conn:
+                stream_summary = consume_filing_stream(
+                    conn,
+                    CompaniesHouseStreamClient(settings.companies_house_stream_api_key),
+                )
+            total_rows += stream_summary.filings_upserted
+
+        # REST remains only for the one-time history backfill immediately after
+        # an identifier was seeded for a newly discovered UK company.
         if settings.companies_house_api_key:
             with (
                 CompaniesHouseFilingsProvider(api_key=settings.companies_house_api_key) as ch,
@@ -5297,26 +5312,28 @@ def daily_research_refresh() -> None:
                 from app.services.companies_house_seed import seed_company_numbers
 
                 try:
-                    seed_company_numbers(conn, ch)
+                    seed_summary = seed_company_numbers(conn, ch)
                 except Exception:
-                    # A seed failure must not block the filings refresh for already-seeded instruments.
-                    logger.warning("CH seed failed; continuing to filings refresh", exc_info=True)
-                ch_summary: FilingsRefreshSummary = refresh_filings(
-                    provider=ch,
-                    provider_name="companies_house",
-                    identifier_type="company_number",
-                    conn=conn,
-                    instrument_ids=instrument_ids,
-                    start_date=from_date,
-                    end_date=to_date,
-                )
-            total_rows += ch_summary.filings_upserted
-            logger.info(
-                "CH filings refresh: attempted=%d upserted=%d skipped=%d",
-                ch_summary.instruments_attempted,
-                ch_summary.filings_upserted,
-                ch_summary.instruments_skipped,
-            )
+                    logger.warning("CH seed failed; skipping REST history backfill", exc_info=True)
+                else:
+                    backfill_ids = list(seed_summary.seeded_instrument_ids)
+                    if backfill_ids:
+                        ch_summary: FilingsRefreshSummary = refresh_filings(
+                            provider=ch,
+                            provider_name="companies_house",
+                            identifier_type="company_number",
+                            conn=conn,
+                            instrument_ids=backfill_ids,
+                            start_date=None,
+                            end_date=None,
+                        )
+                        total_rows += ch_summary.filings_upserted
+                        logger.info(
+                            "CH REST history backfill: attempted=%d upserted=%d skipped=%d",
+                            ch_summary.instruments_attempted,
+                            ch_summary.filings_upserted,
+                            ch_summary.instruments_skipped,
+                        )
 
         tracker.row_count = total_rows
 
