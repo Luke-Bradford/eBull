@@ -243,7 +243,8 @@ class PortfolioExposureResponse(BaseModel):
 
 class PortfolioRiskMetricsResponse(BaseModel):
     status: str
-    observations: int
+    observations: int  # portfolio-return observations; beta uses aligned_observations
+    aligned_observations: int
     beta: Decimal | None
     volatility: Decimal | None
     max_drawdown: Decimal | None
@@ -421,11 +422,12 @@ def get_portfolio_risk_metrics(
         if benchmark_before is not None and benchmark_now is not None
     ]
     result = risk_summary(portfolio_returns)
-    beta = risk_summary([item[0] for item in aligned], [item[1] for item in aligned]).beta
+    beta_result = risk_summary([item[0] for item in aligned], [item[1] for item in aligned])
     return PortfolioRiskMetricsResponse(
         status=result.status,
         observations=result.observations,
-        beta=beta,
+        aligned_observations=len(aligned),
+        beta=beta_result.beta if result.status == "ok" else None,
         volatility=result.volatility,
         max_drawdown=result.max_drawdown,
         sharpe=result.sharpe,

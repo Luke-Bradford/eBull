@@ -59,12 +59,15 @@ def exposure_summary(holdings: list[tuple[str | None, Decimal]]) -> ExposureSumm
 def risk_summary(returns: list[Decimal], benchmark_returns: list[Decimal] | None = None) -> RiskSummary:
     """Annualised volatility and excess-free Sharpe plus peak-to-trough drawdown."""
     n = len(returns)
+    if n == 0:
+        return RiskSummary("insufficient_history", 0, None, None, None, None)
     index = peak = Decimal("1")
     drawdown = _ZERO
     for value in returns:
         index *= Decimal("1") + value
         peak = max(peak, index)
-        drawdown = min(drawdown, index / peak - Decimal("1"))
+        if peak > _ZERO:
+            drawdown = min(drawdown, index / peak - Decimal("1"))
     mean = sum(returns, _ZERO) / n
     beta: Decimal | None = None
     if benchmark_returns is not None and len(benchmark_returns) == n and n >= 2:

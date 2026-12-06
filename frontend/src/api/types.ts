@@ -735,6 +735,7 @@ export interface PortfolioExposureResponse {
 export interface PortfolioRiskMetricsResponse {
   status: string;
   observations: number;
+  aligned_observations: number;
   beta: string | null;
   volatility: string | null;
   max_drawdown: string | null;

@@ -26,7 +26,7 @@ import type {
 vi.mock("@/api/portfolio", () => ({
   fetchPortfolio: vi.fn(),
   fetchPortfolioExposure: vi.fn(() => Promise.resolve({ total_market_value: "0", top_five_concentration: null, sectors: [] })),
-  fetchPortfolioRiskMetrics: vi.fn(() => Promise.resolve({ status: "insufficient_history", observations: 0, beta: null, volatility: null, max_drawdown: null, sharpe: null })),
+  fetchPortfolioRiskMetrics: vi.fn(() => Promise.resolve({ status: "insufficient_history", observations: 0, aligned_observations: 0, beta: null, volatility: null, max_drawdown: null, sharpe: null })),
   fetchInstrumentPositions: vi.fn(),
   fetchActivity: vi.fn(),
   // PortfolioPage now mounts PortfolioValueChart (#1594); reject so the

@@ -267,7 +267,7 @@ export function PortfolioPage() {
         <LiveQuoteProvider instrumentIds={liveQuoteIds}>
         <div className="space-y-3">
           <SummaryBar data={portfolio.data} />
-          <BookAnalytics exposure={exposure.data} risk={risk.data} />
+          <BookAnalytics exposure={exposure.data} risk={risk.data} exposureError={exposure.error} riskError={risk.error} />
           {allRows.length === 0 ? (
             <EmptyState
               title="No positions yet"
@@ -350,10 +350,13 @@ export function PortfolioPage() {
   );
 }
 
-function BookAnalytics({ exposure, risk }: {
+function BookAnalytics({ exposure, risk, exposureError, riskError }: {
   exposure: PortfolioExposureResponse | null;
   risk: PortfolioRiskMetricsResponse | null;
+  exposureError: Error | null;
+  riskError: Error | null;
 }) {
+  if (exposureError !== null || riskError !== null) return <section aria-label="Book analytics" className="rounded border border-rose-200 p-3 text-sm text-rose-700">Book analytics could not be loaded.</section>;
   const riskLabel = risk === null ? "Loading" : risk.status === "insufficient_history" ? "Insufficient history" : null;
   return <section aria-label="Book analytics" className="rounded border border-slate-200 p-3 dark:border-slate-800">
     <h2 className="text-sm font-semibold">Book analytics</h2>
