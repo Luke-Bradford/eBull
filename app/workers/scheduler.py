@@ -63,6 +63,7 @@ from app.services.broker_credentials import (
     load_credential_with_id_for_provider_use,
 )
 from app.services.canonical_instrument_redirects import JOB_POPULATE_CANONICAL_REDIRECTS
+from app.services.copy_trader_discovery import run_discovery as run_copy_trader_discovery
 from app.services.coverage import (
     bootstrap_missing_coverage_rows,
     review_coverage,
@@ -77,7 +78,6 @@ from app.services.exchange_directory import refresh_exchange_directory
 from app.services.exchanges import refresh_exchanges_metadata
 from app.services.execution_guard import evaluate_recommendation
 from app.services.filings import FilingsRefreshSummary, refresh_filings, upsert_cik_mapping
-from app.services.copy_trader_discovery import run_discovery as run_copy_trader_discovery
 from app.services.investor_cohort_recorder import record_investor_snapshot
 from app.services.job_heartbeat import REPORTING_WRITE_TIMEOUT_MS
 from app.services.job_progress import JobProgress, degradation_reason

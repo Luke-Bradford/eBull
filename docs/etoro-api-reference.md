@@ -293,12 +293,12 @@ Primary page: `balances/get-historical-balance-snapshots`.
 
 | Method | Path | Description | eBull status |
 |--------|------|-------------|-------------|
-| GET | `/api/v1/user-info/people` | User profiles by `usernames[]` or `cidList[]` | **Planned** (Track 2) |
-| GET | `/api/v1/user-info/people/search` | Advanced user search with filters | **Planned** (Track 2) |
-| GET | `/api/v1/user-info/people/{username}/daily-gain` | Daily gain data | **Planned** (Track 2) |
-| GET | `/api/v1/user-info/people/{username}/gain` | Monthly/yearly gain history | **Planned** (Track 2) |
-| GET | `/api/v1/user-info/people/{username}/portfolio/live` | User's live portfolio | **Planned** (Track 2) |
-| GET | `/api/v1/user-info/people/{username}/tradeinfo` | User trade info | **Planned** (Track 2) |
+| GET | `/api/v1/user-info/people` | User profiles by `usernames[]` or `cidList[]` | Not used — search already serves these stats |
+| GET | `/api/v1/user-info/people/search` | Advanced user search with filters | Used — discovery sweep `copy_trader_discovery` (#189) |
+| GET | `/api/v1/user-info/people/{username}/daily-gain` | Daily gain data | Not used — search already serves these stats |
+| GET | `/api/v1/user-info/people/{username}/gain` | Monthly/yearly gain history | Used — gain history, same job (#189) |
+| GET | `/api/v1/user-info/people/{username}/portfolio/live` | User's live portfolio | Used — investor cohort recorder (#3381) |
+| GET | `/api/v1/user-info/people/{username}/tradeinfo` | User trade info | Not used — search already serves these stats |
 
 **Search filter params**: `popularInvestor`, `gainMax`, `maxDailyRiskScoreMin/Max`, `maxMonthlyRiskScoreMin/Max`, `weeksSinceRegistrationMin`, `countryId`, `instrumentId`, `instrumentPctMin/Max`, `isTestAccount`, `sort`, `page`, `pageSize`
 
