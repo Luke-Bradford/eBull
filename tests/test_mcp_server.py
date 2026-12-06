@@ -19,7 +19,7 @@ from app.mcp_server import (
     _thesis,
     create_mcp_server,
 )
-from scripts.verify_3046_consumer_exposure import INVENTORY, _FROM_PRICE_DAILY
+from scripts.verify_3046_consumer_exposure import _FROM_PRICE_DAILY, INVENTORY
 from tests.fixtures.ebull_test_db import test_database_url
 
 _READ_ONLY_TEST_INSTRUMENT_ID = 2_000_000_001
