@@ -68,10 +68,10 @@ def test_v2_rules_fire_through_the_sql(ebull_test_conn: psycopg.Connection[tuple
     conn = ebull_test_conn
     move_iid, band_iid, news_iid = 930_001, 930_002, 930_003
 
-    # price_move: -35% since mint, fresh latest close, no band.
+    # price_move: -50% since mint, fresh latest close, no band.
     _seed_name(conn, move_iid, "MOVE")
     _seed_close(conn, move_iid, 2, 100.0)
-    _seed_close(conn, move_iid, 0, 65.0)
+    _seed_close(conn, move_iid, 0, 50.0)
 
     # band_exit: +25% (below price_move threshold), minted inside [90, 120],
     # now outside.
