@@ -7604,9 +7604,18 @@ def strategy_paper_cycle() -> None:
         # The try spans the provider context too: its construction or teardown failing must
         # not skip the halts either (Codex ckpt-2).
         try:
-            with EtoroBrokerProvider(api_key=api_key, user_key=user_key, env="demo") as broker:
-                with connect_job() as conn:
-                    result = run_strategy_paper_cycle(conn, broker=broker, entries=halt_snapshot is not None)
+            with (
+                EtoroBrokerProvider(api_key=api_key, user_key=user_key, env="demo") as broker,
+                EtoroMarketDataProvider(api_key=api_key, user_key=user_key, env="demo") as market,
+                connect_job() as conn,
+            ):
+                result = run_strategy_paper_cycle(
+                    conn,
+                    broker=broker,
+                    entries=halt_snapshot is not None,
+                    # #3611: the quote fetched just before each close, for transaction-cost analysis.
+                    arrival_quote=market.get_quote,
+                )
         except Exception as exc:
             logger.exception("strategy_paper_cycle: cycle failed; AI-trial halts still run")
             cycle_failure = exc

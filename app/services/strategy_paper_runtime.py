@@ -31,6 +31,7 @@ from app.services.engine_pot_risk import (
     observe_pot_nav,
     record_deployment_refusal,
 )
+from app.services.execution_tca import ArrivalQuote, exit_evidence
 from app.services.price_masked_bars import QUARANTINE_RULE_SET_VERSION
 from app.services.strategy_core_arc_sql import core_arm_authorised, core_arm_joins
 from app.services.strategy_engine_capital import EngineCapitalObservationError
@@ -488,6 +489,7 @@ def run_strategy_paper_cycle(
     now: datetime | None = None,
     strategy_versions: Sequence[str] | None = None,
     entries: bool = True,
+    arrival_quote: ArrivalQuote | None = None,
 ) -> StrategyPaperCycleResult:
     """Run one bounded demo-only strategy lifecycle cycle.
 
@@ -500,6 +502,10 @@ def run_strategy_paper_cycle(
     every later one. A failed reconciliation or health refresh also withholds entries, since
     both are entry inputs; management never waits on either. Failures are counted on
     ``errors`` so the caller degrades the run instead of recording it clean.
+
+    ``arrival_quote`` (#3611) turns on exit evidence: every close this cycle sends (age-out, ranking-pot exit,
+    demo-trial exit) records its arrival quote and close-arm what-if first (``execution_tca.exit_evidence``).
+    Without it nothing is recorded.
     """
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise ValueError("strategy paper cycle requires an idle connection")
@@ -549,6 +555,11 @@ def run_strategy_paper_cycle(
                 strategy_trade_id=int(trade_id),
                 broker_position_id=int(position_id),
                 now=clock(),
+                **(
+                    {}
+                    if arrival_quote is None
+                    else {"exit_evidence": exit_evidence(conn, broker=broker, arrival_quote=arrival_quote, clock=clock)}
+                ),
             )
         except Exception:
             logger.exception("strategy paper cycle: managing trade %s raised; continuing with the batch", trade_id)
