@@ -353,8 +353,8 @@ export function PortfolioPage() {
 function BookAnalytics({ exposure, risk, exposureError, riskError }: {
   exposure: PortfolioExposureResponse | null;
   risk: PortfolioRiskMetricsResponse | null;
-  exposureError: Error | null;
-  riskError: Error | null;
+  exposureError: unknown;
+  riskError: unknown;
 }) {
   if (exposureError !== null || riskError !== null) return <section aria-label="Book analytics" className="rounded border border-rose-200 p-3 text-sm text-rose-700">Book analytics could not be loaded.</section>;
   const riskLabel = risk === null ? "Loading" : risk.status === "insufficient_history" ? "Insufficient history" : null;
