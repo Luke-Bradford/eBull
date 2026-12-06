@@ -38,6 +38,7 @@ import { OperatorsPage } from "@/pages/OperatorsPage";
 import { CopyTradingPage } from "@/pages/CopyTradingPage";
 import { PortfolioPage } from "@/pages/PortfolioPage";
 import { CalendarPage } from "@/pages/CalendarPage";
+import { HeatmapPage } from "@/pages/HeatmapPage";
 import { StrategiesHubPage } from "@/pages/StrategiesHubPage";
 
 export function App() {
@@ -86,6 +87,7 @@ export function App() {
           <Route path="invest" element={<Navigate to="/strategies" replace />} />
           <Route path="portfolio" element={<PortfolioPage />} />
           <Route path="calendar" element={<CalendarPage />} />
+          <Route path="heatmap" element={<HeatmapPage />} />
           <Route path="strategies" element={<StrategiesHubPage />} />
           {/* Legacy per-instrument routes redirect to the canonical
               `/instrument/:symbol` research page. Introduced in Slice 3
