@@ -223,6 +223,14 @@ def test_rounded_intraday_coverage_is_accepted() -> None:
     assert cov.observed_bars == 2
 
 
+def test_misstated_coverage_cannot_pass_the_threshold() -> None:
+    # Stated 0.953 is within rounding tolerance of the true 0.948, but the
+    # threshold is judged on the raw bar counts, so this must refuse.
+    ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("0.953"), 1000, 948))
+    assert ctx.verdict == "refused"
+    assert ctx.refusal_reason is not None and "intraday_coverage" in ctx.refusal_reason
+
+
 def test_unconsumed_intraday_is_never_recorded_or_refused() -> None:
     ctx = _build(intraday=IntradayCoverage("harvest-v1", Decimal("0.5"), 390, 195))
     assert ctx.verdict == "usable", ctx.refusal_reason

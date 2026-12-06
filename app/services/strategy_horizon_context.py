@@ -203,7 +203,7 @@ def build_horizon_context(
         if intraday is None:
             intraday_state = "refused"
             problems.append("intraday_coverage_missing")
-        elif intraday.coverage < definition.intraday_minimum_coverage:
+        elif Decimal(intraday.observed_bars) / Decimal(intraday.expected_bars) < definition.intraday_minimum_coverage:
             intraday_state = "refused"
             problems.append(f"intraday_coverage:{intraday.observed_bars}/{intraday.expected_bars}")
         else:
