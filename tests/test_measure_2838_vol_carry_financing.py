@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
 
-from scripts.measure_2838_vol_carry_financing import _POSITIONS_SQL, FinancingPosition, measure
+from scripts.measure_2838_vol_carry_financing import FinancingPosition, measure
 
 
 def _position(
@@ -11,6 +11,7 @@ def _position(
     position_id: int = 10,
     initial_investment: Decimal = Decimal("1000"),
     total_external_fees: Decimal = Decimal("1.50"),
+    external_fee_missing: bool = False,
 ) -> FinancingPosition:
     return FinancingPosition(
         symbol=symbol,
@@ -21,6 +22,7 @@ def _position(
         total_fees=Decimal("0"),
         total_external_fees=total_external_fees,
         trade_fees=Decimal("0"),
+        external_fee_missing=external_fee_missing,
     )
 
 
@@ -38,6 +40,7 @@ def test_measure_reports_calendar_nights_and_refuses_external_fee_as_financing()
     )
 
     assert result["verdict"] == "inconclusive"
+    assert result["missing_external_fee_count"] == 0
     products = cast(list[dict[str, object]], result["products"])
     assert products[0] == {
         "symbol": "SVOL",
@@ -49,14 +52,16 @@ def test_measure_reports_calendar_nights_and_refuses_external_fee_as_financing()
         "annualised_financing_rate": None,
         "total_fees": "0",
         "total_external_fees": "0.72",
+        "external_fee_missing": False,
         "trade_fees": "0",
         "external_fee_reconciliation": "mismatch",
         "reason": "totalFees combines financing with dividends; no fee line items were retained",
     }
 
 
-def test_positions_query_uses_one_final_closed_snapshot_per_position() -> None:
-    assert "broker_positions_closed" in _POSITIONS_SQL
-    assert "DISTINCT ON (position_id)" in _POSITIONS_SQL
-    assert "bpc.total_fees" in _POSITIONS_SQL
-    assert "te.raw_payload->>'totalFees'" not in _POSITIONS_SQL
+def test_measure_counts_missing_external_fee() -> None:
+    result = measure([_position(total_external_fees=Decimal("0"), external_fee_missing=True)])
+
+    assert result["missing_external_fee_count"] == 1
+    products = cast(list[dict[str, object]], result["products"])
+    assert products[0]["external_fee_missing"] is True

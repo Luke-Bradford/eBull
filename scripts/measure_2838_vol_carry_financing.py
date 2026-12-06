@@ -21,7 +21,6 @@ import psycopg
 
 from app.config import settings
 
-FINANCING_BAR = Decimal("0.02")
 PRODUCTS = ("SVOL", "SVXY")
 _WEEKEND_DAYS = frozenset((5, 6))
 _NO_LINE_ITEMS_REASON = "totalFees combines financing with dividends; no fee line items were retained"
@@ -37,6 +36,7 @@ class FinancingPosition:
     total_fees: Decimal
     total_external_fees: Decimal
     trade_fees: Decimal
+    external_fee_missing: bool
 
 
 def _calendar_nights(opened_at: datetime, closed_at: datetime) -> tuple[int, int, int]:
@@ -85,11 +85,16 @@ def measure(positions: list[FinancingPosition]) -> dict[str, object]:
                 "total_fees": str(position.total_fees),
                 "total_external_fees": str(position.total_external_fees),
                 "trade_fees": str(position.trade_fees),
+                "external_fee_missing": position.external_fee_missing,
                 "external_fee_reconciliation": _reconciliation(position),
                 "reason": _NO_LINE_ITEMS_REASON,
             }
         )
-    return {"bar": str(FINANCING_BAR), "verdict": "inconclusive", "products": products}
+    return {
+        "verdict": "inconclusive",
+        "missing_external_fee_count": sum(position.external_fee_missing for position in positions),
+        "products": products,
+    }
 
 
 _POSITIONS_SQL = """
@@ -97,18 +102,19 @@ WITH final_positions AS (
     SELECT DISTINCT ON (position_id)
            bpc.position_id, bpc.instrument_id, bpc.initial_amount_in_dollars,
            bpc.open_date_time, bpc.total_fees,
-           bpc.raw_payload->>'totalExternalFees' AS total_external_fees
+           COALESCE(bpc.raw_payload->>'totalExternalFees', '0') AS total_external_fees,
+           bpc.raw_payload->>'totalExternalFees' IS NULL AS external_fee_missing
     FROM broker_positions_closed bpc
     ORDER BY position_id, closed_detected_at DESC
 ), closed AS (
-    SELECT position_id, MAX(executed_at) AS closed_at, SUM(fees_usd) AS trade_fees
+    SELECT position_id, MAX(executed_at) AS closed_at, COALESCE(SUM(fees_usd), 0) AS trade_fees
     FROM trade_events
     WHERE event_kind = 'close'
     GROUP BY position_id
 )
 SELECT i.symbol, final_positions.position_id, final_positions.initial_amount_in_dollars,
        final_positions.open_date_time, closed.closed_at, final_positions.total_fees,
-       final_positions.total_external_fees, closed.trade_fees
+       final_positions.total_external_fees, closed.trade_fees, final_positions.external_fee_missing
 FROM final_positions
 JOIN instruments i ON i.instrument_id = final_positions.instrument_id
 JOIN closed USING (position_id)
@@ -136,6 +142,7 @@ def load_positions() -> list[FinancingPosition]:
             total_fees=_decimal(row[5], "totalFees"),
             total_external_fees=_decimal(row[6], "totalExternalFees"),
             trade_fees=_decimal(row[7], "fees"),
+            external_fee_missing=bool(row[8]),
         )
         for row in rows
     ]
