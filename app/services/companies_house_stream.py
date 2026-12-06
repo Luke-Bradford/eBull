@@ -18,6 +18,7 @@ import httpx
 import psycopg
 
 from app.providers.implementations.companies_house import _normalise_filings
+from app.services.companies_house_seed import clear_filing_backfill_markers
 from app.services.filings import _upsert_filing
 from app.services.watermarks import get_watermark, set_watermark
 
@@ -199,8 +200,10 @@ def consume_filing_stream(
             status = exc.response.status_code
             if status == _STALE_TIMEPOINT_STATUS and timepoint is not None:
                 # The stored cursor is outside the stream's retention window.
-                # Resume from the live edge; the gap is closed by REST backfill.
+                # Resume from the live edge. The dropped gap is closed by sending
+                # every company back through the (capped, daily) REST backfill.
                 logger.error("Companies House stream rejected timepoint %s (416); resuming from live", timepoint)
+                clear_filing_backfill_markers(conn)
                 timepoint = None
                 continue
             if status < 500 and status not in _RETRYABLE_STATUSES:

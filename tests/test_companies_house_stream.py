@@ -158,9 +158,27 @@ def test_stale_timepoint_416_resumes_from_live(monkeypatch: pytest.MonkeyPatch) 
     stored.watermark = "old"
     monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: stored)
 
-    consume_filing_stream(_conn(), client)
+    cleared: list[object] = []
+    monkeypatch.setattr(companies_house_stream, "clear_filing_backfill_markers", cleared.append)
+    conn = _conn()
+
+    consume_filing_stream(conn, client)
 
     assert [c.args[0] for c in client.iter_events.call_args_list] == ["old", None]
+    # The dropped gap sends every company back through the REST backfill.
+    assert cleared == [conn]
+
+
+def test_backfill_finder_excludes_instruments_with_a_terminal_marker() -> None:
+    from app.services import companies_house_seed as seed
+
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [("7",)]
+
+    assert seed.find_instruments_needing_filing_backfill(conn) == ["7"]
+    sql, params = conn.execute.call_args.args
+    assert "external_data_watermarks" in sql
+    assert params == (seed.BACKFILL_WATERMARK_SOURCE, 200)
 
 
 def test_server_error_retries_with_growing_backoff(monkeypatch: pytest.MonkeyPatch) -> None:

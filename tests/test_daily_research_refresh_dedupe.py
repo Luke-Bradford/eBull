@@ -134,8 +134,13 @@ def test_flag_true_uses_rest_only_for_newly_seeded_ch_instruments(monkeypatch) -
         "seed_company_numbers",
         MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",))),
     )
+    monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=[]))
+    marked = MagicMock()
+    monkeypatch.setattr(ch_seed, "mark_filing_backfill_done", marked)
 
     scheduler.daily_research_refresh()
+
+    assert marked.call_args.args[1] == ["1"]
 
     # SEC not called; CH called once.
     sec_fil_cls.assert_not_called()

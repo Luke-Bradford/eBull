@@ -156,12 +156,17 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
     )
 
 
-def find_instruments_needing_filing_backfill(conn: psycopg.Connection, *, limit: int = 200) -> list[str]:  # type: ignore[type-arg]
-    """Tradable instruments with a Companies House number and no CH filing yet.
+BACKFILL_WATERMARK_SOURCE = "companies_house.filing-backfill"
 
-    The stream only carries events from its resume point forward, so these are
-    the companies whose history REST must supply once: newly seeded ones, and
-    earlier ones whose backfill failed or whose seeding preceded the stream.
+
+def find_instruments_needing_filing_backfill(conn: psycopg.Connection, *, limit: int = 200) -> list[str]:  # type: ignore[type-arg]
+    """Tradable instruments with a Companies House number not yet REST-backfilled.
+
+    The stream only carries events from its resume point forward, so REST must
+    supply history once per company: newly seeded ones, earlier ones whose
+    backfill failed, and every company after a stream cursor reset (see
+    ``clear_filing_backfill_markers``).  The terminal marker is a watermark
+    row, so a company with genuinely no filings is not re-fetched forever.
     """
     rows = conn.execute(
         """
@@ -174,13 +179,26 @@ def find_instruments_needing_filing_backfill(conn: psycopg.Connection, *, limit:
          AND ei.is_primary = TRUE
         WHERE i.is_tradable = TRUE
           AND NOT EXISTS (
-              SELECT 1 FROM filing_events fe
-              WHERE fe.instrument_id = i.instrument_id
-                AND fe.provider = 'companies_house'
+              SELECT 1 FROM external_data_watermarks w
+              WHERE w.source = %s AND w.key = i.instrument_id::text
           )
         ORDER BY i.instrument_id
         LIMIT %s
         """,
-        (limit,),
+        (BACKFILL_WATERMARK_SOURCE, limit),
     ).fetchall()
     return [str(row[0]) for row in rows]
+
+
+def mark_filing_backfill_done(conn: psycopg.Connection, instrument_ids: list[str]) -> None:  # type: ignore[type-arg]
+    """Record that REST history backfill ran for these instruments."""
+    from app.services.watermarks import set_watermark
+
+    for instrument_id in instrument_ids:
+        with conn.transaction():
+            set_watermark(conn, source=BACKFILL_WATERMARK_SOURCE, key=instrument_id, watermark="done")
+
+
+def clear_filing_backfill_markers(conn: psycopg.Connection) -> None:  # type: ignore[type-arg]
+    """Send every company back through REST backfill (after a stream gap)."""
+    conn.execute("DELETE FROM external_data_watermarks WHERE source = %s", (BACKFILL_WATERMARK_SOURCE,))

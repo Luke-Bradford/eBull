@@ -85,6 +85,7 @@ def test_daily_research_refresh_uses_autocommit_for_rest_backfill(monkeypatch: p
         MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",))),
     )
     monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=[]))
+    monkeypatch.setattr(ch_seed, "mark_filing_backfill_done", MagicMock())
     received: list[bool] = []
 
     def _refresh(**kwargs: Any) -> MagicMock:
@@ -239,6 +240,7 @@ def test_daily_research_refresh_backfills_seeded_and_unbackfilled_companies_once
         ch_seed, "seed_company_numbers", MagicMock(return_value=MagicMock(seeded_instrument_ids=("1", "2")))
     )
     monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=["2", "3"]))
+    monkeypatch.setattr(ch_seed, "mark_filing_backfill_done", MagicMock())
     ids: list[Any] = []
 
     def _refresh(**kwargs: Any) -> MagicMock:
@@ -270,6 +272,7 @@ def test_daily_research_refresh_survives_a_stream_failure_and_still_backfills(
         ch_seed, "seed_company_numbers", MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",)))
     )
     monkeypatch.setattr(ch_seed, "find_instruments_needing_filing_backfill", MagicMock(return_value=[]))
+    monkeypatch.setattr(ch_seed, "mark_filing_backfill_done", MagicMock())
     providers: list[str] = []
 
     def _refresh(**kwargs: Any) -> MagicMock:

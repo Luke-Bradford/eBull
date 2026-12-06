@@ -5303,7 +5303,8 @@ def daily_research_refresh() -> None:
                     )
                 total_rows += stream_summary.filings_upserted
             except Exception:
-                logger.warning("CH filing stream failed; continuing with the rest of the job", exc_info=True)
+                # Error level: a revoked stream key (StreamFatalError) must be visible.
+                logger.error("CH filing stream failed; continuing with the rest of the job", exc_info=True)
 
         # REST remains only for the one-time history backfill immediately after
         # an identifier was seeded for a newly discovered UK company.
@@ -5316,6 +5317,7 @@ def daily_research_refresh() -> None:
                 # unmatched names are logged, never guessed.
                 from app.services.companies_house_seed import (
                     find_instruments_needing_filing_backfill,
+                    mark_filing_backfill_done,
                     seed_company_numbers,
                 )
 
@@ -5324,8 +5326,8 @@ def daily_research_refresh() -> None:
                 except Exception:
                     logger.warning("CH seed failed; skipping REST history backfill", exc_info=True)
                 else:
-                    # Newly seeded companies plus any earlier one still without
-                    # a CH filing (failed earlier backfill, or seeded before the stream).
+                    # Newly seeded companies plus any not yet backfilled (earlier
+                    # failure, seeded before the stream, or a stream cursor reset).
                     backfill_ids = list(
                         dict.fromkeys(
                             [*seed_summary.seeded_instrument_ids, *find_instruments_needing_filing_backfill(conn)]
@@ -5342,6 +5344,7 @@ def daily_research_refresh() -> None:
                             end_date=None,
                         )
                         total_rows += ch_summary.filings_upserted
+                        mark_filing_backfill_done(conn, backfill_ids)
                         logger.info(
                             "CH REST history backfill: attempted=%d upserted=%d skipped=%d",
                             ch_summary.instruments_attempted,

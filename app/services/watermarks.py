@@ -57,6 +57,11 @@ Current namespaces:
 * ``sec.tickers`` / ``global``                       — company_tickers.json
   watermark stores HTTP ``Last-Modified``; ``response_hash`` carries
   sha256 of body for secondary dedup on FMP-style providers.
+* ``companies_house.filing-history-stream`` / ``global`` — opaque Companies
+  House Streaming API ``timepoint``; written in the same transaction as each
+  filing event. ``companies_house.filing-backfill`` / ``<instrument_id>`` —
+  terminal marker that REST history backfill ran for that instrument; the
+  stream clears them all after a 416 cursor reset to close the gap.
 * ``sec.master-index`` / ``<YYYY-MM-DD>``            — daily master.idx.
 * ``sec.submissions`` / ``<cik>``                    — stores TOP ACCESSION
   observed (NOT Last-Modified). Read by the master-index planner at
