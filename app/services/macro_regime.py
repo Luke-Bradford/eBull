@@ -208,7 +208,7 @@ def record_current_macro_regime(
         cursor.execute(
             """INSERT INTO macro_regime_daily (as_of_date, regime, rule_set_version, source_snapshot_ids)
             VALUES (%(as_of_date)s, %(regime)s, %(rule_set_version)s, %(source_snapshot_ids)s)
-            ON CONFLICT (source_snapshot_ids) DO NOTHING""",
+            ON CONFLICT (as_of_date, source_snapshot_ids) DO NOTHING""",
             {
                 "as_of_date": derived.as_of_date,
                 "regime": derived.regime.value,
