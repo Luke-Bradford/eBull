@@ -107,3 +107,60 @@ def test_horizon_row_round_trip_and_constraints(
     assert stored is not None
     assert stored[0] == "refused" and "event_mechanism" in stored[1]
     assert stored[2] == refused.measures["market_return_1"]
+
+
+@pytest.mark.integration
+def test_every_builder_outcome_satisfies_the_table_checks(
+    ebull_test_conn: psycopg.Connection[tuple[Any, ...]],  # noqa: F811
+) -> None:
+    from decimal import Decimal
+
+    from app.services.strategy_horizon_context import IntradayCoverage
+
+    conn = ebull_test_conn
+    iid = 2_523_002
+    conn.execute(
+        """
+        INSERT INTO instruments (instrument_id, symbol, company_name, exchange, currency, sector,
+                                 is_tradable, instrument_type_id, first_seen_at, last_seen_at)
+        VALUES (%s, 'HZ2', 'Horizon Test 2', '4', 'USD', '10', TRUE, 5, NOW(), NOW())
+        """,
+        (iid,),
+    )
+    base = build_decision_context(
+        strategy_id="hz2",
+        strategy_version="v1",
+        instrument_id=iid,
+        decision_at=_DECISION_AT,
+        signal_id=None,
+        classification=_classification(),
+        inputs=DecisionInputs(
+            as_traded_price=None,
+            as_traded_price_basis=None,
+            trailing_mean_share_volume=None,
+            trailing_median_share_volume=None,
+            trailing_mean_dollar_volume=None,
+            trailing_median_dollar_volume=None,
+            zero_volume_frequency=None,
+            intraday_coverage=None,
+            relative_volume=None,
+            spread_bps=None,
+            realised_volatility=None,
+            gap_pct=None,
+            market_sector_residual_z=None,
+            vix=DecisionVix(None, None, None, "missing_source"),
+        ),
+    )
+    scenarios = [
+        _build(),
+        _build(mechanism=None),
+        _build(classification=None),
+        _build(requires_intraday=True),
+        _build(requires_intraday=True, intraday=IntradayCoverage("h-v1", Decimal("0.5"), 390, 195)),
+        _build(requires_intraday=True, intraday=IntradayCoverage("h-v1", Decimal("1"), 390, 390)),
+        _build(intraday=IntradayCoverage("h-v1", Decimal("0.5"), 390, 195)),
+    ]
+    for n, horizon in enumerate(scenarios):
+        ctx = dataclasses.replace(base, decision_at=_DECISION_AT + timedelta(minutes=n))
+        store_horizon_context(conn, store_decision_context(conn, ctx), horizon)
+    assert conn.execute("SELECT count(*) FROM strategy_decision_horizon_contexts").fetchone() == (len(scenarios),)

@@ -75,7 +75,11 @@ CREATE TABLE IF NOT EXISTS strategy_decision_horizon_contexts (
         CHECK (
             (intraday_state = 'not_consumed'
                 AND intraday_source_version IS NULL AND intraday_coverage IS NULL)
-            OR (intraday_state <> 'not_consumed'
+            OR (intraday_state = 'refused'
+                AND ((intraday_source_version IS NULL AND intraday_coverage IS NULL)
+                  OR (intraday_source_version IS NOT NULL AND intraday_source_version <> ''
+                      AND intraday_coverage IS NOT NULL)))
+            OR (intraday_state = 'complete'
                 AND intraday_source_version IS NOT NULL AND intraday_source_version <> ''
                 AND intraday_coverage IS NOT NULL)
         ),

@@ -13,7 +13,6 @@ reason and NULL measures.  Nothing becomes zero or false.
 from __future__ import annotations
 
 import hashlib
-import inspect
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -57,13 +56,17 @@ class HorizonContextDefinition:
 DEFINITION: Final = HorizonContextDefinition()
 
 
+# Bump when build_horizon_context changes what it computes; replaces hashing source text.
+BUILDER_REVISION: Final = "builder-r1"
+
+
 def horizon_context_version(definition: HorizonContextDefinition, regime_version: str, classifier_version: str) -> str:
     payload = "|".join(
         (
             repr(definition),
             regime_version,
             classifier_version,
-            inspect.getsource(build_horizon_context),
+            BUILDER_REVISION,
         )
     )
     return "horizon-context-v1:" + hashlib.sha256(payload.encode()).hexdigest()[:16]
@@ -93,7 +96,7 @@ class IntradayCoverage:
             raise ValueError("intraday source_version must be non-empty")
         if self.expected_bars <= 0 or not 0 <= self.observed_bars <= self.expected_bars:
             raise ValueError("intraday bar counts are inconsistent")
-        if self.coverage != Decimal(self.observed_bars) / Decimal(self.expected_bars):
+        if abs(self.coverage - Decimal(self.observed_bars) / Decimal(self.expected_bars)) > Decimal("1e-6"):
             raise ValueError("intraday coverage must equal observed/expected bars")
 
 
@@ -196,6 +199,7 @@ def build_horizon_context(
         problems.append("event_mechanism_missing")
 
     intraday_state: IntradayState = "not_consumed"
+    consumed = requires_intraday and intraday is not None
     if requires_intraday:
         if intraday is None:
             intraday_state = "refused"
@@ -205,8 +209,6 @@ def build_horizon_context(
             problems.append(f"intraday_coverage:{intraday.observed_bars}/{intraday.expected_bars}")
         else:
             intraday_state = "complete"
-    elif intraday is not None:
-        intraday_state = "complete" if intraday.coverage >= definition.intraday_minimum_coverage else "refused"
 
     return HorizonContext(
         horizon_context_version=horizon_context_version(definition, REGIME_VERSION, CLASSIFIER_VERSION),
@@ -223,8 +225,8 @@ def build_horizon_context(
         mechanism=None if mechanism is None else mechanism.mechanism,
         mechanism_reason=None if mechanism is None else mechanism.reason_code,
         intraday_state=intraday_state,
-        intraday_source_version=None if intraday is None else intraday.source_version,
-        intraday_coverage=None if intraday is None else intraday.coverage,
+        intraday_source_version=intraday.source_version if consumed else None,
+        intraday_coverage=intraday.coverage if consumed else None,
         measures=measures,
     )
 

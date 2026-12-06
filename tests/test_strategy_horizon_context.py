@@ -215,3 +215,14 @@ def test_frozen_threshold_is_enforced() -> None:
     loose = measure_completed_session_regime(panel, minimum_coverage=Decimal("0.5"), minimum_sector_members=5)
     with pytest.raises(ValueError, match="minimum_coverage"):
         _build(regime=loose)
+
+
+def test_rounded_intraday_coverage_is_accepted() -> None:
+    cov = IntradayCoverage("harvest-v1", Decimal("0.666667"), 3, 2)
+    assert cov.observed_bars == 2
+
+
+def test_unconsumed_intraday_is_never_recorded_or_refused() -> None:
+    ctx = _build(intraday=IntradayCoverage("harvest-v1", Decimal("0.5"), 390, 195))
+    assert ctx.verdict == "usable", ctx.refusal_reason
+    assert (ctx.intraday_state, ctx.intraday_source_version, ctx.intraday_coverage) == ("not_consumed", None, None)
