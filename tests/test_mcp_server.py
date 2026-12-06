@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -18,9 +19,11 @@ from app.mcp_server import (
     _thesis,
     create_mcp_server,
 )
+from scripts.verify_3046_consumer_exposure import INVENTORY, _FROM_PRICE_DAILY
 from tests.fixtures.ebull_test_db import test_database_url
 
 _READ_ONLY_TEST_INSTRUMENT_ID = 2_000_000_001
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_lists_only_v1_read_tools() -> None:
@@ -39,6 +42,13 @@ def test_lists_only_v1_read_tools() -> None:
     )
     tools = asyncio.run(create_mcp_server().list_tools())
     assert {tool.name for tool in tools} == MCP_TOOL_NAMES
+
+
+def test_instrument_detail_price_reader_inventory_pin() -> None:
+    """The MCP price reader stays pinned to its raw price_daily SELECT."""
+    occurrence = next(occurrence for occurrence in INVENTORY if occurrence.path == "app/mcp_server.py")
+    line = (_REPO_ROOT / occurrence.path).read_text().splitlines()[occurrence.line - 1]
+    assert _FROM_PRICE_DAILY.search(line) is not None
 
 
 def test_read_connection_is_repeatable_read_and_read_only(
