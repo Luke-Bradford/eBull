@@ -21,6 +21,8 @@ from app.services.sec_bulk_cache_inventory import (
     classify_cache,
     decide_backfill,
     declared_consumers,
+    load_bootstrap_activity,
+    load_consumption_proof,
     refresh_family,
 )
 from app.services.sec_bulk_download import _local_digest_certifies as local_digest_certifies
@@ -249,3 +251,61 @@ def test_sidecar_beside_a_stale_partial_is_an_orphan(tmp_path: Path) -> None:
     plan = classify_cache(tmp_path, consumed={}, now=NOW)
     assert _entry(plan, "companyfacts.zip.partial").disposition is Disposition.RECLAIMABLE
     assert _entry(plan, "companyfacts.zip.etag").disposition is Disposition.RECLAIMABLE
+
+
+def test_naive_commit_timestamp_is_treated_as_utc(tmp_path: Path) -> None:
+    _seed(tmp_path, "nport_2025q1.zip", 500)
+    naive = (NOW - timedelta(hours=1)).replace(tzinfo=None)
+    proof = ConsumptionProof("nport_2025q1.zip", {c: naive for c in declared_consumers("nport_2025q1.zip")})
+    plan = classify_cache(tmp_path, consumed={"nport_2025q1.zip": proof}, now=NOW)
+    assert _entry(plan, "nport_2025q1.zip").disposition is Disposition.RECLAIMABLE
+
+
+class _Result:
+    def __init__(self, rows: list[tuple]) -> None:
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    """Answers each query by a keyword in its SQL; records the SQL seen."""
+
+    def __init__(self, answers: dict[str, list[tuple]]) -> None:
+        self._answers = answers
+        self.sql: list[str] = []
+
+    def execute(self, sql: str, *_args):
+        self.sql.append(sql)
+        for key, rows in self._answers.items():
+            if key in sql:
+                return _Result(rows)
+        raise AssertionError(f"unexpected query: {sql}")
+
+
+def test_load_bootstrap_activity_reports_running_and_failed_stages() -> None:
+    conn = _FakeConn({"EXISTS": [(True,)], "bootstrap_stages": [("a_stage",), ("b_stage",)]})
+    activity = load_bootstrap_activity(conn)  # type: ignore[arg-type]
+    assert activity.running is True
+    assert activity.failed_stages == frozenset({"a_stage", "b_stage"})
+    # Pending/running stages hold only while the newest run is not complete.
+    assert "r.status <> 'complete'" in conn.sql[1]
+
+
+def test_load_bootstrap_activity_with_no_runs_is_empty() -> None:
+    conn = _FakeConn({"EXISTS": [(False,)], "bootstrap_stages": []})
+    activity = load_bootstrap_activity(conn)  # type: ignore[arg-type]
+    assert activity.running is False
+    assert activity.failed_stages == frozenset()
+
+
+def test_load_consumption_proof_groups_commits_by_archive() -> None:
+    t = NOW - timedelta(hours=2)
+    conn = _FakeConn({"bootstrap_archive_results": [("x.zip", "s1", t), ("x.zip", "s2", t), ("y.zip", "s1", t)]})
+    proof = load_consumption_proof(conn)  # type: ignore[arg-type]
+    assert proof["x.zip"].committed_at == {"s1": t, "s2": t}
+    assert set(proof) == {"x.zip", "y.zip"}

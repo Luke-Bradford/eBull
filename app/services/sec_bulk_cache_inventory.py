@@ -171,6 +171,11 @@ def _kind_and_owner(name: str) -> tuple[FileKind, str | None]:
     return FileKind.OTHER, None
 
 
+def _as_utc(value: datetime) -> datetime:
+    """Treat a naive timestamp as UTC so it compares with aware file mtimes."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 def _archive_verdict(
     name: str,
     mtime: datetime,
@@ -194,7 +199,7 @@ def _archive_verdict(
     missing = [c for c in consumers if c not in committed]
     if missing:
         return Disposition.RETAINED, f"unconsumed: declared consumer(s) not committed: {', '.join(missing)}"
-    earliest_commit = min(committed[c] for c in consumers)
+    earliest_commit = min(_as_utc(committed[c]) for c in consumers)
     if earliest_commit < mtime:
         return Disposition.RETAINED, "unconsumed: this version is newer than the last committed consumer"
     return Disposition.RECLAIMABLE, f"consumed by all declared consumers ({', '.join(consumers)})"
@@ -327,12 +332,18 @@ def load_bootstrap_activity(conn: psycopg.Connection) -> BootstrapActivity:
     a newer failed run, and an old failure is superseded by a later run.
     """
     running_row = conn.execute("SELECT EXISTS (SELECT 1 FROM bootstrap_runs WHERE status = 'running')").fetchone()
+    # No run at all means no consumption proof either, so every archive is
+    # already held as unconsumed; the empty gate loses nothing.
+    # Error always holds. Pending/running hold only while the run is not
+    # complete: a finished run has nothing left to dispatch.
     rows = conn.execute(
         """
-        SELECT stage_key
-        FROM bootstrap_stages
-        WHERE bootstrap_run_id = (SELECT MAX(id) FROM bootstrap_runs)
-          AND status IN ('error', 'pending', 'running')
+        SELECT s.stage_key
+        FROM bootstrap_stages s
+        JOIN bootstrap_runs r ON r.id = s.bootstrap_run_id
+        WHERE s.bootstrap_run_id = (SELECT MAX(id) FROM bootstrap_runs)
+          AND (s.status = 'error'
+               OR (s.status IN ('pending', 'running') AND r.status <> 'complete'))
         """
     ).fetchall()
     return BootstrapActivity(running=bool(running_row and running_row[0]), failed_stages=frozenset(r[0] for r in rows))
