@@ -89,14 +89,25 @@ def load_etoro_fx_pairs(conn: psycopg.Connection[Any], *, now: datetime | None =
     return _complete_via_usd(_load_direct_pairs(conn, now=now))
 
 
-def get_live_rate(conn: psycopg.Connection[Any], from_ccy: str, to_ccy: str, *, now: datetime | None = None) -> Decimal:
+def get_live_rate(
+    conn: psycopg.Connection[Any],
+    from_ccy: str,
+    to_ccy: str,
+    *,
+    now: datetime | None = None,
+    pairs: dict[_Pair, _Stamped] | None = None,
+) -> Decimal:
     """Units of ``to_ccy`` per 1 ``from_ccy`` from fresh eToro FX quotes.
 
     Direct pair, inverse, or a cross through USD; minor units (GBX) resolve
     through their major currency.  Raises :class:`FxRateNotFound` when eToro has
     no fresh quote path between the two.
+
+    Each call reads ``quotes`` once; a caller converting many items passes
+    ``pairs=load_etoro_fx_pairs(conn)`` loaded once and reuses it.
     """
-    pairs = load_etoro_fx_pairs(conn, now=now)
+    if pairs is None:
+        pairs = load_etoro_fx_pairs(conn, now=now)
     rate = _pair_rate(from_ccy, to_ccy, {k: v[0] for k, v in pairs.items()})
     if rate is None:
         raise FxRateNotFound(f"No live eToro FX rate for {from_ccy} → {to_ccy}")

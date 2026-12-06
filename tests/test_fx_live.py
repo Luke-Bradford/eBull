@@ -160,3 +160,16 @@ class TestScope:
         source = Path(mod.__file__ or "").read_text()
         assert source  # guards against a vacuous pass on an unreadable module
         assert "fx_live" not in source
+
+
+class TestPreloadedPairs:
+    def test_get_live_rate_uses_preloaded_pairs_without_reading_the_db(self) -> None:
+        pairs = {("GBP", "USD"): (Decimal("1.25"), NOW), ("USD", "GBP"): (Decimal(1) / Decimal("1.25"), NOW)}
+
+        class _NoDb:
+            def execute(self, *a: object, **k: object) -> None:
+                raise AssertionError("must not query when pairs are preloaded")
+
+        assert get_live_rate(_NoDb(), "GBP", "USD", pairs=pairs) == Decimal("1.25")  # type: ignore[arg-type]
+        with pytest.raises(FxRateNotFound):
+            get_live_rate(_NoDb(), "GBP", "JPY", pairs=pairs)  # type: ignore[arg-type]
