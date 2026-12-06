@@ -1,5 +1,6 @@
 """Documentation contract for the Digital Currency capability investigation (#520)."""
 
+import json
 import re
 from pathlib import Path
 
@@ -44,5 +45,9 @@ def test_crypto_research_records_evaluated_source_fixtures() -> None:
 
     assert "`coingecko`" in text
     assert "`glassnode`" in text
-    assert (SAMPLES / "8_coingecko_BTC.json").is_file()
-    assert (SAMPLES / "8_glassnode_BTC.json").is_file()
+    sample = json.loads((SAMPLES / "8_coingecko_BTC.json").read_text())
+
+    assert sample["id"] == "bitcoin"
+    assert sample["symbol"] == "btc"
+    assert sample["description"]["en"]
+    assert sample["last_updated"]

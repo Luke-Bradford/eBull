@@ -18,7 +18,7 @@ misleading.
 
 | Provider | URL pattern | Access | Coverage and cadence | Mapping primitive | Result |
 |----------|-------------|--------|----------------------|-------------------|--------|
-| `coingecko` | `https://api.coingecko.com/api/v3/coins/{coin_id}` | Demo/free API key | Token metadata, project description, market data and exchange tickers; response changes with source updates | CoinGecko `coin_id` (e.g. `bitcoin`), not eToro symbol | Picked for `business_summary` only. Market cap and exchange listings are not a v1 capability. |
+| `coingecko` | `https://api.coingecko.com/api/v3/coins/{coin_id}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false` | Demo/free API key | Token metadata and project description; response changes with source updates | CoinGecko `coin_id` (e.g. `bitcoin`), not eToro symbol | Picked for `business_summary` only. Market cap and exchange listings are not a v1 capability. |
 | `glassnode` | `https://api.glassnode.com/v1/metrics/{path}?a={asset}&api_key={key}` | API key; free access is metric-limited | Address, transaction and supply metrics at the metric interval | Glassnode asset code (e.g. `BTC`) | Not picked. Addresses and flows do not establish beneficial or institutional ownership. |
 
 ## Capability decisions
@@ -39,12 +39,11 @@ misleading.
 
 ## Fixtures
 
-The representative Bitcoin fixtures retain only fields relevant to this
-assessment. CoinGecko's fixture is a detail-response shape. Glassnode's fixture
-is the unauthenticated access boundary for the metric endpoint: a key must be
-provisioned before any metric payload can be read, and no metric is therefore
-claimed as coverage. Both identifiers are provider-native rather than eToro
-symbols.
+The CoinGecko fixture is the raw response to the reduced coin-detail request
+shown above, captured on 2026-12-06. Glassnode was evaluated at its active-address
+metric endpoint for `BTC`; without an API key it returned HTTP 401 with an HTML
+authorization page, so there is no JSON metric response to preserve. This is why
+no Glassnode provider is selected and no synthetic Glassnode fixture is stored.
+Both identifiers are provider-native rather than eToro symbols.
 
 - [`8_coingecko_BTC.json`](per-exchange-samples/8_coingecko_BTC.json)
-- [`8_glassnode_BTC.json`](per-exchange-samples/8_glassnode_BTC.json)
