@@ -842,6 +842,8 @@ def parse_fred_csv(
         value = _decimal(raw, context=f"FRED row {row_number}/{series_key}")
         if unit == "binary_indicator" and value not in (Decimal(0), Decimal(1)):
             raise ReferenceDataSourceError(f"FRED row {row_number}/{series_key}: expected binary 0/1")
+        if unit == "count" and value != value.to_integral_value():
+            raise ReferenceDataSourceError(f"FRED row {row_number}/{series_key}: expected whole count")
         observations.append(ReferenceObservation(series_key, when, value, unit))
     return _validated(ParsedReferenceData(tuple(observations), missing_count))
 
