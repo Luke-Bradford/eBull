@@ -180,6 +180,10 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str | None = None
 
+    # Finnhub social sentiment (#201). Optional; without it daily_social_sentiment_refresh skips.
+    # The social-sentiment endpoint may need a paid plan; a 401/403 ends the run with a clear error.
+    finnhub_api_key: str | None = None
+
     # BYO-LLM (#1919): optional bearer key for the OpenAI-compatible
     # provider (runtime_config.llm_provider='openai_compatible'). Sent as
     # ``Authorization: Bearer`` when set; Ollama ignores it. Keys stay
