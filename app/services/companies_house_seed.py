@@ -74,6 +74,7 @@ class CompanySearcher(Protocol):
 class SeedSummary:
     candidates: int
     seeded: int
+    seeded_instrument_ids: tuple[str, ...]
     unmatched: int
     conflicts: int
     errors: int
@@ -101,6 +102,7 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
     ).fetchall()
 
     seeded = unmatched = conflicts = errors = 0
+    seeded_instrument_ids: list[str] = []
     for instrument_id, symbol, company_name in rows:
         try:
             number = pick_company_match(company_name, provider.search_companies(company_name))
@@ -129,6 +131,7 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
             continue
         if cur.rowcount:
             seeded += 1
+            seeded_instrument_ids.append(str(instrument_id))
         else:
             # Nothing written: the number belongs to another instrument (e.g. dual lines) or this
             # instrument already has a non-primary row. Either way, not guessed over.
@@ -143,4 +146,11 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
         conflicts,
         errors,
     )
-    return SeedSummary(candidates=len(rows), seeded=seeded, unmatched=unmatched, conflicts=conflicts, errors=errors)
+    return SeedSummary(
+        candidates=len(rows),
+        seeded=seeded,
+        seeded_instrument_ids=tuple(seeded_instrument_ids),
+        unmatched=unmatched,
+        conflicts=conflicts,
+        errors=errors,
+    )

@@ -2,7 +2,7 @@
 
 Flag default (False): daily_research_refresh runs SEC refresh_filings
 as before. Flag=True: skips the SEC filings block entirely and logs
-the reason. Companies House path unaffected either way.
+the reason. Companies House streaming remains independent of the flag.
 
 (The former #414 ``enable_sec_fundamentals_dedupe`` tests are gone with
 the flag itself — #2008 removed BOTH SEC snapshot sweeps; the
@@ -75,6 +75,7 @@ def test_flag_false_calls_sec_refresh_filings(monkeypatch) -> None:
     stub_settings.database_url = "postgresql://test"
     stub_settings.sec_user_agent = "test"
     stub_settings.companies_house_api_key = None
+    stub_settings.companies_house_stream_api_key = None
     stub_settings.enable_filings_fetch_dedupe = False
     monkeypatch.setattr(scheduler, "settings", stub_settings)
 
@@ -95,6 +96,7 @@ def test_flag_true_skips_sec_refresh_filings(monkeypatch) -> None:
     stub_settings.database_url = "postgresql://test"
     stub_settings.sec_user_agent = "test"
     stub_settings.companies_house_api_key = None
+    stub_settings.companies_house_stream_api_key = None
     stub_settings.enable_filings_fetch_dedupe = True
     monkeypatch.setattr(scheduler, "settings", stub_settings)
 
@@ -109,14 +111,13 @@ def test_flag_true_skips_sec_refresh_filings(monkeypatch) -> None:
     assert refresh_filings_mock.call_count == 0
 
 
-def test_flag_true_leaves_ch_filings_path_available(monkeypatch) -> None:
-    """Flag affects only the SEC block — Companies House path unaffected.
-    (When COMPANIES_HOUSE_API_KEY is set, CH refresh_filings still fires.)
-    """
+def test_flag_true_uses_rest_only_for_newly_seeded_ch_instruments(monkeypatch) -> None:
+    """The SEC flag does not change scoped Companies House REST backfill."""
     stub_settings = MagicMock()
     stub_settings.database_url = "postgresql://test"
     stub_settings.sec_user_agent = "test"
     stub_settings.companies_house_api_key = "ch-key"
+    stub_settings.companies_house_stream_api_key = None
     stub_settings.enable_filings_fetch_dedupe = True
     monkeypatch.setattr(scheduler, "settings", stub_settings)
 
@@ -128,7 +129,11 @@ def test_flag_true_leaves_ch_filings_path_available(monkeypatch) -> None:
     ch_cm.__exit__.return_value = False
     monkeypatch.setattr(scheduler, "CompaniesHouseFilingsProvider", MagicMock(return_value=ch_cm))
     # #509: the seed has its own tests; stub it here.
-    monkeypatch.setattr(ch_seed, "seed_company_numbers", MagicMock())
+    monkeypatch.setattr(
+        ch_seed,
+        "seed_company_numbers",
+        MagicMock(return_value=MagicMock(seeded_instrument_ids=("1",))),
+    )
 
     scheduler.daily_research_refresh()
 
@@ -136,3 +141,28 @@ def test_flag_true_leaves_ch_filings_path_available(monkeypatch) -> None:
     sec_fil_cls.assert_not_called()
     ch_calls = [c for c in refresh_filings_mock.call_args_list if c.kwargs.get("provider_name") == "companies_house"]
     assert len(ch_calls) == 1
+    assert ch_calls[0].kwargs["instrument_ids"] == ["1"]
+
+
+def test_ch_stream_uses_dedicated_credential(monkeypatch) -> None:
+    """Incremental UK filings authenticate with the stream credential, not REST."""
+    from app.services import companies_house_stream as ch_stream
+
+    stub_settings = MagicMock()
+    stub_settings.database_url = "postgresql://test"
+    stub_settings.sec_user_agent = "test"
+    stub_settings.companies_house_api_key = None
+    stub_settings.companies_house_stream_api_key = "stream-key"
+    stub_settings.enable_filings_fetch_dedupe = True
+    monkeypatch.setattr(scheduler, "settings", stub_settings)
+    _base_mocks(monkeypatch)
+
+    client_cls = MagicMock(return_value=MagicMock())
+    consume = MagicMock(return_value=MagicMock(filings_upserted=3))
+    monkeypatch.setattr(ch_stream, "CompaniesHouseStreamClient", client_cls)
+    monkeypatch.setattr(ch_stream, "consume_filing_stream", consume)
+
+    scheduler.daily_research_refresh()
+
+    client_cls.assert_called_once_with("stream-key")
+    consume.assert_called_once()
