@@ -119,7 +119,9 @@ def record_current_macro_regime(
     paired = zip(values["fred_dgs10"], values["fred_dgs3mo"], strict=False)
     slopes = [long_value - short_value for (_, long_value), (_, short_value) in paired]
     slope_z = z_score(value=slopes[-1], trailing_values=slopes)
-    if pmi_z is None or claims_z is None or slope_z is None or min(len(pmi_history), len(claims_history), len(slopes)) < 4:
+    if pmi_z is None or claims_z is None or slope_z is None:
+        return None
+    if min(len(pmi_history), len(claims_history), len(slopes)) < 4:
         return None
     level = growth_composite(pmi_z_score=pmi_z, claims_z_score=claims_z, yield_curve_z_score=slope_z)
     prior_pmi = z_score(value=pmi_history[-4], trailing_values=pmi_history[:-3])
@@ -143,6 +145,16 @@ def record_current_macro_regime(
     return regime
 
 
+def read_current_macro_regime(conn: psycopg.Connection[object]) -> Mapping[str, object] | None:
+    """Return the latest persisted regime with its immutable source identity."""
+    with conn.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            """SELECT as_of_date, regime, rule_set_version, source_snapshot_ids, created_at
+                FROM macro_regime_daily ORDER BY as_of_date DESC LIMIT 1"""
+        )
+        return cursor.fetchone()
+
+
 __all__ = [
     "MacroRegime",
     "GROWTH_COMPOSITE_COMPONENTS",
@@ -152,5 +164,6 @@ __all__ = [
     "classify_macro_regime",
     "growth_composite",
     "record_current_macro_regime",
+    "read_current_macro_regime",
     "z_score",
 ]
