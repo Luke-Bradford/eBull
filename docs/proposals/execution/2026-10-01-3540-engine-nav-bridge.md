@@ -142,3 +142,12 @@ pot definition); 19, 20, 23 (ownership timing: membership is broker lifecycle of
 as `strategy_wealth` realised); 35–36 (`observed_at` is the boundary; mark-vs-capture skew is
 already evidenced by `pnl_timestamp`); 40–41 (gaps printed, not filled); 61 (second-order,
 fails loud); 74 (table tests).
+
+## Evidence run (2026-12-05, dev DB, `scripts/engine_nav_bridge.py --sessions 5`)
+
+All 5 intervals (2026-11-26 → 2026-12-02) are `closed` and `validated`; 222 checks within bound, none
+exceeded, no states. Fee memo `fees_zero` in every interval (26–27 observations), so the fee
+treatment stays unobserved rather than resolved. No dividend field exists in the broker schema, so
+distributions remain outside the bridge (named gap, not a residual). Census: 35 owned positions,
+**28 not core-linked**, 0 trades without ownership — the engine book is no longer the core sleeve alone,
+so "closes for the core sleeve" holds only as "closes for the whole exact-owned book".
