@@ -605,23 +605,25 @@ export function buildSummary(
     higherIsBetter = true,
   ): SummaryTile {
     let latestIdx = -1;
+    let latest: number | null = null;
     for (let i = values.length - 1; i >= 0; i--) {
-      if (values[i] !== null) {
+      const v = values[i] ?? null;
+      if (v !== null) {
         latestIdx = i;
+        latest = v;
         break;
       }
     }
-    const latest = latestIdx >= 0 ? (values[latestIdx] as number) : null;
+    const latestEnd = latestIdx >= 0 ? (periods[latestIdx]?.period_end ?? null) : null;
     let delta: number | null = null;
-    if (latestIdx >= 0) {
-      const curEnd = periods[latestIdx].period_end;
+    if (latest !== null && latestEnd !== null) {
       for (let j = latestIdx - 1; j >= 0; j--) {
-        if (!isYearApart(curEnd, periods[j].period_end)) continue;
-        const prior = values[j];
+        const priorEnd = periods[j]?.period_end;
+        if (priorEnd === undefined || !isYearApart(latestEnd, priorEnd)) continue;
+        const prior = values[j] ?? null;
         if (prior === null) break;
-        const cur = values[latestIdx] as number;
-        if (deltaKind === "pct") delta = prior > 0 ? yoyPct(cur, prior) : null;
-        else delta = cur - prior;
+        if (deltaKind === "pct") delta = prior > 0 ? yoyPct(latest, prior) : null;
+        else delta = latest - prior;
         break;
       }
     }
@@ -631,7 +633,7 @@ export function buildSummary(
       label,
       unit,
       latest,
-      latestPeriodEnd: latestIdx >= 0 ? periods[latestIdx].period_end : null,
+      latestPeriodEnd: latestEnd,
       delta,
       deltaKind,
       higherIsBetter,
