@@ -10,6 +10,7 @@ from typing import Any
 
 import psycopg
 import psycopg.rows
+from psycopg import IsolationLevel
 from mcp.server.mcpserver import MCPServer
 
 from app.config import settings
@@ -38,6 +39,8 @@ def _read_connection() -> Iterator[psycopg.Connection[Any]]:
         settings.database_url,
         options="-c default_transaction_read_only=on",
     ) as conn:
+        conn.isolation_level = IsolationLevel.REPEATABLE_READ
+        conn.read_only = True
         with conn.transaction():
             yield conn
 
@@ -89,7 +92,8 @@ def _portfolio_summary(conn: psycopg.Connection[Any]) -> dict[str, Any]:
     with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
         cur.execute(
             """
-            SELECT i.symbol, i.company_name, i.sector, i.currency, p.current_units, p.cost_basis,
+            SELECT i.symbol, i.company_name, i.sector, COALESCE(i.currency, 'unknown') AS currency,
+                   p.current_units, p.cost_basis,
                    q.last, p.unrealized_pnl,
                    CASE WHEN q.last IS NULL THEN p.cost_basis ELSE p.current_units * q.last END AS market_value
             FROM positions p
@@ -104,7 +108,7 @@ def _portfolio_summary(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             """
             SELECT COALESCE(currency, 'unknown') AS currency, SUM(amount) AS cash_balance
             FROM cash_ledger
-            GROUP BY currency
+            GROUP BY COALESCE(currency, 'unknown')
             ORDER BY currency
             """
         )
@@ -112,28 +116,24 @@ def _portfolio_summary(conn: psycopg.Connection[Any]) -> dict[str, Any]:
 
     market_value_by_currency: dict[str, Decimal] = {}
     for row in positions:
-        currency = row["currency"] or "unknown"
+        currency = row["currency"]
         market_value_by_currency[currency] = market_value_by_currency.get(currency, Decimal(0)) + Decimal(
             str(row["market_value"] or 0)
         )
-    allocations = [
-        {
-            "symbol": row["symbol"],
-            "sector": row["sector"],
-            "currency": row["currency"] or "unknown",
-            "market_value": row["market_value"],
-            "allocation_pct": (
-                float(
-                    Decimal(str(row["market_value"] or 0))
-                    / market_value_by_currency[row["currency"] or "unknown"]
-                    * 100
-                )
-                if market_value_by_currency[row["currency"] or "unknown"]
-                else 0.0
-            ),
-        }
-        for row in positions
-    ]
+    allocations = []
+    for row in positions:
+        currency = row["currency"]
+        market_value = Decimal(str(row["market_value"] or 0))
+        total_market_value = market_value_by_currency[currency]
+        allocations.append(
+            {
+                "symbol": row["symbol"],
+                "sector": row["sector"],
+                "currency": currency,
+                "market_value": row["market_value"],
+                "allocation_pct": market_value / total_market_value * 100 if total_market_value else Decimal(0),
+            }
+        )
     return _jsonable(
         {
             "positions": positions,
@@ -221,7 +221,7 @@ def _instrument_detail(conn: psycopg.Connection[Any], symbol: str) -> dict[str, 
         cur.execute(
             """SELECT as_of_date, revenue_ttm, gross_margin, operating_margin, fcf, cash,
                       debt, net_debt, shares_outstanding, book_value, eps
-               FROM fundamentals_snapshot f
+               FROM fundamentals_snapshot
                WHERE instrument_id = %(instrument_id)s ORDER BY as_of_date DESC LIMIT 1""",
             params,
         )
@@ -231,7 +231,7 @@ def _instrument_detail(conn: psycopg.Connection[Any], symbol: str) -> dict[str, 
                       return_3m, return_6m, return_1y, volatility_30d, sma_20, sma_50,
                       sma_200, ema_12, ema_26, macd_line, macd_signal, macd_histogram,
                       rsi_14, stoch_k, stoch_d, bb_upper, bb_lower, atr_14
-               FROM price_daily p
+               FROM price_daily
                WHERE instrument_id = %(instrument_id)s ORDER BY price_date DESC LIMIT 1""",
             params,
         )
@@ -291,7 +291,7 @@ def _budget_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             """
             SELECT COALESCE(currency, 'unknown') AS currency, SUM(amount) AS cash_balance
             FROM cash_ledger
-            GROUP BY currency
+            GROUP BY COALESCE(currency, 'unknown')
             ORDER BY currency
             """
         )
@@ -302,8 +302,8 @@ def _budget_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
             FROM positions p
             JOIN instruments i USING (instrument_id)
             WHERE p.current_units > 0
-            GROUP BY i.currency
-            ORDER BY i.currency
+            GROUP BY COALESCE(i.currency, 'unknown')
+            ORDER BY COALESCE(i.currency, 'unknown')
             """
         )
         deployed_rows = cur.fetchall()

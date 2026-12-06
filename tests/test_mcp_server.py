@@ -106,6 +106,8 @@ def test_each_read_tool_returns_test_database_data(
     assert portfolio["position_count"] == 1
     assert Decimal(portfolio["market_value_by_currency"]["USD"]) == Decimal("24")
     assert Decimal(portfolio["cash_balance_by_currency"]["USD"]) == Decimal("100")
+    assert isinstance(portfolio["allocation"][0]["allocation_pct"], str)
+    assert Decimal(portfolio["allocation"][0]["allocation_pct"]) == Decimal("100")
     assert mcp_server.get_top_ranked(10)["items"][0]["symbol"] == "MCP"
     assert mcp_server.get_thesis("MCP")["thesis"]["memo_markdown"] == "Test thesis"
     assert len(mcp_server.get_score_history("MCP", 10)["items"]) == 1
