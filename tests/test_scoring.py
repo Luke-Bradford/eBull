@@ -1116,6 +1116,17 @@ class TestComputeScore:
         assert "value: fundamentals fallback" in result.explanation
         assert f"thesis {QUARANTINE_REASON}" not in result.explanation
 
+    def test_unchecked_thesis_is_refused_like_a_failed_one(self) -> None:
+        """NULL verdict = nobody decided, which is not evidence of correctness.
+        Fail closed, same as a False verdict: the thesis' confidence is dropped
+        (the confidence family falls back to its no-thesis default)."""
+        for verdict in (None, False):
+            result = compute_score(1, self._quarantine_conn(verdict), "v1-balanced")
+            assert "confidence: no thesis" in result.explanation
+            assert result.thesis_used is None
+        usable = compute_score(1, self._quarantine_conn(True), "v1-balanced")
+        assert "confidence: no thesis" not in usable.explanation
+
     def test_thesis_without_targets_notes_stance_not_absence(self) -> None:
         # #2005: an avoid thesis with null targets must not be reported
         # as "(no thesis)" in the value-family explanation.

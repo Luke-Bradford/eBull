@@ -90,6 +90,12 @@ _SHARE_COUNT_SQL = """
 # ADR/ADS basis suppression (sql/237: price-bearing ratios NULLed for Rule
 # 3b-4 fingerprinted instruments, whose ordinary-shares × per-ADS-price
 # inputs v1.4 had un-masked as garbage).
+# #3624 changed the v1.5 value family in place (no thesis bear/base target, no
+# analyst target; P/E and FCF yield only). It was not bumped: v1.5-balanced is
+# the version the registered #1822 ablation and #2842/#3592 ranking-pot trials
+# are pinned to, and a bump would orphan them. Stored rows before the change
+# took the thesis path on only a minority of names and say so in their
+# explanation; the programme replaces v1.5 in #3609 step 2.
 _TA_MOMENTUM_PREFIXES: tuple[str, ...] = ("v1.1", "v1.2", "v1.3", "v1.4", "v1.5")
 _RISK_PENALTY_PREFIXES: tuple[str, ...] = ("v1.2", "v1.3", "v1.4", "v1.5")
 _CALMAR_REWARD_PREFIXES: tuple[str, ...] = ("v1.3", "v1.4", "v1.5")
