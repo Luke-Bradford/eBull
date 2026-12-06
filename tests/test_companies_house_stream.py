@@ -241,3 +241,39 @@ def test_client_stops_at_the_deadline_despite_keepalives_and_skips_bad_lines(mon
 
     assert len(live) == 1
     assert expired == []
+
+
+def test_read_timeout_past_the_deadline_closes_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Resp:
+        def raise_for_status(self) -> None:
+            pass
+
+        def iter_lines(self):
+            raise httpx.ReadTimeout("idle")
+            yield ""  # pragma: no cover
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    class _Client:
+        def __init__(self, **_kw) -> None:
+            pass
+
+        def stream(self, *_a, **_kw):
+            return _Resp()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(companies_house_stream.httpx, "Client", _Client)
+    client = companies_house_stream.CompaniesHouseStreamClient("k")
+    past = companies_house_stream.time.monotonic() - 1
+    assert list(client.iter_events(None, past)) == []
+    with pytest.raises(httpx.ReadTimeout):
+        list(client.iter_events(None, companies_house_stream.time.monotonic() + 100))

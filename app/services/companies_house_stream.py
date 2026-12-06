@@ -32,7 +32,7 @@ IDENTIFIER_TYPE = "company_number"
 MAX_CONSUME_SECONDS = 300.0
 _RECONNECT_DELAY_SECONDS = 1.0
 _MAX_RECONNECT_DELAY_SECONDS = 30.0
-_READ_TIMEOUT_SECONDS = 60.0
+_READ_TIMEOUT_SECONDS = 20.0
 _RETRYABLE_STATUSES = frozenset({408, 425, 429})
 _STALE_TIMEPOINT_STATUS = 416
 
@@ -73,30 +73,36 @@ class CompaniesHouseStreamClient:
 
     def iter_events(self, timepoint: str | None, deadline: float | None = None) -> Iterator[Mapping[str, object]]:
         params = {"timepoint": timepoint} if timepoint else None
-        # The read timeout never exceeds the time left, so an idle stream cannot
-        # hold the caller past its deadline.
-        read = _READ_TIMEOUT_SECONDS
+        # A single httpx read timeout is fixed at connect, so keep it short: an
+        # idle stream then overshoots the deadline by at most _READ_TIMEOUT_SECONDS,
+        # and a read timeout past the deadline closes cleanly instead of retrying.
+        budget = _READ_TIMEOUT_SECONDS
         if deadline is not None:
-            read = max(1.0, min(read, deadline - time.monotonic()))
-        timeout = httpx.Timeout(connect=30.0, read=read, write=30.0, pool=30.0)
+            budget = max(1.0, min(budget, deadline - time.monotonic()))
+        timeout = httpx.Timeout(connect=budget, read=budget, write=budget, pool=budget)
         with httpx.Client(auth=(self._api_key, ""), timeout=timeout) as client:
-            with client.stream("GET", STREAM_URL, params=params) as response:
-                response.raise_for_status()
-                for line in response.iter_lines():
-                    # Keepalive blank lines must not keep the connection past the deadline.
-                    if deadline is not None and time.monotonic() >= deadline:
-                        return
-                    if not line.strip():
-                        continue
-                    try:
-                        payload = json.loads(line)
-                    except json.JSONDecodeError:
-                        logger.warning("Companies House stream: skipping a non-JSON line")
-                        continue
-                    if not isinstance(payload, dict):
-                        logger.warning("Companies House stream: skipping a non-object event")
-                        continue
-                    yield payload
+            try:
+                with client.stream("GET", STREAM_URL, params=params) as response:
+                    response.raise_for_status()
+                    for line in response.iter_lines():
+                        # Keepalive blank lines must not keep the connection past the deadline.
+                        if deadline is not None and time.monotonic() >= deadline:
+                            return
+                        if not line.strip():
+                            continue
+                        try:
+                            payload = json.loads(line)
+                        except json.JSONDecodeError:
+                            logger.warning("Companies House stream: skipping a non-JSON line")
+                            continue
+                        if not isinstance(payload, dict):
+                            logger.warning("Companies House stream: skipping a non-object event")
+                            continue
+                        yield payload
+            except httpx.TimeoutException:
+                if deadline is not None and time.monotonic() >= deadline - 1.0:
+                    return
+                raise
 
 
 def parse_stream_event(payload: Mapping[str, object]) -> StreamFilingEvent:
