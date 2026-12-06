@@ -49,7 +49,7 @@ def test_read_connection_is_repeatable_read_and_read_only(
         assert conn.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
             with conn.transaction():
-                conn.execute("INSERT INTO instruments DEFAULT VALUES")
+                conn.execute("INSERT INTO instruments (is_tradable) VALUES (TRUE)")
 
 
 def test_each_read_tool_returns_test_database_data(
