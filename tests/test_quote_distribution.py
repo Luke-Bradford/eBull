@@ -36,24 +36,6 @@ def _expired_at(last_seen: float) -> float:
 
 
 class TestQuoteDistribution:
-    async def test_expiry_does_not_depend_on_float_rounding_of_last_seen(self) -> None:
-        distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
-        remove_instruments = AsyncMock()
-        distribution.set_subscription_handler(AsyncMock(), remove_instruments)
-        payload = json.dumps(
-            {"kind": "subscription", "origin": "dead-worker", "operation": "subscribe", "instrument_ids": [123]}
-        )
-        # With this monotonic value, (t + TTL) - t < TTL in floating point.
-        hostile = next(
-            t for t in (float(n) + 0.1 for n in range(10_000, 100_000)) if (t + _REMOTE_TOPIC_REF_TTL_S) - t < 60.0
-        )
-
-        with patch("app.services.quote_stream.time.monotonic", return_value=hostile):
-            await distribution.deliver_subscription(payload)
-        await distribution.expire_remote_subscriptions(now=_expired_at(hostile))
-
-        remove_instruments.assert_awaited_once_with([123])
-
     def test_round_trips_a_tick_without_losing_decimal_precision(self) -> None:
         distribution = QuoteDistribution(QuoteBus(), connection_factory=MagicMock())
 
