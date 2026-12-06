@@ -21,4 +21,9 @@ describe("shared page states (#317)", () => {
       for (const cls of STATE_BOX.split(" ")) expect(el.className).toContain(cls);
     }
   });
+
+  it("the error state keeps a solid border", () => {
+    const { container } = render(<ErrorBanner message="Boom" />);
+    expect(container.querySelector("[data-state=error]")!.className).toContain("!border-solid");
+  });
 });

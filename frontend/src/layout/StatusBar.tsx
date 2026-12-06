@@ -2,8 +2,9 @@
  * StatusBar — bottom terminal-style strip (#317): market session, last
  * data sync, kill-switch state, demo/live.
  *
- * Kill switch + demo/live come from the shared /config (the safety-state
- * rule: never silently show "off" while the state is unknown).
+ * Kill switch + demo/live come from the shared /config only (the safety-state
+ * rule: never silently show "off" while the state is unknown). Mounted inside
+ * AppShell, so only on authenticated routes.
  */
 import { useEffect } from "react";
 
@@ -42,7 +43,7 @@ export function StatusBar(): JSX.Element {
 
   const market = marketStatusView(calendar.data);
   const sync = system.data ? lastSyncAt(system.data.layers) : null;
-  const killState = config.data?.kill_switch.active ?? system.data?.kill_switch.active ?? null;
+  const killState = config.data?.kill_switch.active ?? null;
 
   return (
     <footer
