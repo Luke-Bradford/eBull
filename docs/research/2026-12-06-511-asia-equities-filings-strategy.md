@@ -1,6 +1,6 @@
 # Asia-equities filings strategy
 
-Date: 2026-12-06  
+Date: 2026-12-06
 Scope: research only. This recommends sources and delivery order for the
 eToro instruments currently classed as `asia_equity`; it does not add an
 ingest, a provider credential, or a work item.
