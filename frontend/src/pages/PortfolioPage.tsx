@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { fetchPortfolio } from "@/api/portfolio";
+import { fetchPortfolio, fetchPortfolioExposure, fetchPortfolioRiskMetrics } from "@/api/portfolio";
 import { useAsync } from "@/lib/useAsync";
 import { formatMoney, formatNumber, formatPct, pnlPct } from "@/lib/format";
 import { SectionError, SectionSkeleton } from "@/components/dashboard/Section";
@@ -24,6 +24,8 @@ import type {
   PositionItem,
   PortfolioMirrorItem,
   PortfolioResponse,
+  PortfolioExposureResponse,
+  PortfolioRiskMetricsResponse,
 } from "@/api/types";
 import { portfolioTotals } from "@/lib/portfolioTotals";
 import { Avatar } from "@/lib/avatar";
@@ -62,6 +64,8 @@ const PAGE_SIZE = 50;
  */
 export function PortfolioPage() {
   const portfolio = useAsync(fetchPortfolio, []);
+  const exposure = useAsync(fetchPortfolioExposure, []);
+  const risk = useAsync(fetchPortfolioRiskMetrics, []);
   const navigate = useNavigate();
 
   const [tab, setTab] = useState<"positions" | "activity">("positions");
@@ -263,6 +267,7 @@ export function PortfolioPage() {
         <LiveQuoteProvider instrumentIds={liveQuoteIds}>
         <div className="space-y-3">
           <SummaryBar data={portfolio.data} />
+          <BookAnalytics exposure={exposure.data} risk={risk.data} />
           {allRows.length === 0 ? (
             <EmptyState
               title="No positions yet"
@@ -343,6 +348,27 @@ export function PortfolioPage() {
       ) : null}
     </div>
   );
+}
+
+function BookAnalytics({ exposure, risk }: {
+  exposure: PortfolioExposureResponse | null;
+  risk: PortfolioRiskMetricsResponse | null;
+}) {
+  return <section aria-label="Book analytics" className="rounded border border-slate-200 p-3 dark:border-slate-800">
+    <h2 className="text-sm font-semibold">Book analytics</h2>
+    <div className="mt-2 grid gap-3 md:grid-cols-2">
+      <div><div className="text-xs text-slate-500">Exposure</div>
+        <div className="text-sm">Top 5 concentration: {exposure?.top_five_concentration ? formatPct(Number(exposure.top_five_concentration)) : "Unavailable"}</div>
+        {exposure?.sectors.map((item) => <div key={item.sector} className="text-xs">{item.sector}: {formatPct(Number(item.weight))}</div>)}
+      </div>
+      <div><div className="text-xs text-slate-500">Aggregate risk</div>
+        <div className="grid grid-cols-2 gap-1 text-sm">
+          <span>Beta: {risk?.beta ?? "Unavailable"}</span><span>Volatility: {risk?.volatility ? formatPct(Number(risk.volatility)) : "Unavailable"}</span>
+          <span>Max drawdown: {risk?.max_drawdown ? formatPct(Number(risk.max_drawdown)) : "Unavailable"}</span><span>Sharpe: {risk?.sharpe ?? "Unavailable"}</span>
+        </div>
+      </div>
+    </div>
+  </section>;
 }
 
 // ---------------------------------------------------------------------------
