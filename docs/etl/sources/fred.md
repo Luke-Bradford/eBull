@@ -2,7 +2,8 @@
 
 **Class.** Public macro reference.
 
-**Form / endpoint.** FRED graph CSV for `DGS3MO` and `USREC`.
+**Form / endpoint.** FRED graph CSV for `DGS3MO`, `DGS10`, `NAPM`, `ICSA`,
+`CPIAUCSL`, `T10YIE`, `VIXCLS` and `USREC`.
 
 ## 1. Origin
 
@@ -23,7 +24,7 @@ retention.
 
 ## 4. Bootstrap path
 
-No bootstrap stage. A post-bootstrap catch-up performs two bounded GETs.
+No bootstrap stage. A post-bootstrap catch-up performs eight bounded GETs.
 
 ## 5. Steady-state path
 
@@ -37,8 +38,9 @@ No SEC manifest. Each series response is an immutable
 ## 7. Parser
 
 `parse_fred_csv`, `fred-csv-v1`, pins `observation_date,<series>` headers.
-Blanks and `.` are counted missing; DGS3MO stays percent-per-annum and USREC
-must be binary.
+Blanks and `.` are counted missing; Treasury and breakeven series stay
+percent-per-annum, PMI/CPI/VIX are index levels, initial claims are counts,
+and USREC must be binary.
 
 ## 8. Observation insert
 
