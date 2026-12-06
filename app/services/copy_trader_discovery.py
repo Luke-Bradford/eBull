@@ -68,6 +68,10 @@ class DiscoveryResult:
 class DiscoveryPartial(RuntimeError):
     """Raised AFTER the sweep committed, when some gain fetches failed, so the job run records a failure."""
 
+    def __init__(self, message: str, result: "DiscoveryResult") -> None:
+        super().__init__(message)
+        self.result = result
+
 
 def _num(value: object) -> float | None:
     if value is None or isinstance(value, bool) or not isinstance(value, int | float):
@@ -146,7 +150,13 @@ def walk_search(source: DiscoverySource) -> list[Trader]:
             raise ValueError(f"people/search page {page} lacks an items list")
         items = body["items"]
         for item in items:
-            trader = parse_search_item(item)
+            try:
+                trader = parse_search_item(item)
+            except ValueError:
+                logger.warning(
+                    "copy_trader_discovery: skipping malformed people/search row on page %d", page, exc_info=True
+                )
+                continue
             traders.setdefault(trader.cid, trader)
         total = body.get("totalItems")
         if not items or not isinstance(total, int) or isinstance(total, bool) or page * SEARCH_PAGE_SIZE >= total:
@@ -155,9 +165,9 @@ def walk_search(source: DiscoverySource) -> list[Trader]:
     return list(traders.values())
 
 
-def _parse_series(body: object, key: str) -> list[tuple[datetime, float]]:
+def _parse_series(body: object, key: str) -> list[tuple[datetime, float, dict[str, Any]]]:
     series = body.get(key) if isinstance(body, dict) else None
-    out: list[tuple[datetime, float]] = []
+    out: list[tuple[datetime, float, dict[str, Any]]] = []
     if not isinstance(series, list):
         return out
     for entry in series:
@@ -170,7 +180,7 @@ def _parse_series(body: object, key: str) -> list[tuple[datetime, float]]:
             when = datetime.fromisoformat(ts.replace("Z", "+00:00"))
         except ValueError:
             continue
-        out.append((when if when.tzinfo else when.replace(tzinfo=UTC), gain))
+        out.append((when if when.tzinfo else when.replace(tzinfo=UTC), gain, entry))
     return out
 
 
@@ -211,10 +221,10 @@ ON CONFLICT (parent_cid, captured_on, period) DO UPDATE SET
 """
 
 _UPSERT_GAIN_SQL = """
-INSERT INTO copy_trader_gain_history (parent_cid, granularity, period_start, gain, captured_at)
-VALUES (%(cid)s, %(granularity)s, %(period_start)s, %(gain)s, %(now)s)
+INSERT INTO copy_trader_gain_history (parent_cid, granularity, period_start, gain, captured_at, raw_payload)
+VALUES (%(cid)s, %(granularity)s, %(period_start)s, %(gain)s, %(now)s, %(raw)s)
 ON CONFLICT (parent_cid, granularity, period_start) DO UPDATE SET
-    gain = EXCLUDED.gain, captured_at = EXCLUDED.captured_at
+    gain = EXCLUDED.gain, captured_at = EXCLUDED.captured_at, raw_payload = EXCLUDED.raw_payload
 """
 
 
@@ -272,11 +282,12 @@ def run_discovery(
         if response.status in _UNAVAILABLE_STATUSES:
             continue
         if not 200 <= response.status < 300:
+            logger.warning("copy_trader_discovery: gain fetch for cid %d returned HTTP %d", trader.cid, response.status)
             failed += 1
             continue
         with conn.transaction():
             for granularity, key in (("monthly", "monthly"), ("yearly", "yearly")):
-                for when, gain in _parse_series(response.body, key):
+                for when, gain, entry in _parse_series(response.body, key):
                     conn.execute(
                         _UPSERT_GAIN_SQL,
                         {
@@ -285,6 +296,7 @@ def run_discovery(
                             "period_start": when,
                             "gain": gain,
                             "now": response.observed_at,
+                            "raw": json.dumps(entry),
                         },
                     )
                     gain_rows += 1
@@ -299,7 +311,7 @@ def run_discovery(
         gain_rows_written=gain_rows,
     )
     if failed:
-        raise DiscoveryPartial(f"{failed} of {len(top)} gain fetches failed; sweep committed ({result})")
+        raise DiscoveryPartial(f"{failed} of {len(top)} gain fetches failed; sweep committed ({result})", result)
     return result
 
 

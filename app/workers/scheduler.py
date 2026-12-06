@@ -63,6 +63,7 @@ from app.services.broker_credentials import (
     load_credential_with_id_for_provider_use,
 )
 from app.services.canonical_instrument_redirects import JOB_POPULATE_CANONICAL_REDIRECTS
+from app.services.copy_trader_discovery import DiscoveryPartial
 from app.services.copy_trader_discovery import run_discovery as run_copy_trader_discovery
 from app.services.coverage import (
     bootstrap_missing_coverage_rows,
@@ -8378,7 +8379,11 @@ def copy_trader_discovery() -> None:
             EtoroSocialProvider(api_key=api_key, user_key=user_key, env=settings.etoro_env) as provider,
             connect_job() as conn,
         ):
-            result = run_copy_trader_discovery(conn, provider)
+            try:
+                result = run_copy_trader_discovery(conn, provider)
+            except DiscoveryPartial as exc:
+                tracker.row_count = exc.result.snapshots_written + exc.result.gain_rows_written
+                raise
         tracker.row_count = result.snapshots_written + result.gain_rows_written
         logger.info(
             "copy_trader_discovery: %d traders (%d new), %d snapshots, gain for %d traders (%d rows)",

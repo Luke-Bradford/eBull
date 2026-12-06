@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS copy_trader_gain_history (
     period_start TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (parent_cid, granularity, period_start),
     gain        NUMERIC(14, 4) NOT NULL,
-    captured_at TIMESTAMPTZ    NOT NULL
+    captured_at TIMESTAMPTZ    NOT NULL,
+    raw_payload JSONB          NOT NULL
 );
 
 COMMIT;

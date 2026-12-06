@@ -105,3 +105,18 @@ def test_rank_traders_orders_by_quality(ebull_test_conn: psycopg.Connection[Any]
     run_discovery(conn, _Source(items), clock=lambda: T0)
     ranked = rank_traders(conn, DISCOVERY_PERIOD)
     assert [t.parent_cid for t in ranked] == [2, 1]
+
+
+def test_gain_rows_keep_raw_payload(ebull_test_conn: psycopg.Connection[Any]) -> None:
+    conn = ebull_test_conn
+    run_discovery(conn, _Source([_item(1)]), clock=lambda: T0)
+    raws = [r[0] for r in conn.execute("SELECT raw_payload FROM copy_trader_gain_history").fetchall()]
+    assert {"timestamp": "2026-10-01T00:00:00Z", "gain": 2.5} in raws
+    assert len(raws) == 2
+
+
+def test_malformed_search_row_is_skipped_not_fatal(ebull_test_conn: psycopg.Connection[Any]) -> None:
+    conn = ebull_test_conn
+    result = run_discovery(conn, _Source([_item(1), {"customerId": None}, _item(2)]), clock=lambda: T0)  # type: ignore[list-item]
+    assert result.traders_seen == 2
+    assert _count(conn, "copy_traders") == 2
