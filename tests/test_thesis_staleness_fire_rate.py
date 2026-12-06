@@ -87,9 +87,15 @@ def test_price_move_threshold_is_the_measured_value_in_band() -> None:
     """#2063: pinned so a silent edit re-opens the measurement. Update this
     together with the spec and docs/settled-decisions.md when re-tuning."""
     assert _PRICE_MOVE_THRESHOLD == 0.45
-    # 0.45 measured 5.2-5.8%/month on the dev corpus (inside PRICE_MOVE_BAND);
-    # 0.30 measured ~16%, which is what this retune fixed.
-    assert band_verdict(0.052) == "in_band"
+    # Peak-move fixture shaped like the dev corpus (465 names, 76 peaks
+    # >=0.30 = 16%, 25 of them >=0.45 = 5.4%): the shipped threshold lands in band, 0.30 does not.
+    peak = {i: 0.50 for i in range(25)} | {i: 0.35 for i in range(25, 76)}
+    peak |= {i: 0.05 for i in range(76, 465)}
+    from scripts.thesis_staleness_fire_rate import sweep
+
+    rates = sweep(peak, population=465, thresholds=(0.30, _PRICE_MOVE_THRESHOLD))
+    assert band_verdict(rates[0.30]) == "above"
+    assert band_verdict(rates[_PRICE_MOVE_THRESHOLD]) == "in_band"
 
 
 def test_sweep_is_monotone_and_counts_peak_moves() -> None:

@@ -15,7 +15,7 @@ through the SAME helpers ``find_stale_instruments`` uses:
    monthly rate is distinct instruments that fired at least once, over the
    analysable tradable population.
 
-Read-only. Usage:
+Read-only: the connection is opened read_only, so the database enforces it. Usage:
     uv run python -m scripts.thesis_staleness_fire_rate [--as-of YYYY-MM-DD]
 
 ``--as-of`` ends the replay window (the LIVE scan is always wall-clock now): a
@@ -142,7 +142,9 @@ def band_verdict(monthly_rate: float) -> Verdict:
 # Same shape as the find_stale_instruments SELECT, parameterised on the replay
 # day: latest thesis created before the day ends, close at-or-before the day,
 # mint close at-or-before the thesis date, news mass over the 7d/30d windows
-# ending at the day's end.
+# ending at the day's end. Population filter matches the live scan's
+# is_tradable + analysable gate; the live scan's coverage tier filter is dropped
+# (tier=None) to cover the full population.
 _DAY_SQL = """
 SELECT
     i.instrument_id,
@@ -212,6 +214,7 @@ def main() -> None:
     ap.add_argument("--as-of", type=date.fromisoformat, default=None, help="end of the 30d window (default today)")
     today = ap.parse_args().as_of or datetime.now(tz=UTC).date()
     with psycopg.connect(settings.database_url) as conn:
+        conn.read_only = True
         live = Counter(s.reason for s in find_stale_instruments(conn, tier=None))
         print(f"as of {today}")
         print("LIVE full-pop scan, wall-clock now (all reasons; event_*/no_thesis shadow the v2 rules):", dict(live))
