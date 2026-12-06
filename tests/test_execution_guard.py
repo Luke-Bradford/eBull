@@ -28,9 +28,9 @@ Cursor call order inside evaluate_recommendation (BUY):
   6. _load_quote                   — fetchone
   7. get_transaction_cost_config   — fetchone (cost config singleton)
   8. load_instrument_cost          — fetchone (cost_model lookup)
-  9-14. compute_budget_state       — 6 cursors:
+  9-13. compute_budget_state       — 5 cursors:
          budget_config, cash_balance, deployed_capital,
-         mirror_equity, tax_estimates, gbp_usd_rate
+         mirror_equity, gbp_usd_rate (the tax reserve is patched: ``tax_reserve``)
   15. _load_sector_exposure        — 4 cursors: instruments, positions,
                                      cash_ledger, mirror_equity
                                      (the mirror_equity cursor is consumed
@@ -70,6 +70,8 @@ from app.services.execution_guard import (
     evaluate_recommendation,
 )
 from app.services.runtime_config import RuntimeConfig
+from app.services.tax_view_reader import TaxReserve
+from tests.fixtures.tax_reserve import make_reserve
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -198,10 +200,6 @@ def _budget_mirror_cursor(equity: float = 0.0) -> MagicMock:
     return _make_cursor([{"total": Decimal(str(equity))}])
 
 
-def _budget_tax_cursor() -> MagicMock:
-    return _make_cursor([{"total_gains": Decimal("0"), "net_gain": Decimal("0")}])
-
-
 def _budget_fx_cursor(rate: float = 1.27) -> MagicMock:
     return _make_cursor([{"rate": Decimal(str(rate))}])
 
@@ -281,8 +279,7 @@ def _budget_cursors_list(
       1: cash_balance (_load_cash_balance)
       2: deployed_capital (_load_deployed_capital)
       3: mirror_equity (consumed by portfolio._load_mirror_equity call-through)
-      4: tax_estimates (_load_tax_estimates)
-      5: gbp_usd_rate (_load_gbp_usd_rate)
+      4: gbp_usd_rate (_load_gbp_usd_rate)
 
     #46: when the budget path cannot supply cash (corrupt budget OR
     ``cash_balance=None``), execution_guard falls back to ``_load_cash``
@@ -290,8 +287,8 @@ def _budget_cursors_list(
     cash_ledger cursor is appended in those cases; the ``fallback_cash``
     arg controls what ``_load_cash`` returns.
 
-    Note: test_budget.py patches _load_mirror_equity directly (5 cursors),
-    so its _budget_conn() helper omits cursor 3.
+    Note: test_budget.py patches _load_mirror_equity directly, so its _budget_conn() helper omits cursor 3.
+    The tax reserve reads the effective matching run, not a cursor: ``_eval`` patches ``tax_reserve``.
     """
     if budget_corrupt:
         return [
@@ -303,7 +300,6 @@ def _budget_cursors_list(
         _budget_cash_cursor(balance=cash_balance),
         _budget_deployed_cursor(),
         _budget_mirror_cursor(),
-        _budget_tax_cursor(),
         _budget_fx_cursor(),
     ]
     # cash_balance=None means compute_budget_state returns cash_balance=None,
@@ -554,20 +550,22 @@ class TestCheckBudget:
         self,
         available: Decimal | None = Decimal("9250"),
         cash: Decimal | None = Decimal("10000"),
+        reserve: TaxReserve | None = None,
     ) -> BudgetState:
+        reserve = reserve or make_reserve("incomplete", "0")
         return BudgetState(
             cash_balance=cash,
             deployed_capital=Decimal("5000"),
             mirror_equity=Decimal("0"),
             working_budget=Decimal("15000") if cash is not None else None,
-            estimated_tax_gbp=Decimal("0"),
-            estimated_tax_usd=Decimal("0"),
+            estimated_tax_gbp=reserve.total_gbp,
+            estimated_tax_usd=None if reserve.total_gbp is None else Decimal("0"),
             gbp_usd_rate=Decimal("1.27"),
             cash_buffer_reserve=Decimal("750"),
             available_for_deployment=available,
             cash_buffer_pct=Decimal("0.05"),
             cgt_scenario="higher",
-            tax_year="2025/26",
+            tax_reserve=reserve,
         )
 
     def test_positive_available_passes(self) -> None:
@@ -589,6 +587,30 @@ class TestCheckBudget:
         result = _check_budget(self._budget(available=Decimal("-7450")))
         assert result.passed is False
         assert "budget exhausted" in result.detail
+
+    def test_unavailable_reserve_fails_with_its_reason(self) -> None:
+        # Even with plenty of cash the reserve has no figure, so the tax to hold back is unknown.
+        reserve = make_reserve("unavailable", reason="environment_mismatch")
+        result = _check_budget(self._budget(available=None, reserve=reserve))
+        assert result.passed is False
+        assert result.rule == "budget_available"
+        assert "tax reserve unavailable: environment_mismatch" in result.detail
+
+    def test_unavailable_reserve_names_its_unsupported_years(self) -> None:
+        reserve = make_reserve("unavailable", reason="year_unsupported", reason_years=("2022/23", "2023/24"))
+        result = _check_budget(self._budget(available=None, reserve=reserve))
+        assert "tax reserve unavailable: year_unsupported (2022/23, 2023/24)" in result.detail
+
+    def test_incomplete_reserve_alone_does_not_fail(self) -> None:
+        result = _check_budget(self._budget(available=Decimal("9250"), reserve=make_reserve("incomplete", "0")))
+        assert result.passed is True
+        assert "tax reserve incomplete" in result.detail
+        assert "dividends_not_computed" in result.detail
+
+    @pytest.mark.parametrize("available", [Decimal("0"), Decimal("-1"), None])
+    def test_incomplete_reserve_with_no_positive_availability_still_fails(self, available: Decimal | None) -> None:
+        result = _check_budget(self._budget(available=available, reserve=make_reserve("incomplete", "0")))
+        assert result.passed is False
 
 
 # ---------------------------------------------------------------------------
@@ -805,9 +827,13 @@ class TestEvaluateRecommendation:
         self,
         cursors: list[MagicMock],
         recommendation_id: int = 42,
+        reserve: TaxReserve | None = None,
     ) -> GuardResult:
         conn = _make_conn(cursors)
-        with patch("app.services.execution_guard._utcnow", return_value=_NOW):
+        with (
+            patch("app.services.execution_guard._utcnow", return_value=_NOW),
+            patch("app.services.budget.tax_reserve", return_value=reserve or make_reserve("incomplete", "0")),
+        ):
             return evaluate_recommendation(conn, recommendation_id)
 
     # --- Happy path ---
@@ -969,6 +995,44 @@ class TestEvaluateRecommendation:
         result = self._eval(_exit_cursors())
         assert result.verdict == "PASS"
 
+    @pytest.mark.parametrize("action", ["BUY", "ADD"])
+    def test_unavailable_tax_reserve_fails_buy_and_add_with_its_reason(self, action: str) -> None:
+        cursors = _buy_cursors()
+        cursors[0] = _rec_cursor(action=action)
+        reserve = make_reserve("unavailable", reason="no_effective_run")
+        result = self._eval(cursors, reserve=reserve)
+        assert result.verdict == "FAIL"
+        assert result.failed_rules == ["budget_available"]
+        assert "tax reserve unavailable: no_effective_run" in result.explanation
+
+    def test_incomplete_tax_reserve_alone_does_not_fail_buy(self) -> None:
+        result = self._eval(_buy_cursors(), reserve=make_reserve("incomplete", "0"))
+        assert result.verdict == "PASS"
+
+    def test_incomplete_tax_reserve_with_zero_cash_still_fails_buy(self) -> None:
+        result = self._eval(_buy_cursors(cash_balance=0.0), reserve=make_reserve("incomplete", "0"))
+        assert result.verdict == "FAIL"
+        assert "budget_available" in result.failed_rules
+
+    def test_exit_is_evaluated_without_the_budget_in_every_reserve_state(self) -> None:
+        for reserve in (make_reserve("unavailable"), make_reserve("incomplete", "5"), make_reserve("available")):
+            conn = _make_conn(_exit_cursors())
+            with (
+                patch("app.services.execution_guard._utcnow", return_value=_NOW),
+                patch("app.services.budget.tax_reserve", return_value=reserve) as read,
+            ):
+                result = evaluate_recommendation(conn, 42)
+            assert result.verdict == "PASS"
+            read.assert_not_called()
+
+    def test_buy_loads_its_state_inside_one_snapshot_and_exit_opens_none(self) -> None:
+        with patch("app.services.execution_guard.snapshot_read") as snap:
+            self._eval(_buy_cursors())
+            assert snap.call_count == 1
+            snap.reset_mock()
+            self._eval(_exit_cursors())
+            snap.assert_not_called()
+
     # --- Concentration ---
 
     def test_concentration_breach_fails_buy(self) -> None:
@@ -1030,7 +1094,10 @@ class TestEvaluateRecommendation:
         call_args_list.
         """
         conn = _make_conn(_buy_cursors(decision_id=99))
-        with patch("app.services.execution_guard._utcnow", return_value=_NOW):
+        with (
+            patch("app.services.execution_guard._utcnow", return_value=_NOW),
+            patch("app.services.budget.tax_reserve", return_value=make_reserve("incomplete", "0")),
+        ):
             evaluate_recommendation(conn, 42)
         conn.execute.assert_called()
         # Verify the UPDATE was among the calls (last non-is_layer_enabled call).

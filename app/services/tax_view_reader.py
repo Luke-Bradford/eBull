@@ -10,19 +10,27 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 import psycopg.rows
 
-from app.services.tax_matching import TaxRunResolution, require_snapshot, resolve_tax_run
+from app.services.tax_assumptions import ASSUMPTIONS
+from app.services.tax_ledger import current_tax_year
+from app.services.tax_matching import TaxRunResolution, TaxRunUnavailable, require_snapshot, resolve_tax_run
 from app.services.tax_year_view import (
+    LABELS,
     EvidenceSubject,
+    Flag,
     FundDisposal,
     FundSecurity,
+    ReserveYear,
     RunRows,
+    Scenario,
     ShareDisposal,
     WithheldSecurity,
+    YearUnsupported,
+    reserve_figures,
 )
 
 
@@ -359,3 +367,133 @@ def resolve_and_read(conn: psycopg.Connection[Any]) -> tuple[TaxRunResolution, T
     """Resolve the effective run and read it, in the caller's snapshot."""
     resolution = resolve_tax_run(conn)
     return resolution, read_tax_run(conn, resolution)
+
+
+# ---------------------------------------------------------------------------
+# The budget reserve (Design 7)
+# ---------------------------------------------------------------------------
+
+ReserveUnavailable = Literal["environment_mismatch", TaxRunUnavailable, "year_unsupported"]
+ReserveStatus = Literal["available", "incomplete", "unavailable"]
+
+
+@dataclass(frozen=True)
+class TaxReserve:
+    """The tax the budget holds back, from one effective matching run. ``total_gbp`` is None when ``unavailable``:
+    an unavailable reserve has no figure, not a zero."""
+
+    status: ReserveStatus
+    reason: ReserveUnavailable | None
+    # The years that put a year_unsupported reserve outside the rate table.
+    reason_years: tuple[str, ...]
+    matching_run_id: int | None
+    scenario: Scenario
+    labels: tuple[str, ...]
+    figure_class: Literal["provisional"]
+    reasons: tuple[str, ...]
+    assumption_ids: tuple[str, ...]
+    flags: tuple[Flag, ...]
+    years: tuple[ReserveYear, ...]
+    total_gbp: Decimal | None
+
+
+def _unavailable(
+    scenario: Scenario,
+    reason: ReserveUnavailable,
+    *,
+    reason_years: tuple[str, ...] = (),
+    matching_run_id: int | None = None,
+) -> TaxReserve:
+    return TaxReserve(
+        status="unavailable",
+        reason=reason,
+        reason_years=reason_years,
+        matching_run_id=matching_run_id,
+        scenario=scenario,
+        labels=LABELS,
+        figure_class="provisional",
+        reasons=(),
+        assumption_ids=(),
+        flags=(),
+        years=(),
+        total_gbp=None,
+    )
+
+
+def tax_reserve(conn: psycopg.Connection[Any], scenario: Scenario, *, etoro_env: str) -> TaxReserve:
+    """Design 7: every year with a disposal in the effective run, under ``scenario``.
+
+    Runs inside the caller's REPEATABLE READ snapshot (``resolve_tax_run`` raises without one) and never commits.
+    Unavailable reasons in Design 1's precedence: the environment mismatch first, then the run's own reasons, then
+    a disposal in a year outside the rate table."""
+    resolution = resolve_tax_run(conn)
+    if resolution.environment is not None and resolution.environment != etoro_env:
+        return _unavailable(scenario, "environment_mismatch")
+    if resolution.reason is not None:
+        return _unavailable(scenario, resolution.reason)
+    data = read_tax_run(conn, resolution)
+    if data is None:
+        return _unavailable(scenario, "no_effective_run")
+    try:
+        figures = reserve_figures(data.rows, scenario, current_tax_year())
+    except YearUnsupported as exc:
+        return _unavailable(scenario, "year_unsupported", reason_years=exc.years, matching_run_id=data.matching_run_id)
+    return TaxReserve(
+        status=figures.status,
+        reason=None,
+        reason_years=(),
+        matching_run_id=data.matching_run_id,
+        scenario=scenario,
+        labels=LABELS,
+        figure_class=figures.figure_class,
+        reasons=figures.reasons,
+        assumption_ids=figures.assumption_ids,
+        flags=figures.flags,
+        years=figures.years,
+        total_gbp=figures.total_gbp,
+    )
+
+
+def _amount(value: Decimal | None) -> str | None:
+    """An exact amount as a plain decimal string ("0.00000000000000", never "0E-14")."""
+    return None if value is None else format(value, "f")
+
+
+def reserve_json(reserve: TaxReserve) -> dict[str, Any]:
+    """The whole reserve as JSON-safe data: exact amounts as strings, flags with their year scopes, and the defining
+    sentence of each assumption id. Stored by the report snapshots and returned by ``GET /budget``."""
+    return {
+        "status": reserve.status,
+        "reason": reserve.reason,
+        "reason_years": list(reserve.reason_years),
+        "matching_run_id": reserve.matching_run_id,
+        "scenario": reserve.scenario,
+        "labels": list(reserve.labels),
+        "figure_class": reserve.figure_class,
+        "reasons": list(reserve.reasons),
+        "assumption_ids": list(reserve.assumption_ids),
+        "assumption_definitions": {a: ASSUMPTIONS[a] for a in reserve.assumption_ids},
+        "flags": [
+            {
+                "code": f.code,
+                "omission": f.omission,
+                "count": f.count,
+                "rows": [
+                    {"ref": r.ref, "detail": list(r.detail), "years": None if r.years is None else list(r.years)}
+                    for r in f.rows
+                ],
+            }
+            for f in reserve.flags
+        ],
+        "years": [
+            {
+                "tax_year": y.tax_year,
+                "cgt_gbp": _amount(y.cgt_gbp),
+                "income_buffer_gbp": _amount(y.income_buffer_gbp),
+                "total_gbp": _amount(y.total_gbp),
+                "complete": y.complete,
+            }
+            for y in reserve.years
+        ],
+        "total_gbp": _amount(reserve.total_gbp),
+    }
