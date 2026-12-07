@@ -135,9 +135,12 @@ def test_recording_a_regime_keeps_rule_set_versions_distinct(monkeypatch: pytest
         lambda _observations: DerivedMacroRegime(date(2026, 4, 1), MacroRegime.EXPANSION),
     )
 
-    assert macro_regime.record_current_macro_regime(
-        Connection(),  # type: ignore[arg-type]
-        snapshot_ids={key: index for index, key in enumerate(macro_regime.MACRO_REGIME_DATASET_KEYS, start=1)},
-    ) is MacroRegime.EXPANSION
+    assert (
+        macro_regime.record_current_macro_regime(
+            Connection(),  # type: ignore[arg-type]
+            snapshot_ids={key: index for index, key in enumerate(macro_regime.MACRO_REGIME_DATASET_KEYS, start=1)},
+        )
+        is MacroRegime.EXPANSION
+    )
 
     assert "ON CONFLICT (as_of_date, source_snapshot_ids, rule_set_version) DO NOTHING" in statements[-1]
