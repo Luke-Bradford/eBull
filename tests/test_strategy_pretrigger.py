@@ -118,6 +118,6 @@ def test_state_disagreeing_with_distances_refused_before_any_write() -> None:
 
 
 def test_state_vocabulary_matches_migration() -> None:
-    sql = (_APP.parent / "sql" / "533_strategy_pretrigger_state.sql").read_text()
+    sql = (_APP.parent / "sql" / "539_strategy_pretrigger_state.sql").read_text()
     in_sql = set(re.findall(r"'(near|not_near|fired|not_evaluable)'", sql))
     assert in_sql == set(PRETRIGGER_STATES)
