@@ -2727,7 +2727,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         source="strategy_scan",
         description=(
             "Daily 06:45 UTC — evaluates every strategy in "
-            "STRATEGY_MANIFEST over the validated universe. Fired signals are "
+            "STRATEGY_MANIFEST over the validated universe, on the "
+            "manifest-declared completed_daily_bar cadence (COMPLETED bars "
+            "only; no sub-day responsiveness, #2465). Fired signals are "
             "durable; routine detail is retained 90 days with durable counts. "
             "Runs one bar in ARREARS: a signal on "
             "the last bar of a series has no t+1, so it is "
@@ -7403,7 +7405,23 @@ def fred_reference_refresh() -> None:
     from app.services.reference_data import FRED_DATASET_KEYS
 
     with _tracked_job(JOB_FRED_REFERENCE_REFRESH) as tracker:
-        _record_reference_reports(tracker, _reference_data_refresh(FRED_DATASET_KEYS))
+        reports = _reference_data_refresh(FRED_DATASET_KEYS)
+        _record_reference_reports(tracker, reports)
+        from app.services.macro_regime import MACRO_REGIME_DATASET_KEYS, record_current_macro_regime
+
+        snapshot_ids = {
+            report.dataset_key: report.snapshot_id
+            for report in reports
+            if report.dataset_key in MACRO_REGIME_DATASET_KEYS and isinstance(report.snapshot_id, int)
+        }
+        try:
+            with connect_job(autocommit=True) as conn:
+                regime = record_current_macro_regime(conn, snapshot_ids=snapshot_ids)
+        except Exception as exc:  # noqa: BLE001 - derived signal must not discard accepted source snapshots.
+            logger.exception("fred_reference_refresh: macro regime derivation failed")
+            tracker.note = f"{tracker.note}; macro_regime=unavailable:{type(exc).__name__}"
+        else:
+            tracker.note = f"{tracker.note}; macro_regime={regime.value if regime is not None else 'unavailable'}"
 
 
 def ibkr_borrow_archive() -> None:

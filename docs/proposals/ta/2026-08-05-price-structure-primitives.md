@@ -513,7 +513,7 @@ double-counts overlapping windows, and it does — it overstates by 4–10×:
 Input: 1,315 range-unusable bars across 669 series, 242 return-unusable across
 51. Reproduce with `uv run --with scipy python scripts/verify_2279_price_structure.py`.
 
-**The reader.** `usable_bar_filter_sql` in `price_quarantine_store.py` gates on
+**The reader.** `usable_bar_join_sql` in `price_quarantine_store.py` gates on
 `return_usable` only and is keyed on `instrument_id`, so the research corpus
 needs its own reader. The shape is reused verbatim and **[C1] all three
 fail-closed elements are required, not just the COALESCE**:
