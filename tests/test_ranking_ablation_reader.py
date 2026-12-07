@@ -131,21 +131,44 @@ def test_branch_usage_is_the_writers_record_not_the_score_value() -> None:
     assert (rows[3].value_from_thesis, rows[3].confidence_from_thesis) == (True, True)
 
 
-def test_value_flag_means_thesis_targets_used_across_the_3624_rewording() -> None:
-    # Rows written before #3624 keep their wording: the thesis path (no marker) used the
-    # targets, the no-thesis fallback did not. Since #3624 value never uses the targets, so
-    # every row the writer now makes reads False, with or without a thesis.
+def test_value_branch_tells_pre_3624_rows_from_3624_rows() -> None:
+    # v1.5 was not bumped, so the writer's note is what dates a row: pre-#3624 rows carry the
+    # fallback marker or nothing (thesis targets used); #3624 rows always carry "fundamentals only".
     at = _at(13)
     population = reader.build_population(
         [
-            _row(at, 1, explanation="value: fundamentals fallback (no thesis)"),  # legacy, no thesis
-            _row(at, 2, explanation="value: bull case 40% above price"),  # legacy, thesis path
+            _row(at, 1, explanation="value: fundamentals fallback (no thesis)"),  # pre-#3624, no thesis
+            _row(at, 2, explanation="value: bull case 40% above price"),  # pre-#3624, thesis targets
             _row(at, 3, explanation="value: fundamentals only"),  # #3624, no thesis
             _row(at, 4, explanation="value: fundamentals only (thesis stance: avoid)"),  # #3624, thesis
         ]
     )
     rows = population.runs[at]
+    assert [rows[i].value_branch for i in (1, 2, 3, 4)] == [
+        "fallback_no_thesis",
+        "thesis_targets",
+        "fundamentals_only",
+        "fundamentals_only",
+    ]
     assert [rows[i].value_from_thesis for i in (1, 2, 3, 4)] == [False, True, False, False]
+
+
+def test_census_counts_pre_3624_and_3624_value_branches_apart() -> None:
+    from scripts import run_1822_ablation_readout as readout
+
+    at = _at(13)
+    population = reader.build_population(
+        [
+            _row(at, 1, explanation="value: fundamentals fallback (no thesis)"),
+            _row(at, 2),
+            _row(at, 3, explanation="value: fundamentals only"),
+            _row(at, 4, explanation="value: fundamentals only (thesis stance: buy)"),
+        ]
+    )
+    out = readout._reconciliation(population)
+    assert out["branch_rows_value_thesis_path"] == 1
+    assert out["branch_rows_value_fallback_no_thesis"] == 1
+    assert out["branch_rows_value_fundamentals_only_3624"] == 2
 
 
 def test_branch_markers_are_the_scoring_writers_strings() -> None:
@@ -156,11 +179,8 @@ def test_branch_markers_are_the_scoring_writers_strings() -> None:
 
 
 def test_legacy_value_marker_matches_the_pre_3624_writer_string() -> None:
-    # The writer no longer emits it, so pin it to the frozen string stored rows carry
-    # (the scoring.py value note before #3624), and to the reader's marker set.
+    # The writer no longer emits it, so pin it to the frozen string pre-#3624 rows carry.
     assert reader.VALUE_FALLBACK_MARKER in "fundamentals fallback (no thesis)"
-    assert reader.VALUE_FALLBACK_MARKER in reader.VALUE_NOT_FROM_THESIS_MARKERS
-    assert reader.VALUE_FUNDAMENTALS_ONLY_MARKER in reader.VALUE_NOT_FROM_THESIS_MARKERS
     assert reader.VALUE_FALLBACK_MARKER not in inspect.getsource(scoring)
 
 

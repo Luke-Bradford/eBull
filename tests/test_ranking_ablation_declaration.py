@@ -417,7 +417,7 @@ def _stored(iid: int, quality: float, momentum: float) -> reader.StoredRow:
     )
     assert isinstance(row, ra.ScoreRow)
     return reader.StoredRow(
-        row=row, raw_total=0.5, total_score=None, value_from_thesis=True, confidence_from_thesis=True
+        row=row, raw_total=0.5, total_score=None, value_branch="thesis_targets", confidence_from_thesis=True
     )
 
 
