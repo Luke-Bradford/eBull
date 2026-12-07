@@ -221,7 +221,8 @@ def consume_filing_stream(
                 reset_stream_cursor_after_gap(conn, WATERMARK_SOURCE, WATERMARK_KEY)
                 timepoint = None
                 continue
-            if status < 500 and status not in _RETRYABLE_STATUSES:
+            # A 416 with no timepoint is a live-edge hiccup, not a stale cursor: retry it.
+            if status < 500 and status not in _RETRYABLE_STATUSES and status != _STALE_TIMEPOINT_STATUS:
                 raise StreamFatalError(f"Companies House stream refused the request: HTTP {status}") from exc
             if delivered and time.monotonic() - connected_at >= _HEALTHY_CONNECTION_SECONDS:
                 failures = 0

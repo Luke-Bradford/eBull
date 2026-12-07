@@ -5361,9 +5361,10 @@ def daily_research_refresh() -> None:
                             end_date=None,
                         )
                         total_rows += ch_summary.filings_upserted
-                        # One id per call, so attempted is 1 unless nothing ran; require it so
-                        # a call that attempted nothing is never recorded as backfilled.
-                        if ch_summary.instruments_attempted and not ch_summary.instruments_skipped:
+                        # Terminal state: only a skipped (provider error / unresolved) call is
+                        # retried tomorrow. The finder lists ids that already have a company
+                        # number, so a call that ran with nothing to do must not hold a daily slot.
+                        if not ch_summary.instruments_skipped:
                             mark_filing_backfill_done(conn, [backfill_id])
                     if backfill_ids:
                         logger.info("CH REST history backfill: instruments=%d", len(backfill_ids))

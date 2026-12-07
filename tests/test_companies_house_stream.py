@@ -326,3 +326,21 @@ def test_backoff_restarts_after_a_sustained_healthy_connection(monkeypatch: pyte
     consume_filing_stream(_conn(), client)
 
     assert sleeps == [1.0, 2.0, 1.0]
+
+
+def test_416_at_the_live_edge_is_retried_not_fatal(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    client = MagicMock()
+    client.iter_events.side_effect = [_status_error(416), iter([])]
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+    monkeypatch.setattr(companies_house_stream.time, "sleep", sleeps.append)
+    monkeypatch.setattr(
+        companies_house_stream,
+        "reset_stream_cursor_after_gap",
+        lambda *_a: pytest.fail("no stale cursor to reset"),
+    )
+
+    consume_filing_stream(_conn(), client)
+
+    assert sleeps == [1.0]
+    assert [c.args[0] for c in client.iter_events.call_args_list] == [None, None]
