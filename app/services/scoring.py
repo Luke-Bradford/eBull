@@ -757,10 +757,9 @@ def _value_score(
     """
     notes: list[str] = []
 
-    if current_price is None or current_price <= 0:
-        notes.append("current_price missing or zero")
-
-    fallback_note = (
+    # Every return path writes this note: the ablation reader dates a row by it
+    # (ranking_ablation_reader.value_branch), since v1.5 was not bumped for #3624.
+    value_note = (
         "fundamentals only"
         if thesis_stance is None
         # "without targets", not "declined": legacy/DQ rows also carry null
@@ -769,6 +768,8 @@ def _value_score(
     )
 
     if current_price is None or current_price <= 0:
+        notes.append("current_price missing or zero")
+        notes.append(value_note)
         notes.append(NO_INPUT_NOTE)
         return 0.5, notes  # neutral-by-absence
 
@@ -783,13 +784,13 @@ def _value_score(
         components.append((fy_score, 0.35))
 
     if not components:
-        notes.append(fallback_note)
+        notes.append(value_note)
         notes.append(NO_INPUT_NOTE)
         return 0.5, notes
 
     total_weight = sum(w for _, w in components)
     score = sum(s * w / total_weight for s, w in components)
-    notes.append(fallback_note)
+    notes.append(value_note)
     return _clip(score), notes
 
 

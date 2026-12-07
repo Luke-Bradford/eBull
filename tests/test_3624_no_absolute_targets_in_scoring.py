@@ -48,3 +48,18 @@ def test_scoring_reads_no_target_column() -> None:
 
 def test_thesis_fed_families_exclude_value() -> None:
     assert "value" not in scoring.THESIS_FAMILIES
+
+
+def test_every_value_branch_writes_the_3624_marker() -> None:
+    """Every return path of ``_value_score`` carries "fundamentals only", so the ablation reader never
+    counts a #3624 row (missing price, no components, or scored) as a pre-#3624 thesis-targets row."""
+    from app.services import ranking_ablation_reader as reader
+
+    cases = [
+        scoring._value_score(None),
+        scoring._value_score(0.0, thesis_stance="avoid"),
+        scoring._value_score(100.0),
+        scoring._value_score(100.0, pe_ratio=15.0, fcf_yield=0.05, thesis_stance="buy"),
+    ]
+    for _, notes in cases:
+        assert reader.value_branch("; ".join(notes)) == "fundamentals_only", notes
