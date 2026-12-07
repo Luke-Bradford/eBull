@@ -188,9 +188,9 @@ def test_intraday_state_fails_closed() -> None:
     absent = _build(requires_intraday=True)
     assert absent.verdict == "refused" and "intraday" in (absent.refusal_reason or "")
     assert absent.intraday_state == "refused"
-    thin = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("0.5"), 390, 195))
+    thin = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", 390, 195))
     assert thin.verdict == "refused" and thin.intraday_state == "refused"
-    ok = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("1"), 390, 390))
+    ok = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", 390, 390))
     assert ok.verdict == "usable"
     assert (ok.intraday_state, ok.intraday_source_version, ok.intraday_coverage) == (
         "complete",
@@ -198,9 +198,9 @@ def test_intraday_state_fails_closed() -> None:
         Decimal(1),
     )
     with pytest.raises(ValueError):
-        IntradayCoverage("", Decimal("1"), 390, 390)
+        IntradayCoverage("", 390, 390)
     with pytest.raises(ValueError):
-        IntradayCoverage("harvest-v1", Decimal("0.9"), 390, 390)
+        IntradayCoverage("harvest-v1", 390, 391)
 
 
 def test_frozen_threshold_is_enforced() -> None:
@@ -216,27 +216,20 @@ def test_frozen_threshold_is_enforced() -> None:
         _build(regime=loose)
 
 
-def test_rounded_intraday_coverage_is_accepted() -> None:
-    cov = IntradayCoverage("harvest-v1", Decimal("0.666667"), 3, 2)
-    assert cov.observed_bars == 2
-
-
-def test_misstated_coverage_cannot_pass_the_threshold() -> None:
-    # Stated 0.953 is within rounding tolerance of the true 0.948, but the
-    # threshold is judged on the raw bar counts, so this must refuse.
-    ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("0.953"), 1000, 948))
+def test_thin_intraday_coverage_is_judged_on_bar_counts() -> None:
+    ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", 1000, 948))
     assert ctx.verdict == "refused"
     assert ctx.refusal_reason is not None and "intraday_coverage" in ctx.refusal_reason
 
 
 def test_stored_intraday_coverage_is_the_ratio_judged() -> None:
-    ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", Decimal("0.9801"), 1000, 980))
+    ctx = _build(requires_intraday=True, intraday=IntradayCoverage("harvest-v1", 1000, 980))
     assert ctx.verdict == "usable", ctx.refusal_reason
     assert ctx.intraday_coverage == Decimal(980) / Decimal(1000)
 
 
 def test_unconsumed_intraday_is_never_recorded_or_refused() -> None:
-    ctx = _build(intraday=IntradayCoverage("harvest-v1", Decimal("0.5"), 390, 195))
+    ctx = _build(intraday=IntradayCoverage("harvest-v1", 390, 195))
     assert ctx.verdict == "usable", ctx.refusal_reason
     assert (ctx.intraday_state, ctx.intraday_source_version, ctx.intraday_coverage) == ("not_consumed", None, None)
 

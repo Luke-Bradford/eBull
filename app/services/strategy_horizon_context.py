@@ -87,7 +87,6 @@ HORIZON_MEASURE_COLUMNS: Final = _measure_columns(DEFINITION.horizons)
 @dataclass(frozen=True)
 class IntradayCoverage:
     source_version: str
-    coverage: Decimal
     expected_bars: int
     observed_bars: int
 
@@ -96,8 +95,6 @@ class IntradayCoverage:
             raise ValueError("intraday source_version must be non-empty")
         if self.expected_bars <= 0 or not 0 <= self.observed_bars <= self.expected_bars:
             raise ValueError("intraday bar counts are inconsistent")
-        if abs(self.coverage - Decimal(self.observed_bars) / Decimal(self.expected_bars)) > Decimal("0.005"):
-            raise ValueError("intraday coverage must equal observed/expected bars")
 
 
 @dataclass(frozen=True)

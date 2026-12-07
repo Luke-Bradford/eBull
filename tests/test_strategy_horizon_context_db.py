@@ -113,8 +113,6 @@ def test_horizon_row_round_trip_and_constraints(
 def test_every_builder_outcome_satisfies_the_table_checks(
     ebull_test_conn: psycopg.Connection[tuple[Any, ...]],  # noqa: F811
 ) -> None:
-    from decimal import Decimal
-
     from app.services.strategy_horizon_context import IntradayCoverage
 
     conn = ebull_test_conn
@@ -156,9 +154,9 @@ def test_every_builder_outcome_satisfies_the_table_checks(
         _build(mechanism=None),
         _build(classification=None),
         _build(requires_intraday=True),
-        _build(requires_intraday=True, intraday=IntradayCoverage("h-v1", Decimal("0.5"), 390, 195)),
-        _build(requires_intraday=True, intraday=IntradayCoverage("h-v1", Decimal("1"), 390, 390)),
-        _build(intraday=IntradayCoverage("h-v1", Decimal("0.5"), 390, 195)),
+        _build(requires_intraday=True, intraday=IntradayCoverage("h-v1", 390, 195)),
+        _build(requires_intraday=True, intraday=IntradayCoverage("h-v1", 390, 390)),
+        _build(intraday=IntradayCoverage("h-v1", 390, 195)),
     ]
     for n, horizon in enumerate(scenarios):
         ctx = dataclasses.replace(base, decision_at=_DECISION_AT + timedelta(minutes=n))
