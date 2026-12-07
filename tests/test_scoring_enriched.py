@@ -59,8 +59,8 @@ class TestValueScoreEnriched:
         assert score == pytest.approx(0.5)
         assert any("fundamentals only" in n for n in notes)
 
-    def test_value_score_fallback_note_no_thesis(self) -> None:
-        """No thesis at all → note says 'no thesis' (#2005)."""
+    def test_value_score_note_no_thesis(self) -> None:
+        """No thesis at all → plain 'fundamentals only' note (#2005, #3624)."""
         _, notes = _value_score(
             current_price=100.0,
             pe_ratio=15.0,
@@ -68,7 +68,7 @@ class TestValueScoreEnriched:
         )
         assert "fundamentals only" in notes
 
-    def test_value_score_fallback_note_thesis_declined_targets(self) -> None:
+    def test_value_score_note_names_thesis_stance(self) -> None:
         """Thesis exists but declined targets (avoid, null base) → note names the
         stance instead of misreporting the thesis as absent (#2005, BKTI class)."""
         _, notes = _value_score(
