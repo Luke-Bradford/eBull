@@ -454,6 +454,7 @@ JOB_DAILY_CANDLE_REFRESH = "daily_candle_refresh"
 JOB_DAILY_CIK_REFRESH = "daily_cik_refresh"
 JOB_DAILY_RESEARCH_REFRESH = "daily_research_refresh"
 JOB_DAILY_NEWS_REFRESH = "daily_news_refresh"
+JOB_DAILY_SOCIAL_SENTIMENT_REFRESH = "daily_social_sentiment_refresh"
 # #1919 PR-B — revived from the dormant ``daily_thesis_refresh`` (never in
 # SCHEDULED_JOBS/_INVOKERS, zero job_runs rows ever recorded), renamed at
 # re-registration. Hourly, held ∪ top-ranked scope, batch-bounded.
@@ -1382,6 +1383,20 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         # catch_up_on_boot=True = the first-load run over Tier 1/2 (RSS is
         # recent-only; there is no deeper historical bulk source for news).
         catch_up_on_boot=True,
+    ),
+    ScheduledJob(
+        name=JOB_DAILY_SOCIAL_SENTIMENT_REFRESH,
+        display_name="Daily social sentiment refresh",
+        # Catch-all ``db`` lane, :47 off the 5-min grid (same reasoning as daily_news_refresh).
+        source="db",
+        description=(
+            "Fetch aggregate Reddit/Twitter mention counts and sentiment per Tier 1/2 instrument "
+            "(Finnhub) into social_sentiment, with a 7-day volume delta. Signal input only; never a trade trigger."
+        ),
+        cadence=Cadence.daily(hour=7, minute=47),
+        catch_up_on_boot=True,
+        # Scope is the Tier 1/2 coverage set, which bootstrap produces.
+        prerequisite=_bootstrap_complete,
     ),
     ScheduledJob(
         name=JOB_MONITOR_POSITIONS,
@@ -5207,8 +5222,8 @@ def daily_research_refresh() -> None:
     T3 instruments, enabling the weekly coverage review to promote them
     to T2 on deterministic signals alone.
     """
-    if not settings.companies_house_api_key:
-        logger.warning("daily_research_refresh: COMPANIES_HOUSE_API_KEY not set, skipping CH filings")
+    if not settings.companies_house_stream_api_key:
+        logger.warning("daily_research_refresh: COMPANIES_HOUSE_STREAM_API_KEY not set, skipping CH stream")
 
     with _tracked_job(JOB_DAILY_RESEARCH_REFRESH) as tracker:
         with connect_job() as conn:
@@ -5286,7 +5301,28 @@ def daily_research_refresh() -> None:
                 sec_summary.instruments_skipped,
             )
 
-        # Filings — Companies House
+        # Filings — Companies House Streaming API.  The bounded consumer resumes
+        # from its global timepoint and replaces the former full-universe REST
+        # polling loop.  A persistent worker is unnecessary while the daily
+        # delivery delay remains acceptable.
+        if settings.companies_house_stream_api_key:
+            from app.services.companies_house_stream import CompaniesHouseStreamClient, consume_filing_stream
+
+            # Fail-soft: a stream failure must not skip the REST backfill or
+            # the rest of the job.  The window is capped (MAX_CONSUME_SECONDS).
+            try:
+                with connect_job(autocommit=True) as conn:
+                    stream_summary = consume_filing_stream(
+                        conn,
+                        CompaniesHouseStreamClient(settings.companies_house_stream_api_key),
+                    )
+                total_rows += stream_summary.filings_upserted
+            except Exception:
+                # Error level: a revoked stream key (StreamFatalError) must be visible.
+                logger.error("CH filing stream failed; continuing with the rest of the job", exc_info=True)
+
+        # REST remains only for the one-time history backfill immediately after
+        # an identifier was seeded for a newly discovered UK company.
         if settings.companies_house_api_key:
             with (
                 CompaniesHouseFilingsProvider(api_key=settings.companies_house_api_key) as ch,
@@ -5294,29 +5330,44 @@ def daily_research_refresh() -> None:
             ):
                 # #509: resolve company_number for uk_equity instruments first;
                 # unmatched names are logged, never guessed.
-                from app.services.companies_house_seed import seed_company_numbers
+                from app.services.companies_house_seed import (
+                    find_instruments_needing_filing_backfill,
+                    mark_filing_backfill_done,
+                    seed_company_numbers,
+                )
 
                 try:
-                    seed_company_numbers(conn, ch)
+                    seed_summary = seed_company_numbers(conn, ch)
                 except Exception:
-                    # A seed failure must not block the filings refresh for already-seeded instruments.
-                    logger.warning("CH seed failed; continuing to filings refresh", exc_info=True)
-                ch_summary: FilingsRefreshSummary = refresh_filings(
-                    provider=ch,
-                    provider_name="companies_house",
-                    identifier_type="company_number",
-                    conn=conn,
-                    instrument_ids=instrument_ids,
-                    start_date=from_date,
-                    end_date=to_date,
-                )
-            total_rows += ch_summary.filings_upserted
-            logger.info(
-                "CH filings refresh: attempted=%d upserted=%d skipped=%d",
-                ch_summary.instruments_attempted,
-                ch_summary.filings_upserted,
-                ch_summary.instruments_skipped,
-            )
+                    logger.warning("CH seed failed; skipping REST history backfill", exc_info=True)
+                else:
+                    # Newly seeded companies plus any not yet backfilled (earlier
+                    # failure, seeded before the stream, or a stream cursor reset).
+                    backfill_ids = list(
+                        dict.fromkeys(
+                            [*seed_summary.seeded_instrument_ids, *find_instruments_needing_filing_backfill(conn)]
+                        )
+                    )
+                    # One call per instrument so the done marker follows a per-item
+                    # success: a skipped (provider error) company is retried tomorrow.
+                    for backfill_id in backfill_ids:
+                        ch_summary: FilingsRefreshSummary = refresh_filings(
+                            provider=ch,
+                            provider_name="companies_house",
+                            identifier_type="company_number",
+                            conn=conn,
+                            instrument_ids=[backfill_id],
+                            start_date=None,
+                            end_date=None,
+                        )
+                        total_rows += ch_summary.filings_upserted
+                        # Terminal state: only a skipped (provider error / unresolved) call is
+                        # retried tomorrow. The finder lists ids that already have a company
+                        # number, so a call that ran with nothing to do must not hold a daily slot.
+                        if not ch_summary.instruments_skipped:
+                            mark_filing_backfill_done(conn, [backfill_id])
+                    if backfill_ids:
+                        logger.info("CH REST history backfill: instruments=%d", len(backfill_ids))
 
         tracker.row_count = total_rows
 
@@ -5440,6 +5491,46 @@ def daily_news_refresh() -> None:
             f"near_dupes={summary.near_duplicates_skipped} "
             f"instruments_skipped={summary.instruments_skipped}"
         )
+
+
+# Finnhub's free limit is 60 requests/minute; one request per instrument, so 1.1 s spacing stays under it.
+_SOCIAL_SENTIMENT_PAUSE_S = 1.1
+_SOCIAL_SENTIMENT_LOOKBACK_DAYS = 7
+
+
+def daily_social_sentiment_refresh() -> None:
+    """
+    Fetch daily aggregate social sentiment for covered Tier 1/2 instruments (#201).
+
+    Idempotent: rows upsert on (instrument_id, as_of_date, source). Skips with a prerequisite
+    row when FINNHUB_API_KEY is unset. A key whose plan lacks the endpoint raises, so the run
+    is recorded as a failure with that reason instead of a silent empty success.
+    """
+    from app.providers.implementations.finnhub_social import FinnhubSocialProvider
+    from app.services.news import select_tier12_instruments
+    from app.services.social_sentiment import refresh_social_sentiment
+
+    if not settings.finnhub_api_key:
+        _record_prereq_skip(JOB_DAILY_SOCIAL_SENTIMENT_REFRESH, "FINNHUB_API_KEY not set")
+        return
+
+    with _tracked_job(JOB_DAILY_SOCIAL_SENTIMENT_REFRESH) as tracker:
+        provider = FinnhubSocialProvider(api_key=settings.finnhub_api_key)
+        to_date = datetime.now(UTC).date()
+        from_date = to_date - timedelta(days=_SOCIAL_SENTIMENT_LOOKBACK_DAYS)
+        # autocommit so each per-instrument ``conn.transaction()`` is a real commit, not a savepoint inside
+        # an implicit transaction, and no connection sits idle-in-transaction during the HTTP calls.
+        with connect_job(autocommit=True) as conn:
+            symbols = select_tier12_instruments(conn)
+            if not symbols:
+                logger.info("daily_social_sentiment_refresh: no covered Tier 1/2 instruments in scope")
+                tracker.row_count = 0
+                return
+            summary = refresh_social_sentiment(
+                provider, conn, symbols, from_date, to_date, pause_s=_SOCIAL_SENTIMENT_PAUSE_S
+            )
+        tracker.row_count = summary.rows_upserted
+        tracker.note = f"instruments={summary.instruments_attempted} skipped={summary.instruments_skipped}"
 
 
 # #1919 PR-B — thesis_refresh scope + batch bounds (spec §6). Volume on dev

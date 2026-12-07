@@ -128,6 +128,9 @@ class Settings(BaseSettings):
     etoro_base_url: str = "https://public-api.etoro.com"
 
     companies_house_api_key: str | None = None
+    # The Streaming API has its own credential and must never fall back to
+    # the REST key: Companies House issues them independently.
+    companies_house_stream_api_key: str | None = None
     # SEC EDGAR requires no API key (public API, 10 req/s fair-use limit)
     sec_user_agent: str = "eBull dev@example.com"
 
@@ -179,6 +182,10 @@ class Settings(BaseSettings):
     jobs_memory_ceiling_mb: int = 2048
 
     anthropic_api_key: str | None = None
+
+    # Finnhub social sentiment (#201). Optional; without it daily_social_sentiment_refresh skips.
+    # The social-sentiment endpoint may need a paid plan; a 401/403 ends the run with a clear error.
+    finnhub_api_key: str | None = None
 
     # BYO-LLM (#1919): optional bearer key for the OpenAI-compatible
     # provider (runtime_config.llm_provider='openai_compatible'). Sent as

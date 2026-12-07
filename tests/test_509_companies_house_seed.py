@@ -76,6 +76,7 @@ def test_seed_writes_matches_and_skips_unmatched() -> None:
     summary = seed_company_numbers(conn, provider)  # type: ignore[arg-type]
     assert conn.inserted == [(1, "00102498")]
     assert (summary.candidates, summary.seeded, summary.unmatched, summary.errors) == (3, 1, 1, 1)
+    assert summary.seeded_instrument_ids == ("1",)
 
 
 def test_normalise_only_strips_trailing_legal_words() -> None:
