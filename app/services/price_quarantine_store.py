@@ -449,32 +449,42 @@ def census(conn: psycopg.Connection) -> QuarantineCensus:  # type: ignore[type-a
     return out
 
 
-def usable_bar_filter_sql(alias: str = "p") -> str:
-    """SQL fragment: bars whose verdicts are CURRENT and clean, fail-closed.
+USABLE_BAR_VERDICT_ALIAS = "usable_q"
 
-    Absence of a ``price_bar_quarantine`` row means "clean" ONLY inside an
-    evaluated range, so this joins coverage and requires the current rule-set
-    version. An instrument never evaluated, or evaluated at an older rule set,
-    reads as NOT usable — the opposite default would admit precisely the
-    population the rules have not checked.
 
-    ``coalesce(..., FALSE)`` on both verdicts is load-bearing: with no matching
-    quarantine row the columns are NULL, and ``NOT (q.return_usable)`` on NULL
-    is NULL, not TRUE — a WHERE clause on NULL drops the row silently.
+def usable_bar_join_sql(alias: str = "p") -> str:
+    """SQL fragment: the JOINs half of the fail-closed usable-bar filter.
+
+    Goes after the ``price_daily`` FROM clause; pair it with
+    ``usable_bar_where_sql()``. Replaces a correlated-subquery form (#2265; the
+    EXPLAIN comparison is on that PR).
+
+    The coverage join is an INNER join and is what makes this fail-closed:
+    absence of a ``price_bar_quarantine`` row means "clean" ONLY inside an
+    evaluated range at the current rule-set version. An instrument never
+    evaluated, or evaluated at an older rule set, has no matching coverage row
+    and drops out — the opposite default would admit precisely the population
+    the rules have not checked. Do NOT turn it into a LEFT JOIN.
     """
     return f"""
-        EXISTS (
-            SELECT 1 FROM price_quarantine_coverage cov
-            WHERE cov.instrument_id = {alias}.instrument_id
-              AND cov.rule_set_version = %(quarantine_version)s
-              AND {alias}.price_date BETWEEN cov.first_bar AND cov.last_bar
-        )
-        AND COALESCE(
-            (SELECT q.return_usable FROM price_bar_quarantine q
-              WHERE q.instrument_id = {alias}.instrument_id
-                AND q.price_date = {alias}.price_date),
-            TRUE) IS TRUE
+        JOIN price_quarantine_coverage cov
+          ON cov.instrument_id = {alias}.instrument_id
+         AND cov.rule_set_version = %(quarantine_version)s
+         AND {alias}.price_date BETWEEN cov.first_bar AND cov.last_bar
+        LEFT JOIN price_bar_quarantine {USABLE_BAR_VERDICT_ALIAS}
+          ON {USABLE_BAR_VERDICT_ALIAS}.instrument_id = {alias}.instrument_id
+         AND {USABLE_BAR_VERDICT_ALIAS}.price_date = {alias}.price_date
     """
+
+
+def usable_bar_where_sql() -> str:
+    """SQL fragment: the WHERE half; requires ``usable_bar_join_sql``.
+
+    ``COALESCE(..., TRUE) IS TRUE`` is load-bearing: with no matching quarantine
+    row (clean, inside coverage) the column is NULL, and ``NOT (usable_q.return_usable)``
+    on NULL is NULL, not TRUE — a WHERE clause on NULL drops the row silently.
+    """
+    return f"COALESCE({USABLE_BAR_VERDICT_ALIAS}.return_usable, TRUE) IS TRUE"
 
 
 def usable_bar_params() -> dict[str, Any]:
@@ -486,6 +496,8 @@ __all__ = [
     "QuarantineRefreshResult",
     "census",
     "refresh_price_quarantine",
-    "usable_bar_filter_sql",
+    "USABLE_BAR_VERDICT_ALIAS",
+    "usable_bar_join_sql",
     "usable_bar_params",
+    "usable_bar_where_sql",
 ]
