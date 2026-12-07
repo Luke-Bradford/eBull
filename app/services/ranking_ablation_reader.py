@@ -60,10 +60,14 @@ LANE_CURRENCY: Final = "USD"
 WITNESS_JOB: Final = "morning_candidate_review"
 WITNESS_STATUS: Final = "success"
 #: The branch markers ``scoring.compute_score`` writes into ``explanation`` (``_value_score``'s
-#: fallback note, and the confidence default). Both predate v1.5; a test pins them to the writer.
+#: note, and the confidence default); a test pins them to the writer. A value marker means the
+#: value score did NOT use the thesis's absolute targets. Before #3624 the writer wrote
+#: "fundamentals fallback (no thesis)" only when it had no thesis; since #3624 value never uses
+#: the targets and every row carries "fundamentals only". Stored rows keep their wording, so
+#: the reader matches both, and the flag means the same thing on either side of the change.
 VALUE_FALLBACK_MARKER: Final = "fundamentals fallback"
-#: #3624 reworded the writer's note; stored rows keep the old wording, so the reader matches both.
 VALUE_FUNDAMENTALS_ONLY_MARKER: Final = "fundamentals only"
+VALUE_NOT_FROM_THESIS_MARKERS: Final = (VALUE_FALLBACK_MARKER, VALUE_FUNDAMENTALS_ONLY_MARKER)
 CONFIDENCE_NO_THESIS_MARKER: Final = "confidence: no thesis"
 
 WitnessRefusal = Literal["no_witness", "ambiguous_witness"]
@@ -94,7 +98,8 @@ class StoredRow:
     row: ScoreRow
     raw_total: float
     total_score: float | None
-    #: The branch the writer recorded: value on its thesis path, confidence from a thesis.
+    #: The branch the writer recorded: value from the thesis's absolute targets (never, since
+    #: #3624), confidence from a thesis.
     value_from_thesis: bool
     confidence_from_thesis: bool
 
@@ -183,7 +188,7 @@ def build_population(rows: Iterable[Sequence[Any]]) -> Population:
             row=parsed,
             raw_total=float(raw_total),
             total_score=_as_float(total_score),
-            value_from_thesis=VALUE_FALLBACK_MARKER not in text and VALUE_FUNDAMENTALS_ONLY_MARKER not in text,
+            value_from_thesis=not any(marker in text for marker in VALUE_NOT_FROM_THESIS_MARKERS),
             confidence_from_thesis=CONFIDENCE_NO_THESIS_MARKER not in text,
         )
     return Population(
@@ -513,6 +518,7 @@ __all__ = [
     "LANE_CURRENCY",
     "VALUE_FALLBACK_MARKER",
     "VALUE_FUNDAMENTALS_ONLY_MARKER",
+    "VALUE_NOT_FROM_THESIS_MARKERS",
     "WITNESS_JOB",
     "WITNESS_STATUS",
     "JobWindow",

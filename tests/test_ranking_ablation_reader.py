@@ -131,10 +131,37 @@ def test_branch_usage_is_the_writers_record_not_the_score_value() -> None:
     assert (rows[3].value_from_thesis, rows[3].confidence_from_thesis) == (True, True)
 
 
+def test_value_flag_means_thesis_targets_used_across_the_3624_rewording() -> None:
+    # Rows written before #3624 keep their wording: the thesis path (no marker) used the
+    # targets, the no-thesis fallback did not. Since #3624 value never uses the targets, so
+    # every row the writer now makes reads False, with or without a thesis.
+    at = _at(13)
+    population = reader.build_population(
+        [
+            _row(at, 1, explanation="value: fundamentals fallback (no thesis)"),  # legacy, no thesis
+            _row(at, 2, explanation="value: bull case 40% above price"),  # legacy, thesis path
+            _row(at, 3, explanation="value: fundamentals only"),  # #3624, no thesis
+            _row(at, 4, explanation="value: fundamentals only (thesis stance: avoid)"),  # #3624, thesis
+        ]
+    )
+    rows = population.runs[at]
+    assert [rows[i].value_from_thesis for i in (1, 2, 3, 4)] == [False, True, False, False]
+
+
 def test_branch_markers_are_the_scoring_writers_strings() -> None:
     source = inspect.getsource(scoring)
     assert f'"{reader.VALUE_FUNDAMENTALS_ONLY_MARKER}"' in source
+    assert f'"{reader.VALUE_FUNDAMENTALS_ONLY_MARKER} (thesis stance: ' in source
     assert f'"{reader.CONFIDENCE_NO_THESIS_MARKER}; defaulting to 0.5"' in source
+
+
+def test_legacy_value_marker_matches_the_pre_3624_writer_string() -> None:
+    # The writer no longer emits it, so pin it to the frozen string stored rows carry
+    # (the scoring.py value note before #3624), and to the reader's marker set.
+    assert reader.VALUE_FALLBACK_MARKER in "fundamentals fallback (no thesis)"
+    assert reader.VALUE_FALLBACK_MARKER in reader.VALUE_NOT_FROM_THESIS_MARKERS
+    assert reader.VALUE_FUNDAMENTALS_ONLY_MARKER in reader.VALUE_NOT_FROM_THESIS_MARKERS
+    assert reader.VALUE_FALLBACK_MARKER not in inspect.getsource(scoring)
 
 
 # --- Witness --------------------------------------------------------------
