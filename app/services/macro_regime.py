@@ -27,16 +27,18 @@ RULE_SET_VERSION: Final = "oecd-business-cycle-clock-v1"
 TREND_LEVEL: Final = Decimal("0")
 THREE_MONTH_DIRECTION_NEUTRAL: Final = Decimal("0")
 GROWTH_COMPOSITE_COMPONENTS: Final = Decimal("3")
-_REQUIRED_DATASETS: Final = {
+MACRO_REGIME_REQUIRED_DATASETS: Final = {
     "fred_dgs3mo": "DGS3MO",
     "fred_dgs10": "DGS10",
     "fred_pmi": "NAPM",
     "fred_initial_claims": "ICSA",
+}
+_OPTIONAL_CONTEXT_DATASETS: Final = {
     "fred_cpi": "CPIAUCSL",
     "fred_breakeven_inflation": "T10YIE",
     "fred_vix": "VIXCLS",
 }
-MACRO_REGIME_DATASET_KEYS: Final = tuple(_REQUIRED_DATASETS)
+MACRO_REGIME_DATASET_KEYS: Final = tuple(MACRO_REGIME_REQUIRED_DATASETS | _OPTIONAL_CONTEXT_DATASETS)
 
 
 @dataclass(frozen=True)
@@ -133,10 +135,10 @@ def derive_macro_regime(
     selected cutoff; the direction then compares that standardized level with
     the level three calendar months earlier.
     """
-    if set(observations) != set(_REQUIRED_DATASETS):
+    if not set(MACRO_REGIME_REQUIRED_DATASETS).issubset(observations):
         return None
     values = {key: tuple(sorted(series)) for key, series in observations.items()}
-    if any(not values[key] for key in _REQUIRED_DATASETS):
+    if any(not values[key] for key in MACRO_REGIME_REQUIRED_DATASETS):
         return None
     as_of = min(series[-1][0] for series in values.values())
     pmi_history = tuple((when, value) for when, value in values["fred_pmi"] if when <= as_of)
@@ -184,8 +186,8 @@ def record_current_macro_regime(
     conn: psycopg.Connection[object], *, snapshot_ids: Mapping[str, int]
 ) -> MacroRegime | None:
     """Classify and persist one auditable daily regime, refusing incomplete input."""
-    snapshot_ids = {key: value for key, value in snapshot_ids.items() if key in _REQUIRED_DATASETS}
-    if set(snapshot_ids) != set(_REQUIRED_DATASETS):
+    snapshot_ids = {key: value for key, value in snapshot_ids.items() if key in MACRO_REGIME_REQUIRED_DATASETS}
+    if set(snapshot_ids) != set(MACRO_REGIME_REQUIRED_DATASETS):
         return None
     with conn.cursor(row_factory=dict_row) as cursor:
         cursor.execute(
@@ -193,13 +195,15 @@ def record_current_macro_regime(
                JOIN reference_data_snapshots s ON s.snapshot_id = o.snapshot_id
                WHERE o.snapshot_id = ANY(%(snapshot_ids)s) AND s.dataset_key = ANY(%(datasets)s)
                ORDER BY s.dataset_key, o.observation_date""",
-            {"snapshot_ids": list(snapshot_ids.values()), "datasets": list(_REQUIRED_DATASETS)},
+            {"snapshot_ids": list(snapshot_ids.values()), "datasets": list(MACRO_REGIME_REQUIRED_DATASETS)},
         )
         rows = cursor.fetchall()
-    values: dict[str, list[tuple[date, Decimal]]] = {key: [] for key in _REQUIRED_DATASETS}
+    values: dict[str, list[tuple[date, Decimal]]] = {key: [] for key in MACRO_REGIME_REQUIRED_DATASETS}
     for row in rows:
-        values[str(row["dataset_key"])].append((row["observation_date"], Decimal(row["value"])))
-    if any(not values[key] for key in _REQUIRED_DATASETS):
+        dataset_key = str(row["dataset_key"])
+        if dataset_key in values:
+            values[dataset_key].append((row["observation_date"], Decimal(row["value"])))
+    if any(not values[key] for key in MACRO_REGIME_REQUIRED_DATASETS):
         return None
     derived = derive_macro_regime(values)
     if derived is None:
@@ -239,6 +243,7 @@ __all__ = [
     "DerivedMacroRegime",
     "GROWTH_COMPOSITE_COMPONENTS",
     "MACRO_REGIME_DATASET_KEYS",
+    "MACRO_REGIME_REQUIRED_DATASETS",
     "RULE_SET_VERSION",
     "THREE_MONTH_DIRECTION_NEUTRAL",
     "TREND_LEVEL",

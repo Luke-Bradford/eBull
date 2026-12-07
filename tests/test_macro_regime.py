@@ -83,6 +83,25 @@ def test_derive_macro_regime_refuses_incomplete_yield_curve_evidence() -> None:
     assert derive_macro_regime(values) is None
 
 
+def test_derive_macro_regime_does_not_require_optional_inflation_or_volatility_context() -> None:
+    dates = tuple(date(2026, month, 1) for month in range(1, 5))
+
+    def series(*values: str) -> tuple[tuple[date, Decimal], ...]:
+        return tuple(zip(dates, map(Decimal, values), strict=True))
+
+    derived = derive_macro_regime(
+        {
+            "fred_dgs3mo": series("0", "0", "0", "0"),
+            "fred_dgs10": series("1", "2", "3", "4"),
+            "fred_pmi": series("1", "2", "3", "4"),
+            "fred_initial_claims": series("4", "3", "2", "1"),
+        }
+    )
+
+    assert derived is not None
+    assert derived.regime is MacroRegime.EXPANSION
+
+
 def test_derive_macro_regime_uses_a_single_historical_baseline_for_direction() -> None:
     dates = tuple(date(2026, month, 1) for month in range(1, 5))
 

@@ -49,12 +49,18 @@ values and closed unit vocabulary. No zero-fill and no tombstone mutation.
 
 ## 9. Current table refresh
 
-None; latest accepted parser-compatible snapshot is the read view.
+`fred_reference_refresh` classifies and records the macro regime when the
+latest accepted snapshots for DGS3MO, DGS10, NAPM and ICSA are complete.
+CPI, breakeven inflation and VIX remain stored reference context; their
+temporary absence does not suppress the growth-cycle classification.
 
 ## 10. Operator-visible endpoint
 
-No public route. Use
-`python -m scripts.refresh_2912_reference_data --source fred --verify`.
+`GET /macro-regime` returns the current regime, its as-of date, rule-set
+version and immutable source snapshot identities, or `{"available": false}`
+when the required evidence is incomplete. It requires a session or service
+token. Use `python -m scripts.refresh_2912_reference_data --source fred
+--verify` to refresh and verify source data.
 
 ## 11. Verification queries
 
@@ -71,7 +77,8 @@ Spot-check last non-missing values against the official FRED series pages.
 ## 12. Smoke test
 
 `tests/test_reference_data.py` covers blank values, binary enforcement,
-headers and immutable lifecycle. Source-doc smoke enforces this file.
+headers and immutable lifecycle; `tests/test_macro_regime.py` covers the
+classifier's required-input boundary. Source-doc smoke enforces this file.
 
 ## 13. Known gotchas
 
