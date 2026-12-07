@@ -102,6 +102,21 @@ def test_oversize_row_refused_before_any_write() -> None:
         upsert_pretrigger_state(_NoConn(), [row], evaluated_at=datetime.now(UTC), manifest=manifest)  # type: ignore[arg-type]
 
 
+def test_state_disagreeing_with_distances_refused_before_any_write() -> None:
+    manifest = {S1: replace(STRATEGY_MANIFEST[S1], purpose="capital_candidate", retired_reason=None)}
+    far = (_d("trend", 5.0),)  # distance 5 vs band 1: classifies as not_near
+    row = PreTriggerRow(S1, "v", 1, "completed_daily_bar", "near", date(2026, 1, 2), far)
+
+    class _NoConn:
+        def __getattr__(self, name: str) -> object:
+            raise AssertionError(f"unexpected DB access: {name}")
+
+    from datetime import UTC, datetime
+
+    with pytest.raises(PreTriggerRefused, match="disagrees"):
+        upsert_pretrigger_state(_NoConn(), [row], evaluated_at=datetime.now(UTC), manifest=manifest)  # type: ignore[arg-type]
+
+
 def test_state_vocabulary_matches_migration() -> None:
     sql = (_APP.parent / "sql" / "533_strategy_pretrigger_state.sql").read_text()
     in_sql = set(re.findall(r"'(near|not_near|fired|not_evaluable)'", sql))

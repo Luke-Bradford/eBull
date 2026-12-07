@@ -35,7 +35,7 @@ def _dist(distance: float) -> tuple[pt.ConjunctDistance, ...]:
 
 
 def _row(instrument_id: int, bar: date, state: pt.PreTriggerState = "near", version: str = "v1") -> pt.PreTriggerRow:
-    return pt.PreTriggerRow(S1, version, instrument_id, CAD, state, bar, _dist(0.5))
+    return pt.PreTriggerRow(S1, version, instrument_id, CAD, state, bar, _dist(5.0 if state == "not_near" else 0.5))
 
 
 def _count(conn: psycopg.Connection[tuple]) -> int:

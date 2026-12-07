@@ -179,6 +179,7 @@ ON CONFLICT (strategy_version, instrument_id, cadence) DO UPDATE SET
     definition_version = EXCLUDED.definition_version,
     distances          = EXCLUDED.distances
 WHERE strategy_pretrigger_state.evaluated_for <= EXCLUDED.evaluated_for
+RETURNING (xmax = 0) AS inserted
 """
 
 
@@ -200,6 +201,12 @@ def upsert_pretrigger_state(
         assert_pretrigger_eligible(row.strategy_id, row.cadence, manifest)
         if row.state not in PRETRIGGER_STATES:
             raise PreTriggerRefused(f"unknown pre-trigger state {row.state!r}")
+        # near / not_near are derived from the distances; a caller cannot label them otherwise.
+        # fired and not_evaluable come from the signal scan, not from the distances.
+        if row.state in ("near", "not_near") and row.state != classify_pretrigger(row.distances, fired=False):
+            raise PreTriggerRefused(
+                f"{row.strategy_id}/{row.instrument_id}: state {row.state!r} disagrees with its distances"
+            )
         size = distances_bytes(row.distances)
         if size > PRETRIGGER_MAX_ROW_BYTES:
             raise PreTriggerRefused(
@@ -207,6 +214,7 @@ def upsert_pretrigger_state(
                 f"over the {PRETRIGGER_MAX_ROW_BYTES} budget"
             )
     written = 0
+    inserted = 0
     with conn.transaction():
         for row in rows:
             cur = conn.execute(
@@ -224,11 +232,21 @@ def upsert_pretrigger_state(
                 },
             )
             written += cur.rowcount
-        total = conn.execute("SELECT count(*) FROM strategy_pretrigger_state").fetchone()
-        if total is not None and int(total[0]) > PRETRIGGER_MAX_ROWS:
-            raise PreTriggerRefused(
-                f"pre-trigger table would hold {total[0]} rows, over the {PRETRIGGER_MAX_ROWS} budget"
-            )
+            returned = cur.fetchone()
+            if returned is not None and returned[0]:
+                inserted += 1
+        # Refreshing existing keys cannot grow the table: only count when a new key was added.
+        # The budget is per strategy, so another strategy's rows never reject this batch.
+        if inserted:
+            for strategy_id, n in conn.execute(
+                "SELECT strategy_id, count(*) FROM strategy_pretrigger_state "
+                "WHERE strategy_id = ANY(%s) GROUP BY strategy_id",
+                ([r.strategy_id for r in rows],),
+            ).fetchall():
+                if int(n) > PRETRIGGER_MAX_ROWS:
+                    raise PreTriggerRefused(
+                        f"{strategy_id} would hold {n} pre-trigger rows, over the {PRETRIGGER_MAX_ROWS} budget"
+                    )
     return written
 
 
