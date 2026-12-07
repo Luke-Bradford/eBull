@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS strategy_pretrigger_state (
     -- The COMPLETED bar this state was computed for (never a forming bar).
     evaluated_for      DATE        NOT NULL,
     evaluated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    definition_version TEXT        NOT NULL,
+    definition_version  TEXT        NOT NULL,
     -- Per-conjunct distances, each in the conjunct's own unit. No composite score.
     distances          JSONB       NOT NULL DEFAULT '[]'::jsonb,
     PRIMARY KEY (strategy_version, instrument_id, cadence),
