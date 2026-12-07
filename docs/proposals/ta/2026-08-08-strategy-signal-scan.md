@@ -196,7 +196,7 @@ whatever bars they are handed."* The pieces exist and the gap is small:
 | masking rule | `_apply_arm` | corpus-agnostic already; names `series_id` only in its return type |
 | loader | `load_masked_series` | **missing** |
 
-⚠ `price_quarantine_store.usable_bar_filter_sql` is **not** the missing piece and
+⚠ `price_quarantine_store.usable_bar_join_sql` is **not** the missing piece and
 must not be pressed into service. It is a row **filter**; the strategies need a
 per-field **mask**. `load_masked_series` says why: *"Masking the whole bar on
 either verdict would discard good data and shift every N-bar window."* A filter
