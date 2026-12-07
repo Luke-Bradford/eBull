@@ -31,7 +31,7 @@ def main() -> None:
             conn.execute("SET statement_timeout = '240s'")
             # Transactional DDL: applies the table if the dev DB has not migrated yet; rolled back below.
             migration: Any = (
-                Path(__file__).parent.parent / "sql" / "532_strategy_decision_horizon_context.sql"
+                Path(__file__).parent.parent / "sql" / "540_strategy_decision_horizon_context.sql"
             ).read_text()
             conn.execute(migration)
             lsn0 = conn.execute("SELECT pg_current_wal_insert_lsn()").fetchone()

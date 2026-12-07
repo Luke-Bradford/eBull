@@ -260,7 +260,7 @@ promoted candidates.
 2. Complete #2507's point-in-time mechanism state and finish #2523's production
    path. Broad snapshot breadth, prospective provider-industry identity and
    pure completed-session multi-horizon/dispersion/common-movement mathematics
-   are now implemented, and `strategy_decision_horizon_contexts` (migration 532,
+   are now implemented, and `strategy_decision_horizon_contexts` (migration 540,
    `app/services/strategy_horizon_context.py`) persists the compact, versioned,
    fail-closed aggregate per fired/refused decision with the mechanism state and
    exact intraday coverage state. Candidate-owned panel loading remains: the
