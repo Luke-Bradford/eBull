@@ -11,7 +11,7 @@ is a foreign key to ``instruments``, so **a daily scan cannot run on the researc
 corpus**. It reads ``price_daily``, and until this module there was no masked
 reader for it.
 
-⚠⚠ ``price_quarantine_store.usable_bar_filter_sql`` IS NOT THIS AND MUST NOT BE
+⚠⚠ ``price_quarantine_store.usable_bar_join_sql`` IS NOT THIS AND MUST NOT BE
 PRESSED INTO SERVICE. It is a row **filter**; the strategies need a per-field
 **mask**. ``research_price_structure_store.load_masked_series`` says why:
 *"Masking the whole bar on either verdict would discard good data and shift
