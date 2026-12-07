@@ -292,7 +292,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/services/ranking_ablation_reader.py",
-        420,
+        442,
         "_REGIME_BENCHMARK_SQL (#1822 regime labels)",
         "WINDOWED",
         ("benchmark_propagation",),

@@ -48,7 +48,6 @@ from app.services.scoring import (
     compute_rankings,
     compute_score,
 )
-from app.services.thesis_subject_identity import QUARANTINE_REASON
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -131,46 +130,28 @@ class TestQualityScore:
 
 
 class TestValueScore:
-    def test_50pct_upside_no_downside_risk(self) -> None:
-        # base_value is 50% above current_price → upside_score=1.0
-        # bear_value is 50% below current_price → downside_penalty=1.0
-        score, notes = _value_score(
-            base_value=150.0,
-            bear_value=50.0,
-            current_price=100.0,
-        )
-        upside_score = 1.0
-        downside_penalty = 1.0
-        expected = _clip(0.75 * upside_score + 0.25 * (1.0 - downside_penalty))
-        assert score == _approx(expected)
-        assert notes == []
+    def test_pe_and_fcf_yield_blend(self) -> None:
+        score, notes = _value_score(100.0, pe_ratio=10.0, fcf_yield=0.08)
+        assert score == _approx(1.0)
+        assert NO_INPUT_NOTE not in notes
 
-    def test_no_upside(self) -> None:
-        # base_value == current_price → upside=0, penalty moderate
-        score, _ = _value_score(base_value=100.0, bear_value=90.0, current_price=100.0)
-        assert score < 0.5
+    def test_expensive_stock_scores_low(self) -> None:
+        score, _ = _value_score(100.0, pe_ratio=50.0, fcf_yield=0.0)
+        assert score == _approx(0.0)
 
-    def test_missing_base_value_returns_neutral(self) -> None:
-        score, notes = _value_score(base_value=None, bear_value=80.0, current_price=100.0)
+    def test_no_fundamentals_returns_neutral(self) -> None:
+        score, notes = _value_score(100.0)
         assert score == _approx(0.5)
-        assert any("base_value" in n for n in notes)
+        assert NO_INPUT_NOTE in notes
 
     def test_missing_current_price_returns_neutral(self) -> None:
-        score, notes = _value_score(base_value=150.0, bear_value=80.0, current_price=None)
+        score, notes = _value_score(None, pe_ratio=10.0)
         assert score == _approx(0.5)
         assert any("current_price" in n for n in notes)
 
     def test_zero_current_price_returns_neutral(self) -> None:
-        score, notes = _value_score(base_value=150.0, bear_value=80.0, current_price=0.0)
+        score, _ = _value_score(0.0, pe_ratio=10.0)
         assert score == _approx(0.5)
-
-    def test_missing_bear_value_uses_moderate_penalty(self) -> None:
-        # With bear_value missing, downside_penalty defaults to 0.5
-        score, notes = _value_score(base_value=150.0, bear_value=None, current_price=100.0)
-        upside = _clip(0.50 / 0.50)
-        expected = _clip(0.75 * upside + 0.25 * 0.5)
-        assert score == _approx(expected)
-        assert any("bear_value" in n for n in notes)
 
 
 # ---------------------------------------------------------------------------
@@ -1127,24 +1108,23 @@ class TestComputeScore:
             avg_red_flag=0.0,
         )
 
-    def test_quarantined_thesis_is_named_in_the_value_explanation(self) -> None:
-        """#2436 — without this the explanation reads "value: base_value
-        missing", which is true of the arithmetic and false about the world: a
-        base_value exists and we refused it. The fundamentals fallback that
-        produced the score is a legitimate independent computation, but the
-        operator must be able to see which path ran and why."""
+    def test_quarantined_thesis_does_not_reach_the_value_explanation(self) -> None:
+        """#3624 — value reads no thesis field, so a rejected thesis is not a
+        value-family fact and the value explanation does not mention it."""
         result = compute_score(1, self._quarantine_conn(False), "v1-balanced")
-        assert f"thesis {QUARANTINE_REASON}" in result.explanation
+        assert "value: fundamentals only" in result.explanation
+        assert "quarantine" not in result.explanation.lower()
 
     def test_unchecked_thesis_is_refused_like_a_failed_one(self) -> None:
-        """NULL verdict = nobody decided, which is not evidence of
-        correctness. Fail closed, same as a False verdict."""
-        result = compute_score(1, self._quarantine_conn(None), "v1-balanced")
-        assert f"thesis {QUARANTINE_REASON}" in result.explanation
-
-    def test_usable_thesis_is_not_flagged_as_quarantined(self) -> None:
-        result = compute_score(1, self._quarantine_conn(True), "v1-balanced")
-        assert QUARANTINE_REASON not in result.explanation
+        """NULL verdict = nobody decided, which is not evidence of correctness.
+        Fail closed, same as a False verdict: the thesis' confidence is dropped
+        (the confidence family falls back to its no-thesis default)."""
+        for verdict in (None, False):
+            result = compute_score(1, self._quarantine_conn(verdict), "v1-balanced")
+            assert "confidence: no thesis" in result.explanation
+            assert result.thesis_used is None
+        usable = compute_score(1, self._quarantine_conn(True), "v1-balanced")
+        assert "confidence: no thesis" not in usable.explanation
 
     def test_thesis_without_targets_notes_stance_not_absence(self) -> None:
         # #2005: an avoid thesis with null targets must not be reported
@@ -1158,7 +1138,7 @@ class TestComputeScore:
             avg_red_flag=0.0,
         )
         result = compute_score(1, conn, "v1-balanced")
-        assert "thesis without targets, stance: avoid" in result.explanation
+        assert "thesis stance: avoid" in result.explanation
         assert "(no thesis)" not in result.explanation
 
     def test_unknown_model_version_raises(self) -> None:
