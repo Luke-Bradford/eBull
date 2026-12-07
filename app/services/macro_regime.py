@@ -137,10 +137,10 @@ def derive_macro_regime(
     """
     if not set(MACRO_REGIME_REQUIRED_DATASETS).issubset(observations):
         return None
-    values = {key: tuple(sorted(series)) for key, series in observations.items()}
+    values = {key: tuple(sorted(observations[key])) for key in MACRO_REGIME_REQUIRED_DATASETS}
     if any(not values[key] for key in MACRO_REGIME_REQUIRED_DATASETS):
         return None
-    as_of = min(series[-1][0] for series in values.values())
+    as_of = min(values[key][-1][0] for key in MACRO_REGIME_REQUIRED_DATASETS)
     pmi_history = tuple((when, value) for when, value in values["fred_pmi"] if when <= as_of)
     claims_history = tuple((when, value) for when, value in values["fred_initial_claims"] if when <= as_of)
     slopes = tuple(
