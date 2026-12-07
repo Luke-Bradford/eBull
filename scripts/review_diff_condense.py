@@ -5,7 +5,8 @@ API refused it with a raw HTTP 400. This replaces the hunk of a large generated 
 count and sha256, so the review runs on the code. If the diff is still too large, it fails with a message that says to
 split the PR rather than a 400.
 
-Usage: ``python3 scripts/review_diff_condense.py pr.diff`` rewrites the file in place. Standard library only: the
+Usage: ``python3 scripts/review_diff_condense.py pr.diff incremental.diff`` rewrites each file in place; the
+size limit applies to all of them together, since the prompt carries both. Standard library only: the
 review job runs it without installing dependencies.
 """
 
@@ -54,29 +55,39 @@ def _summarise(block: str, max_data_lines: int) -> str:
 
 
 def condense_diff(diff: str, max_data_lines: int = MAX_DATA_LINES, max_chars: int = MAX_CHARS) -> str:
-    out = "".join(_summarise(b, max_data_lines) for b in _blocks(diff))
-    if len(out) > max_chars:
+    return condense_diffs([diff], max_data_lines, max_chars)[0]
+
+
+def condense_diffs(diffs: list[str], max_data_lines: int = MAX_DATA_LINES, max_chars: int = MAX_CHARS) -> list[str]:
+    """Condense each diff; their combined size must fit, since the prompt carries all of them."""
+    out = ["".join(_summarise(b, max_data_lines) for b in _blocks(d)) for d in diffs]
+    total = sum(len(d) for d in out)
+    if total > max_chars:
         raise DiffTooLarge(
-            f"diff is {len(out)} chars after summarising data files (limit {max_chars}): split the PR into smaller "
+            f"diff is {total} chars after summarising data files (limit {max_chars}): split the PR into smaller "
             "PRs, e.g. code first and a doc-only PR for the outputs"
         )
     return out
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("usage: review_diff_condense.py <diff file>", file=sys.stderr)
+    paths = argv[1:]
+    if not paths:
+        print("usage: review_diff_condense.py <diff file> [<diff file> ...]", file=sys.stderr)
         return 2
-    with open(argv[1], encoding="utf-8", errors="replace") as f:
-        diff = f.read()
+    diffs = []
+    for path in paths:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            diffs.append(f.read())
     try:
-        out = condense_diff(diff)
+        out = condense_diffs(diffs)
     except DiffTooLarge as exc:
         print(f"::error::{exc}")
         return 1
-    with open(argv[1], "w", encoding="utf-8") as f:
-        f.write(out)
-    print(f"Diff condensed: {len(diff)} -> {len(out)} chars")
+    for path, before, after in zip(paths, diffs, out, strict=True):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(after)
+        print(f"{path} condensed: {len(before)} -> {len(after)} chars")
     return 0
 
 

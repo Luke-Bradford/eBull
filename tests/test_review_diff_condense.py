@@ -60,3 +60,32 @@ def test_workflow_runs_the_condenser_before_building_the_prompt() -> None:
     idx = next(i for i, r in enumerate(runs) if "review_diff_condense.py" in r)
     build = next(i for i, r in enumerate(runs) if "build_prompt.py" in r)
     assert idx < build
+
+
+def test_main_condenses_every_file_and_limits_their_combined_size(tmp_path: Path) -> None:
+    rows = [f'  "k{i}": {i},' for i in range(3000)]
+    full = tmp_path / "pr.diff"
+    incremental = tmp_path / "incremental.diff"
+    full.write_text(_block("docs/research/out.json", rows) + _block("app/x.py", ["y = 1"]))
+    incremental.write_text(_block("docs/research/out.json", rows))
+    assert rdc.main(["review_diff_condense.py", str(full), str(incremental)]) == 0
+    for path in (full, incremental):
+        text = path.read_text()
+        assert "generated data file omitted from review: docs/research/out.json, 3000 lines added" in text
+        assert '"k2999"' not in text
+
+
+def test_combined_size_over_the_limit_raises_split_the_pr() -> None:
+    half = _block("app/big.py", ["x = 1" * 20] * 10)
+    with pytest.raises(rdc.DiffTooLarge, match="split the PR"):
+        rdc.condense_diffs([half, half], max_data_lines=10, max_chars=len(half) + 10)
+
+
+def test_workflow_condenses_the_incremental_diff_too() -> None:
+    wf = yaml.safe_load(WORKFLOW_PATH.read_text())
+    steps = wf["jobs"]["review"]["steps"]
+    runs = [s.get("run", "") for s in steps]
+    condense = next(i for i, r in enumerate(runs) if "review_diff_condense.py" in r)
+    incremental = next(i for i, r in enumerate(runs) if "> incremental.diff" in r)
+    assert "incremental.diff" in runs[condense]
+    assert incremental < condense
