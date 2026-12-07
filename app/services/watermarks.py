@@ -57,6 +57,11 @@ Current namespaces:
 * ``sec.tickers`` / ``global``                       — company_tickers.json
   watermark stores HTTP ``Last-Modified``; ``response_hash`` carries
   sha256 of body for secondary dedup on FMP-style providers.
+* ``companies_house.filing-history-stream`` / ``global`` — opaque Companies
+  House Streaming API ``timepoint``; written in the same transaction as each
+  filing event. ``companies_house.filing-backfill`` / ``<instrument_id>`` —
+  terminal marker that REST history backfill ran for that instrument; the
+  stream clears them all after a 416 cursor reset to close the gap.
 * ``sec.master-index`` / ``<YYYY-MM-DD>``            — daily master.idx.
 * ``sec.submissions`` / ``<cik>``                    — stores TOP ACCESSION
   observed (NOT Last-Modified). Read by the master-index planner at
@@ -88,6 +93,11 @@ Current namespaces:
       page walker at ``app/services/sec_submissions_files_walk.py``.
       Key = ``<cik>:<page_name>``.
 * ``sec.13f.filer-directory`` / ``<quarter>``        — discovery sweep.
+* ``companies_house.filing-history-stream`` / ``global`` — Streaming API
+  filing-history cursor. ``watermark`` is the opaque stream ``timepoint``;
+  the bounded scheduled consumer in ``app.services.companies_house_stream``
+  commits it with each filing-event write. Never share the REST credential
+  with this contract: the Streaming API uses its own key.
 """
 
 from __future__ import annotations
@@ -212,3 +222,20 @@ def list_keys(
         (source,),
     ).fetchall()
     return [r[0] for r in rows]
+
+
+def delete_watermark(
+    conn: psycopg.Connection,  # type: ignore[type-arg]
+    source: str,
+    key: str | None = None,
+) -> None:
+    """Delete the watermark row for (source, key), or every row of ``source``
+    when ``key`` is None.
+
+    Callers MUST invoke this inside their own transaction when the delete has
+    to land atomically with other writes.
+    """
+    if key is None:
+        conn.execute("DELETE FROM external_data_watermarks WHERE source = %s", (source,))
+    else:
+        conn.execute("DELETE FROM external_data_watermarks WHERE source = %s AND key = %s", (source, key))

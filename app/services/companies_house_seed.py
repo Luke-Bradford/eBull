@@ -26,6 +26,7 @@ from typing import Protocol
 import psycopg
 
 from app.providers.implementations.companies_house import CompanySearchHit
+from app.services.watermarks import delete_watermark, set_watermark
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ class CompanySearcher(Protocol):
 class SeedSummary:
     candidates: int
     seeded: int
+    seeded_instrument_ids: tuple[str, ...]
     unmatched: int
     conflicts: int
     errors: int
@@ -101,6 +103,7 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
     ).fetchall()
 
     seeded = unmatched = conflicts = errors = 0
+    seeded_instrument_ids: list[str] = []
     for instrument_id, symbol, company_name in rows:
         try:
             number = pick_company_match(company_name, provider.search_companies(company_name))
@@ -129,6 +132,7 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
             continue
         if cur.rowcount:
             seeded += 1
+            seeded_instrument_ids.append(str(instrument_id))
         else:
             # Nothing written: the number belongs to another instrument (e.g. dual lines) or this
             # instrument already has a non-primary row. Either way, not guessed over.
@@ -143,4 +147,68 @@ def seed_company_numbers(conn: psycopg.Connection, provider: CompanySearcher) ->
         conflicts,
         errors,
     )
-    return SeedSummary(candidates=len(rows), seeded=seeded, unmatched=unmatched, conflicts=conflicts, errors=errors)
+    return SeedSummary(
+        candidates=len(rows),
+        seeded=seeded,
+        seeded_instrument_ids=tuple(seeded_instrument_ids),
+        unmatched=unmatched,
+        conflicts=conflicts,
+        errors=errors,
+    )
+
+
+BACKFILL_WATERMARK_SOURCE = "companies_house.filing-backfill"
+
+
+def find_instruments_needing_filing_backfill(conn: psycopg.Connection, *, limit: int = 200) -> list[str]:  # type: ignore[type-arg]
+    """Tradable instruments with a Companies House number not yet REST-backfilled.
+
+    The stream only carries events from its resume point forward, so REST must
+    supply history once per company: newly seeded ones, earlier ones whose
+    backfill failed, and every company after a stream cursor reset (see
+    ``clear_filing_backfill_markers``).  The terminal marker is a watermark
+    row, so a company with genuinely no filings is not re-fetched forever.
+    """
+    rows = conn.execute(
+        """
+        SELECT i.instrument_id::text
+        FROM instruments i
+        JOIN external_identifiers ei
+          ON ei.instrument_id = i.instrument_id
+         AND ei.provider = 'companies_house'
+         AND ei.identifier_type = 'company_number'
+         AND ei.is_primary = TRUE
+        WHERE i.is_tradable = TRUE
+          AND NOT EXISTS (
+              SELECT 1 FROM external_data_watermarks w
+              WHERE w.source = %s AND w.key = i.instrument_id::text
+          )
+        ORDER BY i.instrument_id
+        LIMIT %s
+        """,
+        (BACKFILL_WATERMARK_SOURCE, limit),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def mark_filing_backfill_done(conn: psycopg.Connection, instrument_ids: list[str]) -> None:  # type: ignore[type-arg]
+    """Record that REST history backfill ran for these instruments."""
+    with conn.transaction():
+        for instrument_id in instrument_ids:
+            set_watermark(conn, source=BACKFILL_WATERMARK_SOURCE, key=instrument_id, watermark="done")
+
+
+def clear_filing_backfill_markers(conn: psycopg.Connection) -> None:  # type: ignore[type-arg]
+    """Send every company back through REST backfill (after a stream gap)."""
+    delete_watermark(conn, BACKFILL_WATERMARK_SOURCE)
+
+
+def reset_stream_cursor_after_gap(conn: psycopg.Connection, stream_source: str, stream_key: str) -> None:  # type: ignore[type-arg]
+    """Drop the stale stream timepoint and re-open every backfill, atomically.
+
+    Deleting the stale cursor means a later run starts from live instead of
+    replaying it into another 416 that would clear the markers again.
+    """
+    with conn.transaction():
+        delete_watermark(conn, stream_source, stream_key)
+        clear_filing_backfill_markers(conn)
