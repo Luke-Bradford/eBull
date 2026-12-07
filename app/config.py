@@ -128,6 +128,9 @@ class Settings(BaseSettings):
     etoro_base_url: str = "https://public-api.etoro.com"
 
     companies_house_api_key: str | None = None
+    # The Streaming API has its own credential and must never fall back to
+    # the REST key: Companies House issues them independently.
+    companies_house_stream_api_key: str | None = None
     # SEC EDGAR requires no API key (public API, 10 req/s fair-use limit)
     sec_user_agent: str = "eBull dev@example.com"
 
