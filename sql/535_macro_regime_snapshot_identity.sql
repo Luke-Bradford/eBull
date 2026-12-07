@@ -6,7 +6,7 @@ BEGIN;
 ALTER TABLE macro_regime_daily DROP CONSTRAINT macro_regime_daily_pkey;
 
 ALTER TABLE macro_regime_daily
-    ADD CONSTRAINT macro_regime_daily_pkey PRIMARY KEY (as_of_date, source_snapshot_ids);
+    ADD CONSTRAINT macro_regime_daily_pkey PRIMARY KEY (as_of_date, source_snapshot_ids, rule_set_version);
 
 CREATE INDEX IF NOT EXISTS macro_regime_daily_latest_idx
     ON macro_regime_daily (as_of_date DESC, created_at DESC);

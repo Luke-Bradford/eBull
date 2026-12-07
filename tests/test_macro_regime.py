@@ -5,7 +5,9 @@ from decimal import Decimal
 
 import pytest
 
+from app.services import macro_regime
 from app.services.macro_regime import (
+    DerivedMacroRegime,
     MacroRegime,
     classify_macro_regime,
     derive_macro_regime,
@@ -102,3 +104,40 @@ def test_derive_macro_regime_uses_a_single_historical_baseline_for_direction() -
     assert derived is not None
     assert derived.as_of_date == date(2026, 4, 1)
     assert derived.regime is MacroRegime.EXPANSION
+
+
+def test_recording_a_regime_keeps_rule_set_versions_distinct(monkeypatch: pytest.MonkeyPatch) -> None:
+    statements: list[str] = []
+
+    class Cursor:
+        def __enter__(self) -> Cursor:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def execute(self, statement: str, _params: object = None) -> None:
+            statements.append(statement)
+
+        def fetchall(self) -> list[dict[str, object]]:
+            return [
+                {"dataset_key": dataset_key, "observation_date": date(2026, 4, 1), "value": "1"}
+                for dataset_key in macro_regime.MACRO_REGIME_DATASET_KEYS
+            ]
+
+    class Connection:
+        def cursor(self, **_: object) -> Cursor:
+            return Cursor()
+
+    monkeypatch.setattr(
+        macro_regime,
+        "derive_macro_regime",
+        lambda _observations: DerivedMacroRegime(date(2026, 4, 1), MacroRegime.EXPANSION),
+    )
+
+    assert macro_regime.record_current_macro_regime(
+        Connection(),  # type: ignore[arg-type]
+        snapshot_ids={key: index for index, key in enumerate(macro_regime.MACRO_REGIME_DATASET_KEYS, start=1)},
+    ) is MacroRegime.EXPANSION
+
+    assert "ON CONFLICT (as_of_date, source_snapshot_ids, rule_set_version) DO NOTHING" in statements[-1]
