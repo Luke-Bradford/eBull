@@ -17,6 +17,8 @@ link to the authoritative source.
 ### Get started
 - [`getting-started.md`](getting-started.md) — environment, .env,
   dev stack, first-run sequence.
+- [`../deployment.md`](../deployment.md) — running eBull on a server:
+  topology, config, bring-up, backup, rollback.
 
 ### Concepts
 - [`architecture.md`](architecture.md) — process topology

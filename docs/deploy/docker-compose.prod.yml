@@ -1,0 +1,81 @@
+# Production Postgres for a single-box eBull deploy (#94).
+#
+# Postgres only. The API and the jobs daemon run under systemd
+# (ebull-api.service, ebull-jobs.service) and the web tier is Caddy -- see
+# docs/deployment.md "Process supervision" for why.
+#
+# Same shape and tuning as the dev docker-compose.yml: the -c flags are the
+# effective values (they outrank postgresql.conf and ALTER SYSTEM), and
+# max_locks_per_transaction=1024 is the floor the boot guard enforces (#1187).
+# Differences from dev: the image is pinned to a minor version, the volume is
+# named for the server, the password has no default, and the dev-only test
+# cluster and Redis are left out (Redis is not on the scoring or order path).
+#
+# Usage (from the repo root, with the env file in place -- see the guide):
+#   docker compose --env-file /etc/ebull/ebull.env -f docs/deploy/docker-compose.prod.yml up -d
+services:
+  postgres:
+    # Pin the minor version. Bump it deliberately (guide: "Upgrading Postgres");
+    # a floating tag means `docker compose pull` can move you a minor version
+    # mid-incident. Stay on major 17 -- the data directory is major-specific.
+    image: postgres:17.6
+    container_name: ebull-postgres
+    # on-failure with a cap, NOT unless-stopped: unless-stopped turned an
+    # OOM-during-recovery into a silent 18h restart loop (see dev
+    # docker-compose.yml). A capped restart surfaces a wedged cluster.
+    restart: on-failure:5
+    mem_limit: 6g
+    shm_size: 1g
+    command:
+      - postgres
+      - -c
+      - max_locks_per_transaction=1024
+      - -c
+      - recovery_init_sync_method=syncfs
+      - -c
+      - max_connections=30
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=4GB
+      - -c
+      - max_wal_size=1GB
+      - -c
+      - min_wal_size=256MB
+      - -c
+      - wal_compression=on
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - bgwriter_lru_maxpages=1000
+      - -c
+      - bgwriter_delay=50ms
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - autovacuum_work_mem=128MB
+      - -c
+      - autovacuum_max_workers=2
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ebull}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      # No default: compose refuses to start if it is unset.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the env file}
+    # Loopback only. The API and jobs daemon run on the same host; nothing
+    # else needs to reach Postgres. Never widen this to 0.0.0.0.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ebull_pgdata:/var/lib/postgresql/data
+    # Surfaces a wedged cluster as unhealthy without auto-restarting it.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-ebull}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+
+volumes:
+  ebull_pgdata:
