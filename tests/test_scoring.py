@@ -1112,7 +1112,7 @@ class TestComputeScore:
         """#3624 — value reads no thesis field, so a rejected thesis is not a
         value-family fact and the value explanation does not mention it."""
         result = compute_score(1, self._quarantine_conn(False), "v1-balanced")
-        assert "value: fundamentals fallback" in result.explanation
+        assert "value: fundamentals only" in result.explanation
         assert "quarantine" not in result.explanation.lower()
 
     def test_unchecked_thesis_is_refused_like_a_failed_one(self) -> None:
@@ -1138,7 +1138,7 @@ class TestComputeScore:
             avg_red_flag=0.0,
         )
         result = compute_score(1, conn, "v1-balanced")
-        assert "thesis without targets, stance: avoid" in result.explanation
+        assert "thesis stance: avoid" in result.explanation
         assert "(no thesis)" not in result.explanation
 
     def test_unknown_model_version_raises(self) -> None:

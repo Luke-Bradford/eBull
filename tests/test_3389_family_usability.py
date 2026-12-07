@@ -94,7 +94,7 @@ class TestFamilyUsability:
         notes = {family: [] for family in FAMILIES}
         notes["confidence"] = [NO_INPUT_NOTE]  # the rejected thesis carried the confidence
         notes["sentiment"] = [NO_INPUT_NOTE]  # unrelated absence stays "missing"
-        # value found a fundamentals fallback, so it is usable despite the rejected thesis
+        # value came from fundamentals alone, so it is usable despite the rejected thesis
         result = family_usability(notes, thesis_fed=frozenset(), thesis_stale=False, thesis_quarantined=True)
         assert result["confidence"] == "quarantined"
         assert result["sentiment"] == "missing"

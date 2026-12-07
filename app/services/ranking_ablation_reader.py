@@ -62,6 +62,8 @@ WITNESS_STATUS: Final = "success"
 #: The branch markers ``scoring.compute_score`` writes into ``explanation`` (``_value_score``'s
 #: fallback note, and the confidence default). Both predate v1.5; a test pins them to the writer.
 VALUE_FALLBACK_MARKER: Final = "fundamentals fallback"
+#: #3624 reworded the writer's note; stored rows keep the old wording, so the reader matches both.
+VALUE_FUNDAMENTALS_ONLY_MARKER: Final = "fundamentals only"
 CONFIDENCE_NO_THESIS_MARKER: Final = "confidence: no thesis"
 
 WitnessRefusal = Literal["no_witness", "ambiguous_witness"]
@@ -181,7 +183,7 @@ def build_population(rows: Iterable[Sequence[Any]]) -> Population:
             row=parsed,
             raw_total=float(raw_total),
             total_score=_as_float(total_score),
-            value_from_thesis=VALUE_FALLBACK_MARKER not in text,
+            value_from_thesis=VALUE_FALLBACK_MARKER not in text and VALUE_FUNDAMENTALS_ONLY_MARKER not in text,
             confidence_from_thesis=CONFIDENCE_NO_THESIS_MARKER not in text,
         )
     return Population(
@@ -510,6 +512,7 @@ __all__ = [
     "execute",
     "LANE_CURRENCY",
     "VALUE_FALLBACK_MARKER",
+    "VALUE_FUNDAMENTALS_ONLY_MARKER",
     "WITNESS_JOB",
     "WITNESS_STATUS",
     "JobWindow",

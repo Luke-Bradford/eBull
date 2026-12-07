@@ -761,11 +761,11 @@ def _value_score(
         notes.append("current_price missing or zero")
 
     fallback_note = (
-        "fundamentals fallback (no thesis)"
+        "fundamentals only"
         if thesis_stance is None
         # "without targets", not "declined": legacy/DQ rows also carry null
         # targets — absence of targets is the fact, intent is not observable.
-        else f"fundamentals fallback (thesis without targets, stance: {thesis_stance})"
+        else f"fundamentals only (thesis stance: {thesis_stance})"
     )
 
     if current_price is None or current_price <= 0:

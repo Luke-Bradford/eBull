@@ -133,7 +133,7 @@ def test_branch_usage_is_the_writers_record_not_the_score_value() -> None:
 
 def test_branch_markers_are_the_scoring_writers_strings() -> None:
     source = inspect.getsource(scoring)
-    assert f'"{reader.VALUE_FALLBACK_MARKER} (no thesis)"' in source
+    assert f'"{reader.VALUE_FUNDAMENTALS_ONLY_MARKER}"' in source
     assert f'"{reader.CONFIDENCE_NO_THESIS_MARKER}; defaulting to 0.5"' in source
 
 

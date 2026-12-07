@@ -1,4 +1,4 @@
-"""Tests for enhanced _value_score with fundamentals fallback."""
+"""Tests for enhanced _value_score with a fundamentals-only path."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ class TestValueScoreEnriched:
             fcf_yield=0.08,
         )
         assert score == pytest.approx(1.0)
-        assert any("fundamentals fallback" in n for n in notes)
+        assert any("fundamentals only" in n for n in notes)
 
     def test_value_score_fundamentals_expensive_stock(self) -> None:
         """Both signals pointing to an expensive / weak stock.
@@ -36,7 +36,7 @@ class TestValueScoreEnriched:
             fcf_yield=0.01,
         )
         assert score == pytest.approx(0.0625)
-        assert any("fundamentals fallback" in n for n in notes)
+        assert any("fundamentals only" in n for n in notes)
 
     def test_value_score_pe_only(self) -> None:
         """Fallback with only P/E available; re-normalised to weight 1.0.
@@ -49,7 +49,7 @@ class TestValueScoreEnriched:
             pe_ratio=15.0,
         )
         assert score == pytest.approx(0.875)
-        assert any("fundamentals fallback" in n for n in notes)
+        assert any("fundamentals only" in n for n in notes)
 
     def test_value_score_no_thesis_no_fundamentals(self) -> None:
         """All None → neutral 0.5."""
@@ -57,7 +57,7 @@ class TestValueScoreEnriched:
             current_price=100.0,
         )
         assert score == pytest.approx(0.5)
-        assert any("fundamentals fallback" in n for n in notes)
+        assert any("fundamentals only" in n for n in notes)
 
     def test_value_score_fallback_note_no_thesis(self) -> None:
         """No thesis at all → note says 'no thesis' (#2005)."""
@@ -66,7 +66,7 @@ class TestValueScoreEnriched:
             pe_ratio=15.0,
             thesis_stance=None,
         )
-        assert "fundamentals fallback (no thesis)" in notes
+        assert "fundamentals only" in notes
 
     def test_value_score_fallback_note_thesis_declined_targets(self) -> None:
         """Thesis exists but declined targets (avoid, null base) → note names the
@@ -76,8 +76,8 @@ class TestValueScoreEnriched:
             pe_ratio=15.0,
             thesis_stance="avoid",
         )
-        assert "fundamentals fallback (thesis without targets, stance: avoid)" in notes
-        assert not any(n == "fundamentals fallback (no thesis)" for n in notes)
+        assert "fundamentals only (thesis stance: avoid)" in notes
+        assert not any(n == "fundamentals only" for n in notes)
 
     def test_value_score_no_price(self) -> None:
         """current_price=None → neutral 0.5 regardless of other params."""
@@ -97,4 +97,4 @@ class TestValueScoreEnriched:
         )
         # Only fcf_yield component, fy_score=0.0, renormalized weight=1.0 → score=0.0
         assert score == pytest.approx(0.0)
-        assert any("fundamentals fallback" in n for n in notes)
+        assert any("fundamentals only" in n for n in notes)
