@@ -7,7 +7,7 @@ quarantine row is NULL, and ``NOT NULL`` is NULL), not of the Python.
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 
@@ -39,9 +39,13 @@ def _seed(conn: psycopg.Connection[Any], iid: int, *, version: str | None) -> No
 
 
 def _usable(conn: psycopg.Connection[Any], iid: int) -> list[date]:
-    rows = conn.execute(
+    sql = cast(
+        "LiteralString",
         f"SELECT p.price_date FROM price_daily p {usable_bar_join_sql('p')} "
         f"WHERE p.instrument_id = %(iid)s AND {usable_bar_where_sql()} ORDER BY 1",
+    )
+    rows = conn.execute(
+        sql,
         {**usable_bar_params(), "iid": iid},
     ).fetchall()
     return [r[0] for r in rows]
