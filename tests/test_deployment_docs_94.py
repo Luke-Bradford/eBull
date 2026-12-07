@@ -169,10 +169,52 @@ def test_rollback_target_is_written_only_after_a_verified_deploy() -> None:
     )
 
 
-def test_env_server_example_quotes_values_with_spaces() -> None:
+def test_env_server_example_quotes_values_with_shell_special_characters() -> None:
+    # bash sources this file for the migrate step: an unquoted space, <, >, #
+    # or $ splits, redirects, comments out or expands the value.
     for line in ENV_SERVER.read_text().splitlines():
         if line.startswith("#") or "=" not in line:
             continue
         value = line.split("=", 1)[1]
-        if " " in value:
-            assert value.startswith('"') and value.endswith('"'), f"unquoted value with spaces: {line}"
+        if any(ch in value for ch in " <>#$"):
+            assert value.startswith('"') and value.endswith('"'), f"unquoted special value: {line}"
+            assert "$" not in value, f"double quotes still expand $ under bash: {line}"
+
+
+def test_env_server_example_says_it_is_sourced_by_bash() -> None:
+    header = ENV_SERVER.read_text().split("\n\n", 1)[0]
+    assert "bash" in header and "with sh" not in header
+
+
+def test_bootstrap_token_placeholder_is_not_a_usable_value() -> None:
+    token = _active_env()["EBULL_BOOTSTRAP_TOKEN"]
+    assert token == "", "a placeholder token would be accepted by /setup if the operator forgot to change it"
+
+
+def _first_int(pattern: str, text: str) -> int:
+    match = re.search(pattern, text)
+    assert match, f"no match for {pattern!r}"
+    return int(match.group(1))
+
+
+def test_database_wait_fits_inside_the_start_timeout() -> None:
+    for unit in UNITS:
+        text = unit.read_text()
+        pre = re.search(r"^ExecStartPre=(.*)$", text, re.MULTILINE)
+        assert pre, f"{unit.name} has no ExecStartPre"
+        tries = _first_int(r"seq (\d+)", pre.group(1))
+        connect = _first_int(r"connect_timeout=(\d+)", pre.group(1))
+        sleep = _first_int(r"sleep (\d+)", pre.group(1))
+        timeout = _first_int(r"(?m)^TimeoutStartSec=(\d+)", text)
+        worst = tries * (connect + sleep)
+        assert worst < timeout, f"{unit.name}: the wait can run {worst}s but TimeoutStartSec is {timeout}s"
+        stated = re.search(r"up to (\d+) (seconds|minutes?)", text)
+        assert stated, f"{unit.name}: say how long the wait can run"
+        stated_s = int(stated.group(1)) * (60 if stated.group(2).startswith("minute") else 1)
+        assert stated_s >= worst, f"{unit.name}: the comment says {stated.group(0)} but the wait can run {worst}s"
+
+
+def test_first_time_bring_up_records_the_first_rollback_target() -> None:
+    doc = DOC.read_text()
+    bring_up = doc.split("## First-time bring-up", 1)[1].split("\n## ", 1)[0]
+    assert "tee /var/lib/ebull/last-good-sha" in bring_up, "the first rollback needs a recorded good release"

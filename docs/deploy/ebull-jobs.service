@@ -21,11 +21,13 @@ User=ebull
 Group=ebull
 WorkingDirectory=/opt/ebull
 # docker.service only orders against the Docker daemon, not the Postgres
-# container. Wait (up to 2 minutes) until the database accepts a connection so
-# the first start after a reboot does not log connection errors.
-TimeoutStartSec=150
+# container. Wait until the database accepts a connection so the first start
+# after a reboot does not log connection errors: 30 tries of up to 3s connect
+# plus 2s sleep, so up to 150 seconds, inside TimeoutStartSec (which covers
+# ExecStartPre too).
+TimeoutStartSec=180
 # ($$ is systemd's escape for a literal $.)
-ExecStartPre=/bin/bash -c 'for i in $$(seq 60); do /opt/ebull/.venv/bin/python -c "import sys, psycopg; psycopg.connect(sys.argv[1], connect_timeout=3).close()" "$$DATABASE_URL" && exit 0; sleep 2; done; exit 1'
+ExecStartPre=/bin/bash -c 'for i in $$(seq 30); do /opt/ebull/.venv/bin/python -c "import sys, psycopg; psycopg.connect(sys.argv[1], connect_timeout=3).close()" "$$DATABASE_URL" && exit 0; sleep 2; done; exit 1'
 EnvironmentFile=/etc/ebull/ebull.env
 ExecStart=/opt/ebull/.venv/bin/python -m app.jobs
 Restart=always

@@ -184,6 +184,9 @@ sudo systemctl reload caddy
 
 # 8. Verify (Health checks, below), then open https://<your-host>/ and finish
 #    /setup with the EBULL_BOOTSTRAP_TOKEN.
+
+# 9. Record this release as the first rollback target (Rolling back reads it)
+sudo -u ebull git rev-parse HEAD | sudo tee /var/lib/ebull/last-good-sha >/dev/null
 ```
 
 After first login, add the eToro credentials in Settings. The first install
@@ -225,7 +228,7 @@ Once the health checks below pass, record the release as good:
 sudo -u ebull git rev-parse HEAD | sudo tee /var/lib/ebull/last-good-sha >/dev/null
 ```
 
-Do the same once at the end of first-time bring-up. Caddy needs no restart: it serves the new `frontend/dist` straight from disk.
+First-time bring-up does the same in its step 9. Caddy needs no restart: it serves the new `frontend/dist` straight from disk.
 `systemctl restart ebull-jobs` sends `SIGTERM` and waits for in-flight jobs to
 drain (up to 10 minutes) before the replacement starts, which is what keeps
 the singleton lock from overlapping.
