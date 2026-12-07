@@ -206,9 +206,11 @@ def record_current_macro_regime(
         return None
     with conn.cursor() as cursor:
         cursor.execute(
-            """INSERT INTO macro_regime_daily (as_of_date, regime, rule_set_version, source_snapshot_ids)
-            VALUES (%(as_of_date)s, %(regime)s, %(rule_set_version)s, %(source_snapshot_ids)s)
-            ON CONFLICT (as_of_date, source_snapshot_ids, rule_set_version) DO NOTHING""",
+            """INSERT INTO macro_regime_daily
+                (as_of_date, regime, rule_set_version, source_snapshot_ids, source_snapshot_fingerprint)
+            VALUES (%(as_of_date)s, %(regime)s, %(rule_set_version)s, %(source_snapshot_ids)s,
+                    md5(%(source_snapshot_ids)s::jsonb::text))
+            ON CONFLICT (as_of_date, source_snapshot_fingerprint, rule_set_version) DO NOTHING""",
             {
                 "as_of_date": derived.as_of_date,
                 "regime": derived.regime.value,
@@ -224,7 +226,10 @@ def read_current_macro_regime(conn: psycopg.Connection[object]) -> Mapping[str, 
     with conn.cursor(row_factory=dict_row) as cursor:
         cursor.execute(
             """SELECT as_of_date, regime, rule_set_version, source_snapshot_ids, created_at
-                FROM macro_regime_daily ORDER BY as_of_date DESC, created_at DESC LIMIT 1"""
+                FROM macro_regime_daily
+                WHERE rule_set_version = %(rule_set_version)s
+                ORDER BY as_of_date DESC, created_at DESC LIMIT 1""",
+            {"rule_set_version": RULE_SET_VERSION},
         )
         return cursor.fetchone()
 

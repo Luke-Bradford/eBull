@@ -143,4 +143,33 @@ def test_recording_a_regime_keeps_rule_set_versions_distinct(monkeypatch: pytest
         is MacroRegime.EXPANSION
     )
 
-    assert "ON CONFLICT (as_of_date, source_snapshot_ids, rule_set_version) DO NOTHING" in statements[-1]
+    assert "source_snapshot_fingerprint" in statements[-1]
+    assert "ON CONFLICT (as_of_date, source_snapshot_fingerprint, rule_set_version) DO NOTHING" in statements[-1]
+
+
+def test_current_regime_reader_only_returns_the_active_rule_set() -> None:
+    statements: list[str] = []
+    parameters: list[object] = []
+
+    class Cursor:
+        def __enter__(self) -> Cursor:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def execute(self, statement: str, params: object = None) -> None:
+            statements.append(statement)
+            parameters.append(params)
+
+        def fetchone(self) -> None:
+            return None
+
+    class Connection:
+        def cursor(self, **_: object) -> Cursor:
+            return Cursor()
+
+    assert macro_regime.read_current_macro_regime(Connection()) is None  # type: ignore[arg-type]
+
+    assert "WHERE rule_set_version = %(rule_set_version)s" in statements[-1]
+    assert parameters[-1] == {"rule_set_version": macro_regime.RULE_SET_VERSION}
