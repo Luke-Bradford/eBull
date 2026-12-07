@@ -53,16 +53,31 @@ def test_exit_code_is_zero_only_for_approve(
 
 def test_the_review_job_gates_on_this_script_for_every_reviewed_pr() -> None:
     workflow = cast(dict[str, Any], yaml.safe_load(WORKFLOW_PATH.read_text()))
-    steps = cast(list[dict[str, Any]], workflow["jobs"]["review"]["steps"])
+    job = cast(dict[str, Any], workflow["jobs"]["review"])
+    steps = cast(list[dict[str, Any]], job["steps"])
     names = [step.get("name") for step in steps]
-    gate = steps[names.index("Fail unless the review approves")]
+    # #4020: the job has its own name, so the required `review` check is only the posted one.
+    assert job["name"] != "review"
+    assert job["permissions"]["checks"] == "write"
+    gate = steps[names.index("Read the review verdict")]
     assert "python3 scripts/review_verdict.py < review.txt" in gate["run"]
-    assert "exit 1" in gate["run"]
+    # Anything but APPROVE becomes action_required, which blocks the merge without a failed run.
+    assert "conclusion=success" in gate["run"]
+    assert "conclusion=action_required" in gate["run"]
+    assert "exit 1" not in gate["run"]
     # Runs whenever a review was produced, i.e. under the same condition as the posting step, and after it.
     post = steps[names.index("Post review comment")]
     assert gate["if"] == post["if"]
-    assert names.index("Fail unless the review approves") > names.index("Post review comment")
+    assert names.index("Read the review verdict") > names.index("Post review comment")
     # Inserted after the truncation step without taking its trailing stop_reason echo (PR #3669 review).
     truncated = steps[names.index("Fail workflow on truncated review")]
     assert truncated["run"].rstrip().endswith('echo "stop_reason=$STOP_REASON"')
     assert "STOP_REASON" not in gate["run"]
+    # The required `review` check is always posted last, from the verdict; failure when none was reached.
+    check = steps[names.index("Post the review check")]
+    # Not always(): a cancelled run must not post a false failure (PR #4065 review).
+    assert check["if"] == "${{ !cancelled() }}"
+    assert names.index("Post the review check") == len(steps) - 1
+    assert "-f name=review" in check["run"]
+    assert "steps.verdict.outputs.conclusion" in check["env"]["CONCLUSION"]
+    assert "CONCLUSION=failure" in check["run"]
