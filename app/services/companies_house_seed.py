@@ -201,7 +201,9 @@ def mark_filing_backfill_done(conn: psycopg.Connection, instrument_ids: list[str
 
 def clear_filing_backfill_markers(conn: psycopg.Connection) -> None:  # type: ignore[type-arg]
     """Send every company back through REST backfill (after a stream gap)."""
-    conn.execute("DELETE FROM external_data_watermarks WHERE source = %s", (BACKFILL_WATERMARK_SOURCE,))
+    from app.services.watermarks import delete_watermark
+
+    delete_watermark(conn, BACKFILL_WATERMARK_SOURCE)
 
 
 def reset_stream_cursor_after_gap(conn: psycopg.Connection, stream_source: str, stream_key: str) -> None:  # type: ignore[type-arg]
@@ -210,9 +212,8 @@ def reset_stream_cursor_after_gap(conn: psycopg.Connection, stream_source: str, 
     Deleting the stale cursor means a later run starts from live instead of
     replaying it into another 416 that would clear the markers again.
     """
+    from app.services.watermarks import delete_watermark
+
     with conn.transaction():
-        conn.execute(
-            "DELETE FROM external_data_watermarks WHERE source = %s AND key = %s",
-            (stream_source, stream_key),
-        )
+        delete_watermark(conn, stream_source, stream_key)
         clear_filing_backfill_markers(conn)

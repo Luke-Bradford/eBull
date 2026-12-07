@@ -5361,7 +5361,7 @@ def daily_research_refresh() -> None:
                             end_date=None,
                         )
                         total_rows += ch_summary.filings_upserted
-                        if ch_summary.instruments_attempted and not ch_summary.instruments_skipped:
+                        if not ch_summary.instruments_skipped:
                             mark_filing_backfill_done(conn, [backfill_id])
                     if backfill_ids:
                         logger.info("CH REST history backfill: instruments=%d", len(backfill_ids))

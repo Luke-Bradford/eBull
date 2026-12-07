@@ -32,6 +32,9 @@ IDENTIFIER_TYPE = "company_number"
 MAX_CONSUME_SECONDS = 300.0
 _RECONNECT_DELAY_SECONDS = 1.0
 _MAX_RECONNECT_DELAY_SECONDS = 30.0
+# A connection that delivered an event and stayed up this long was healthy, so
+# its eventual drop starts the backoff over rather than extending an old streak.
+_HEALTHY_CONNECTION_SECONDS = 60.0
 _READ_TIMEOUT_SECONDS = 20.0
 _RETRYABLE_STATUSES = frozenset({408, 425, 429})
 _STALE_TIMEPOINT_STATUS = 416
@@ -156,6 +159,8 @@ def consume_filing_stream(
     failures = 0
 
     while True:
+        connected_at = time.monotonic()
+        delivered = False
         try:
             for payload in client.iter_events(timepoint, deadline):
                 if time.monotonic() >= deadline:
@@ -200,6 +205,7 @@ def consume_filing_stream(
                         watermark=event.timepoint,
                     )
                 timepoint = event.timepoint
+                delivered = True
             break
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -208,19 +214,24 @@ def consume_filing_stream(
                 # Resume from the live edge. The dropped gap is closed by sending
                 # every company back through the (capped, daily) REST backfill.
                 logger.error("Companies House stream rejected timepoint %s (416); resuming from live", timepoint)
-                try:
-                    reset_stream_cursor_after_gap(conn, WATERMARK_SOURCE, WATERMARK_KEY)
-                except psycopg.Error:
-                    logger.error("Companies House stream: could not record the cursor reset", exc_info=True)
+                # No guard: if the reset fails, fail the run. Resuming from live
+                # anyway would let the next event overwrite the stale cursor
+                # with the backfill markers still set, losing the gap silently.
+                # The next run replays the 416 and retries the reset.
+                reset_stream_cursor_after_gap(conn, WATERMARK_SOURCE, WATERMARK_KEY)
                 timepoint = None
                 continue
             if status < 500 and status not in _RETRYABLE_STATUSES:
                 raise StreamFatalError(f"Companies House stream refused the request: HTTP {status}") from exc
+            if delivered and time.monotonic() - connected_at >= _HEALTHY_CONNECTION_SECONDS:
+                failures = 0
             failures += 1
             if _wait_to_reconnect(started, max_seconds, failures, timepoint):
                 capped = True
                 break
         except httpx.HTTPError, httpx.StreamError:
+            if delivered and time.monotonic() - connected_at >= _HEALTHY_CONNECTION_SECONDS:
+                failures = 0
             failures += 1
             if _wait_to_reconnect(started, max_seconds, failures, timepoint):
                 capped = True

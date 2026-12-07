@@ -279,7 +279,7 @@ def test_read_timeout_past_the_deadline_closes_cleanly(monkeypatch: pytest.Monke
         list(client.iter_events(None, companies_house_stream.time.monotonic() + 100))
 
 
-def test_failed_cursor_reset_still_resumes_from_live(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_cursor_reset_fails_the_run_without_resuming(monkeypatch: pytest.MonkeyPatch) -> None:
     import psycopg
 
     from app.services.watermarks import Watermark
@@ -295,6 +295,34 @@ def test_failed_cursor_reset_still_resumes_from_live(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(companies_house_stream, "reset_stream_cursor_after_gap", _boom)
 
+    with pytest.raises(psycopg.OperationalError):
+        consume_filing_stream(_conn(), client)
+
+    assert [c.args[0] for c in client.iter_events.call_args_list] == ["old"]
+
+
+def test_backoff_restarts_after_a_sustained_healthy_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(companies_house_stream, "get_watermark", lambda *_a: None)
+    monkeypatch.setattr(companies_house_stream, "set_watermark", lambda *_a, **_kw: None)
+    monkeypatch.setattr(companies_house_stream, "_normalise_filings", lambda *_a: [])
+    monkeypatch.setattr(companies_house_stream.time, "sleep", sleeps.append)
+    clock = [0.0]
+    monkeypatch.setattr(companies_house_stream.time, "monotonic", lambda: clock[0])
+
+    def _healthy_then_drop():
+        yield _good_payload()
+        clock[0] += 120.0
+        raise httpx.ReadError("dropped")
+
+    client = MagicMock()
+    client.iter_events.side_effect = [
+        _status_error(503),
+        _status_error(503),
+        _healthy_then_drop(),
+        iter([]),
+    ]
+
     consume_filing_stream(_conn(), client)
 
-    assert [c.args[0] for c in client.iter_events.call_args_list] == ["old", None]
+    assert sleeps == [1.0, 2.0, 1.0]

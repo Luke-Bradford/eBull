@@ -222,3 +222,20 @@ def list_keys(
         (source,),
     ).fetchall()
     return [r[0] for r in rows]
+
+
+def delete_watermark(
+    conn: psycopg.Connection,  # type: ignore[type-arg]
+    source: str,
+    key: str | None = None,
+) -> None:
+    """Delete the watermark row for (source, key), or every row of ``source``
+    when ``key`` is None.
+
+    Callers MUST invoke this inside their own transaction when the delete has
+    to land atomically with other writes.
+    """
+    if key is None:
+        conn.execute("DELETE FROM external_data_watermarks WHERE source = %s", (source,))
+    else:
+        conn.execute("DELETE FROM external_data_watermarks WHERE source = %s AND key = %s", (source, key))
