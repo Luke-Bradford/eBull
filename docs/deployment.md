@@ -167,6 +167,10 @@ sudo -u ebull pnpm --dir frontend build        # writes frontend/dist
 # 4. Configuration: edit every REQUIRED value (see the table above)
 sudo install -o root -g ebull -m 640 docs/deploy/.env.server.example /etc/ebull/ebull.env
 sudoedit /etc/ebull/ebull.env
+#    Then check it. This prints STOP lines and fails while the bootstrap token,
+#    Postgres password or SEC contact is unset or a placeholder: fix and re-run
+#    until it prints "ebull env OK". Do not go on to step 5 before that.
+sudo bash docs/deploy/ebull-check-env /etc/ebull/ebull.env
 
 # 5. Postgres
 sudo docker compose --env-file /etc/ebull/ebull.env -f docs/deploy/docker-compose.prod.yml up -d
@@ -233,7 +237,8 @@ First-time bring-up does the same in its step 9. Caddy needs no restart: it serv
 drain (up to 10 minutes) before the replacement starts, which is what keeps
 the singleton lock from overlapping.
 
-To change environment values: edit `/etc/ebull/ebull.env`, then restart both
+To change environment values: edit `/etc/ebull/ebull.env`, run
+`sudo bash docs/deploy/ebull-check-env /etc/ebull/ebull.env`, then restart both
 services. To change Postgres settings or the pinned image: edit
 `docker-compose.prod.yml` and re-run the `docker compose ... up -d` command.
 

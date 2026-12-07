@@ -214,6 +214,21 @@ def test_database_wait_fits_inside_the_start_timeout() -> None:
         assert stated_s >= worst, f"{unit.name}: the comment says {stated.group(0)} but the wait can run {worst}s"
 
 
+def test_bring_up_refuses_to_start_with_required_values_unset() -> None:
+    # The example leaves the token empty and the password/contact as
+    # placeholders; bring-up must check them before anything starts.
+    doc = DOC.read_text()
+    bring_up = doc.split("## First-time bring-up", 1)[1].split("\n## ", 1)[0]
+    check = bring_up.index("ebull-check-env")
+    assert check < bring_up.index("docker compose"), "check before Postgres takes the password"
+    assert check < bring_up.index("systemctl enable"), "check before the API serves /setup"
+    script = (DEPLOY_DIR / "ebull-check-env").read_text()
+    assert "EBULL_BOOTSTRAP_TOKEN" in script and "-lt 32" in script
+    for placeholder in ("change-me", "your-real-email"):
+        assert placeholder in _active_env()["POSTGRES_PASSWORD"] + _active_env()["SEC_USER_AGENT"]
+        assert placeholder in script, f"the check must refuse the {placeholder!r} placeholder"
+
+
 def test_first_time_bring_up_records_the_first_rollback_target() -> None:
     doc = DOC.read_text()
     bring_up = doc.split("## First-time bring-up", 1)[1].split("\n## ", 1)[0]
