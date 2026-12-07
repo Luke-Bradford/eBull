@@ -456,9 +456,8 @@ def usable_bar_join_sql(alias: str = "p") -> str:
     """SQL fragment: the JOINs half of the fail-closed usable-bar filter.
 
     Goes after the ``price_daily`` FROM clause; pair it with
-    ``usable_bar_where_sql()``. Measured against the correlated-subquery form on
-    the dev corpus (#2265): 0.4 ms vs 2.0 ms for one instrument, 0.85 s vs 5.1 s
-    for the full corpus, identical row sets.
+    ``usable_bar_where_sql()``. Replaces a correlated-subquery form (#2265; the
+    EXPLAIN comparison is on that PR).
 
     The coverage join is an INNER join and is what makes this fail-closed:
     absence of a ``price_bar_quarantine`` row means "clean" ONLY inside an
@@ -482,7 +481,7 @@ def usable_bar_where_sql() -> str:
     """SQL fragment: the WHERE half; requires ``usable_bar_join_sql``.
 
     ``COALESCE(..., TRUE) IS TRUE`` is load-bearing: with no matching quarantine
-    row (clean, inside coverage) the column is NULL, and ``NOT (q.return_usable)``
+    row (clean, inside coverage) the column is NULL, and ``NOT (usable_q.return_usable)``
     on NULL is NULL, not TRUE — a WHERE clause on NULL drops the row silently.
     """
     return f"COALESCE({USABLE_BAR_VERDICT_ALIAS}.return_usable, TRUE) IS TRUE"
@@ -497,6 +496,7 @@ __all__ = [
     "QuarantineRefreshResult",
     "census",
     "refresh_price_quarantine",
+    "USABLE_BAR_VERDICT_ALIAS",
     "usable_bar_join_sql",
     "usable_bar_params",
     "usable_bar_where_sql",
