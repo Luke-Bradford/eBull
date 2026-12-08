@@ -175,7 +175,7 @@ def test_cohort_selection_and_the_band_each_position_pays() -> None:
     panel = _panel(_series(1, low_closes, opens=[50.0] * _SESSIONS), _series(2, [150.0] * _SESSIONS))
     outcome = hc.compute_panel(panel, _params(), _by_close)
 
-    band_50, band_150, top = 0.00509 / 2, 0.00322 / 2, 0.01450 / 2
+    band_50, band_150, top = 0.00471 / 2, 0.00252 / 2, 0.05794 / 2
     r2 = 150.0 * (1 - band_150) / (150.0 * (1 + band_150)) - 1
     r2_stress = 150.0 * (1 - top) / (150.0 * (1 + top)) - 1
     expected, expected_stress = [], []
@@ -298,7 +298,7 @@ def test_the_tracker_readout_is_the_annualised_arm_less_spy_total_return() -> No
     # The grid holds sessions 1..129; 1..5 are on or before the first bar (5), so 6..129 are used.
     assert (block["sessions_before_inception"], block["sessions_used"]) == (5, 124)
     assert (block["first_row"], block["first_return"]) == (_SESSION_DATES[5].isoformat(), _SESSION_DATES[6].isoformat())
-    band_150, band_50 = 0.00322 / 2, 0.00509 / 2
+    band_150, band_50 = 0.00252 / 2, 0.00471 / 2
     arm = 150.0 * (1 - band_150) / (150.0 * (1 + band_150)) - 1
     control = [(arm + (51.0 + (d % 2)) * (1 - band_50) / (50.0 * (1 + band_50)) - 1) / 2 for d in range(6, _SESSIONS)]
     tracker = [

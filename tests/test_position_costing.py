@@ -163,10 +163,11 @@ class TestTheGrossNetIdentity:
     ⚠ NOT asserted with ``==``. Both sides are Decimal QUOTIENTS, and division
     rounds at 28 significant digits, so two algebraically equal quotients can
     differ in the last unit. The bound is 24 orders of magnitude below the
-    quantity, which no cost-model change could sneak under.
+    quantity, which no cost-model change could sneak under. It is RELATIVE:
+    at a 2,696x round trip one ulp of 28 digits is itself 1e-24 (#3545).
     """
 
-    #: Algebraic equality, less Decimal's own division rounding.
+    #: Algebraic equality, less Decimal's own division rounding, relative to the quantity.
     TOLERANCE = Decimal("1e-24")
 
     @pytest.mark.parametrize("entry", ["3.5", "100", "1234.56"])
@@ -180,7 +181,7 @@ class TestTheGrossNetIdentity:
         hundred = Decimal(100)
         one = Decimal(1)
         derived = (one + row.gross_return_pct / hundred) * (one - row.half_spread) / (one + row.half_spread)
-        assert abs((one + row.net_return_pct / hundred) - derived) < self.TOLERANCE
+        assert abs((one + row.net_return_pct / hundred) - derived) < self.TOLERANCE * abs(derived)
 
     def test_a_split_adjusted_population_charges_exactly_one_half_spread(self) -> None:
         """The census claim: ``h`` is single-valued across every entry price.

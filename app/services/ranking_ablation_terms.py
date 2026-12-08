@@ -32,7 +32,7 @@ from typing import Any, Final
 from app.services import market_calendar
 from app.services import ranking_ablation as ra
 from app.services import ranking_ablation_reader as reader
-from app.services.cost_model import COST_MODEL_ID
+from app.services.cost_model import V4_COST_MODEL_ID
 from app.services.hunt_harness import HUNT_HARNESS_MODEL_ID, HUNT_TARIFF
 from app.services.market_regime import REGIME_RULE_VERSION
 from app.services.prereg_contract import ForwardShadowFloor, PreregDeclaration
@@ -110,9 +110,13 @@ def semantic_terms() -> dict[str, Any]:
             "canonical_termination_policy": CANONICAL_POLICY,
             "nw_lag": {"canonical": "hunt_lag(T, h)", "sensitivity": "2 * hunt_lag(T, h)"},
             "rule_identities": {
-                "cost_model": COST_MODEL_ID,
+                # ⚠ v4 BY NAME (#3545): route F froze under it, and a live default here would
+                # orphan the committed sidecar. ``ranking_ablation_readout`` prices with V4_BANDS.
+                "cost_model": V4_COST_MODEL_ID,
                 "hunt_harness": HUNT_HARNESS_MODEL_ID,
-                "hunt_tariff": None if HUNT_TARIFF is None else HUNT_TARIFF.cost_model_id(),
+                "hunt_tariff": None
+                if HUNT_TARIFF is None
+                else HUNT_TARIFF.cost_model_id(spread_model_id=V4_COST_MODEL_ID),
                 "structural_refusal_policy": STRUCTURAL_REFUSAL_POLICY_VERSION,
                 "price_quarantine": QUARANTINE_RULE_SET_VERSION,
                 "market_calendar": market_calendar.RULE_SET_VERSION,

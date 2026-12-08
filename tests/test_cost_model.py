@@ -53,13 +53,17 @@ from app.services.cost_model import (
 #: so a recalibration cannot land without a test failing and a human deciding
 #: whether the ``cost_model_id`` should have moved with it.
 SPEC_BANDS: tuple[tuple[str, str | None, str | None, str, int], ...] = (
-    ("<$5", None, "5", "1.450", 76),
-    ("$5-20", "5", "20", "0.571", 244),
-    ("$20-100", "20", "100", "0.509", 625),
-    (">=$100", "100", None, "0.322", 210),
+    ("<$5", None, "5", "5.794", 295_120),
+    ("$5-20", "5", "20", "1.149", 246_328),
+    ("$20-100", "20", "100", "0.471", 316_438),
+    (">=$100", "100", None, "0.252", 198_582),
 )
 
-SPEC_COST_MODEL_ID = "static-p75-insession-v4+archive-basis-band+carry-fx-structural-zero-long-x1-real-usd"
+SPEC_COST_MODEL_ID = "static-p75-sessionhours-v5+archive-basis-band+carry-fx-structural-zero-long-x1-real-usd"
+
+#: #3545: the v4 table, read off one ``quotes`` snapshot at the closing hour. Every result stored under it
+#: was charged that table, so the string must keep meaning that table and never be reused.
+SUPERSEDED_V4_COST_MODEL_ID = "static-p75-insession-v4+archive-basis-band+carry-fx-structural-zero-long-x1-real-usd"
 
 #: The id every stored ``survivorship_free`` result carries, kept as a LITERAL
 #: rather than deleted (#3238). Those 16 rows were charged the maximum band on
@@ -95,6 +99,10 @@ class TestTheFrozenTable:
         """
         assert COST_MODEL_ID != SUPERSEDED_COST_MODEL_ID
         assert "split-adjusted-max" not in COST_MODEL_ID
+
+    def test_the_v4_id_is_not_reused(self) -> None:
+        """#3545 — v5 is a different table, so the id that names v4's table must not carry it."""
+        assert COST_MODEL_ID != SUPERSEDED_V4_COST_MODEL_ID
 
     def test_every_band_matches_the_frozen_calibration(self) -> None:
         assert len(BANDS) == len(SPEC_BANDS)
@@ -146,7 +154,7 @@ class TestBandLookup:
             band_for(Decimal(price))
 
     def test_half_spread_for_reads_the_entry_price_band(self) -> None:
-        assert half_spread_for(Decimal("50")) == Decimal("0.509") / 200
+        assert half_spread_for(Decimal("50")) == Decimal("0.471") / 200
 
     def test_split_adjusted_price_uses_the_maximum_band_not_its_numeric_band(self) -> None:
         assert cost_band_for(Decimal("500"), price_basis="split_adjusted") is UNKNOWN_NOMINAL_PRICE_BAND
@@ -573,9 +581,31 @@ class TestTheImportTimeGuardsActuallyRun:
         """
         result = self._run_with_substitution(
             tmp_path,
-            'label="<$5", lower=None, upper=Decimal("5")',
-            'label="<$5", lower=None, upper=Decimal("4")',
+            'label="<$5", lower=None, upper=Decimal("5"), p75_spread_pct=Decimal("5.794")',
+            'label="<$5", lower=None, upper=Decimal("4"), p75_spread_pct=Decimal("5.794")',
         )
 
         assert result.returncode != 0
         assert "not contiguous" in result.stderr
+
+
+class TestV4StaysAddressable:
+    """#3545: v4 is kept by name so a declaration frozen under it (#1822 route F) prices as it declared."""
+
+    def test_the_v4_id_and_table_are_the_ones_v4_froze(self) -> None:
+        assert cost_model.V4_COST_MODEL_ID == SUPERSEDED_V4_COST_MODEL_ID
+        assert [(b.label, b.p75_spread_pct, b.sample_size) for b in cost_model.V4_BANDS] == [
+            ("<$5", Decimal("1.450"), 76),
+            ("$5-20", Decimal("0.571"), 244),
+            ("$20-100", Decimal("0.509"), 625),
+            (">=$100", Decimal("0.322"), 210),
+        ]
+
+    def test_a_lookup_can_name_the_v4_table(self) -> None:
+        v4 = cost_model.V4_BANDS
+        assert band_for(Decimal("50"), bands=v4).p75_spread_pct == Decimal("0.509")
+        assert cost_band_for(Decimal("50"), price_basis="as_traded", bands=v4).p75_spread_pct == Decimal("0.509")
+        assert cost_band_for(Decimal("50"), price_basis="split_adjusted", bands=v4).p75_spread_pct == Decimal("1.450")
+
+    def test_without_a_table_the_lookup_is_v5(self) -> None:
+        assert cost_band_for(Decimal("50"), price_basis="as_traded").p75_spread_pct == Decimal("0.471")
