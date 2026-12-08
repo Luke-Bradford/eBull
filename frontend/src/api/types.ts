@@ -726,6 +726,22 @@ export interface InstrumentRiskMetrics {
   series: RiskSeries | null;
 }
 
+export interface PortfolioExposureResponse {
+  total_market_value: string;
+  top_five_concentration: string | null;
+  sectors: { sector: string; market_value: string; weight: string }[];
+}
+
+export interface PortfolioRiskMetricsResponse {
+  status: string;
+  observations: number;
+  aligned_observations: number;
+  beta: string | null;
+  volatility: string | null;
+  max_drawdown: string | null;
+  sharpe: string | null;
+}
+
 /** FINRA Reg SHO daily short-sale volume, consolidated file (#3390). Mirrors
  *  RegShoDayModel / InstrumentShortVolume in app/api/instruments.py. Decimals
  *  → string; `days` newest first; `withheld_reason` set (with `days` empty)
@@ -1957,19 +1973,69 @@ export interface MirrorDetailResponse {
 // Budget (mirrors app/api/budget.py)
 // ---------------------------------------------------------------------------
 
+export interface TaxReserveFlagRow {
+  ref: string;
+  detail: string[];
+  years: string[] | null;
+}
+
+export interface TaxReserveFlag {
+  code: string;
+  omission: boolean;
+  count: number;
+  rows: TaxReserveFlagRow[];
+}
+
+export interface TaxReserveYear {
+  tax_year: string;
+  cgt_gbp: string;
+  income_buffer_gbp: string;
+  total_gbp: string;
+  complete: boolean;
+}
+
+/**
+ * The budget's tax reserve (#3616 slice 3d-4a, Design 7). Every GBP amount is an exact decimal string; an
+ * unavailable reserve has no amounts (`total_gbp` null), not zeros.
+ */
+export interface TaxReserve {
+  status: "available" | "incomplete" | "unavailable";
+  reason:
+    | "environment_mismatch"
+    | "ledger_scope_not_demo"
+    | "no_effective_run"
+    | "year_unsupported"
+    | null;
+  reason_years: string[];
+  matching_run_id: number | null;
+  scenario: "basic" | "higher";
+  labels: string[];
+  figure_class: "provisional";
+  reasons: string[];
+  assumption_ids: string[];
+  assumption_definitions: Record<string, string>;
+  flags: TaxReserveFlag[];
+  years: TaxReserveYear[];
+  total_gbp: string | null;
+}
+
 export interface BudgetStateResponse {
   cash_balance: number | null;
   deployed_capital: number;
   mirror_equity: number;
   working_budget: number | null;
-  estimated_tax_gbp: number;
-  estimated_tax_usd: number;
+  /** Null when the reserve is unavailable. */
+  estimated_tax_gbp: number | null;
+  /** Null when the reserve is unavailable or the GBP→USD conversion failed. */
+  estimated_tax_usd: number | null;
   gbp_usd_rate: number | null;
   cash_buffer_reserve: number;
   available_for_deployment: number | null;
   cash_buffer_pct: number;
   cgt_scenario: "basic" | "higher";
   tax_year: string;
+  tax_reserve: TaxReserve;
+  conversion_diagnostic: "fx_rate_unavailable" | null;
 }
 
 export interface CapitalEventResponse {

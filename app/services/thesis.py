@@ -172,11 +172,11 @@ _REVIEW_FREQUENCY_DAYS: dict[str, int] = {
 # docs/specs/thesis/2026-07-16-thesis-staleness-v2.md
 # ---------------------------------------------------------------------------
 
-# |move since mint| that marks a thesis stale. PROVISIONAL: derived from the
-# universe 30d distribution (~5.7% exceedance) because the 7-day-old corpus
-# has a degenerate own distribution — MUST be re-verified against the actual
-# fire rate ~30d post-ship (target ~2-8%/month; fvb R-retune precedent).
-_PRICE_MOVE_THRESHOLD = 0.30
+# |move since mint| that marks a thesis stale. MEASURED (#2063): 0.30 fired on
+# ~16%/month of the real corpus (above the ~2-8% target); 0.45 fires ~5-6%
+# (scripts/thesis_staleness_fire_rate.py, 30d windows ending 2026-08-16/22).
+# Re-run that script and retune if the corpus or universe regime changes.
+_PRICE_MOVE_THRESHOLD = 0.45
 
 # Latest close older than this vs scan date → price rules NOT evaluated
 # (#2012 break-predicate freshness bound for price-derived inputs): a stale
@@ -495,7 +495,7 @@ def find_stale_instruments(
       4. a thesis_break_events row exists for the LATEST thesis (#2012,
          thesis_id equality — never a timestamp filter) → stale
          (reason: "break_fired")
-      5. |close_now − close_at_mint| / close_at_mint >= 0.30 (#1988,
+      5. |close_now − close_at_mint| / close_at_mint >= 0.45 (#1988,
          both closes > 0, latest close <= 10d old) → stale
          (reason: "price_move")
       6. close crossed OUTSIDE [bear, bull] having minted INSIDE it

@@ -813,10 +813,10 @@ Three structural data-driven regen triggers in `find_stale_instruments`
 (additive; #273 semantics + existing reason order preserved; ordered
 break_fired → price_move → band_exit → news_spike → cadence):
 
-- **price_move: |move since mint| ≥ 0.30** — universe-derived
-  (~5.7% 30d exceedance). **PROVISIONAL**: the 7-day-old corpus has a
-  degenerate own distribution; MUST re-verify the actual fire rate
-  ~30d post-ship (target ~2-8%/month; fvb R-retune precedent).
+- **price_move: |move since mint| ≥ 0.45** — MEASURED (#2063): the
+  original 0.30 (universe-derived) fired on ~16%/month of the real corpus;
+  0.45 fires 5.2-5.8%/month (target ~2-8%). Re-run
+  `scripts/thesis_staleness_fire_rate.py` if the regime changes.
 - **band_exit** — close outside [bear, bull] having minted INSIDE
   (arm-at-mint per #2012 Design 5; the 15/60 minted-outside class is
   premise and never fires). No state table: mint close is deterministic

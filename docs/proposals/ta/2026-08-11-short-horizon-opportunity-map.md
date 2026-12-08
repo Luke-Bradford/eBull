@@ -260,8 +260,12 @@ promoted candidates.
 2. Complete #2507's point-in-time mechanism state and finish #2523's production
    path. Broad snapshot breadth, prospective provider-industry identity and
    pure completed-session multi-horizon/dispersion/common-movement mathematics
-   are now implemented; candidate-owned loading, compact persistence and exact
-   intraday coverage remain.
+   are now implemented, and `strategy_decision_horizon_contexts` (migration 540,
+   `app/services/strategy_horizon_context.py`) persists the compact, versioned,
+   fail-closed aggregate per fired/refused decision with the mechanism state and
+   exact intraday coverage state. Candidate-owned panel loading remains: the
+   candidate supplies its point-in-time cohort panel and the frozen thresholds
+   (see `2026-12-06-2523-horizon-context-storage-budget.md`).
 3. Run #2522's source census against the exact sector-ETF residual contract.
    Do not open outcomes or substitute fixed 3/5/10-session exits until
    point-in-time mapping/membership and two-leg execution evidence exist.

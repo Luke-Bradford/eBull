@@ -9,7 +9,7 @@ unrelated SQL tweak living in that file would look like a rule change and
 invalidate every dependent signal.
 
 WHY THE RESEARCH CORPUS NEEDS ITS OWN READER. ``price_quarantine_store``
-already has ``usable_bar_filter_sql``, and it cannot be reused here for two
+already has ``usable_bar_join_sql``, and it cannot be reused here for two
 independent reasons:
 
 1. It is keyed on ``instrument_id``. The research corpus is keyed on

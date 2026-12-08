@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Refuse to go on while a REQUIRED value in the server env file is unset or
+# still a placeholder (#94). Run it after editing the file and before anything
+# starts:  sudo bash docs/deploy/ebull-check-env /etc/ebull/ebull.env
+#
+# Behind Caddy the API binds 127.0.0.1, so without EBULL_BOOTSTRAP_TOKEN the
+# first-run /setup must not be trusted to ask for a token. Postgres keeps the
+# password it first starts with, and SEC rejects a placeholder contact.
+set -u
+env_file="${1:-/etc/ebull/ebull.env}"
+set -a
+# shellcheck disable=SC1090
+. "$env_file" || { echo "cannot read $env_file" >&2; exit 1; }
+set +a
+
+problems=0
+fail() { echo "STOP: $1" >&2; problems=1; }
+
+token="${EBULL_BOOTSTRAP_TOKEN:-}"
+if [ "${#token}" -lt 32 ]; then
+  fail "EBULL_BOOTSTRAP_TOKEN must be 32+ random characters (openssl rand -hex 32)"
+fi
+case "${POSTGRES_PASSWORD:-}" in
+  "" | *change-me*) fail "POSTGRES_PASSWORD is empty or still the placeholder" ;;
+esac
+case "${DATABASE_URL:-}" in
+  *change-me*) fail "DATABASE_URL still holds the placeholder password" ;;
+  *":${POSTGRES_PASSWORD:-}@"*) ;;
+  *) fail "DATABASE_URL does not use POSTGRES_PASSWORD" ;;
+esac
+case "${SEC_USER_AGENT:-}" in
+  "" | *your-real-email*) fail "SEC_USER_AGENT needs your real contact email" ;;
+esac
+
+[ "$problems" -eq 0 ] && echo "ebull env OK: $env_file"
+exit "$problems"

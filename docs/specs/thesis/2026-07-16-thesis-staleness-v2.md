@@ -85,7 +85,7 @@ once theses age.
 
 ### New reason `price_move` (drawdown/spike since mint)
 
-Fires when `|close_now − close_at_mint| / close_at_mint ≥ 0.30`, where
+Fires when `|close_now − close_at_mint| / close_at_mint ≥ 0.45`, where
 `close_at_mint` is close at-or-before `latest_thesis.created_at::date`
 (`_close_at_or_before` contract, #2014) and `close_now` is the latest
 `price_daily` close.
@@ -101,18 +101,21 @@ regen would be a false trigger, and the regenerated thesis would anchor
 on the same stale price (#2014 stale_anchor class). Both guards apply
 identically to rule `band_exit` below.
 
-- Threshold 0.30 ≈ 5.7% of the universe on a rolling 30d basis — a real
+- Threshold 0.45 (retuned from 0.30, #2063) ≈ 5-6%/month of the real corpus — a real
   regime change for a long-horizon book, not noise; symmetric (a +30%
   melt-up invalidates a buy-zone as surely as a −30% crash invalidates
   a bear floor).
-- **Threshold is PROVISIONAL (flagged):** it rests on the universe
-  distribution as a surrogate because the thesis corpus is 7 days old
-  and its own move-since-mint distribution is degenerate (research
-  above). The honest treatment is surrogate-now + mandatory
-  re-verification on the ACTUAL fire rate over the real corpus ~30d
-  post-ship (fvb R-retune precedent, #2021/#2022): if trigger rate sits
-  outside ~2-8%/month, retune before the wide backfill multiplies the
-  corpus. Recorded as an implementation-slice acceptance gate.
+- **Threshold is MEASURED (#2063, 2026-12-06):** the original 0.30 was a
+  universe-distribution surrogate. Replaying the rule over the real dev corpus
+  (`scripts/thesis_staleness_fire_rate.py`, 30d windows ending 2026-08-16 and
+  2026-08-22, ~465 names) gave 0.30 -> 16.3-16.6%/month, above the ~2-8%
+  target, so it was retuned: 0.35 -> ~10%, 0.40 -> ~7-8%, **0.45 -> 5.2-5.8%**,
+  0.50 -> 3.4-3.8%, 0.60 -> 2.4-3.0%. Same windows: band_exit 2.2-3.4%/month,
+  news_spike ~28.5%/month (ticket asked only to verify price_move; news_spike
+  is left for its own follow-up). Caveat: the sweep is the peak |move| over the
+  window at a fixed corpus; at a higher threshold fewer regens occur, so the
+  true steady-state rate is approximate. Re-run the script if the corpus or
+  regime changes.
 - Self-rearming by construction: firing regenerates the thesis → new
   `created_at` → new baseline. No arm/baseline table needed.
 - Reason string: `price_move` with detail

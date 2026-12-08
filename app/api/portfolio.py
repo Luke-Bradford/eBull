@@ -41,6 +41,7 @@ from app.db.snapshot import snapshot_read
 from app.domain.positions import PositionSource
 from app.services.broker_settlement_arms import position_investment_type_label, position_is_underlying
 from app.services.fx import MINOR_UNITS, FxRateNotFound, convert, load_live_fx_rates_with_metadata
+from app.services.portfolio_book_analytics import exposure_summary, risk_summary
 from app.services.portfolio_value_history import (
     carry_forward_rate_map,
     native_amount,
@@ -49,6 +50,7 @@ from app.services.portfolio_value_history import (
     position_equity,
     reconstruct_units_at_day,
 )
+from app.services.reporting import gics_sectors
 from app.services.runtime_config import get_runtime_config
 from app.services.valuation import HoldingValuation, compute_portfolio_valuation
 
@@ -227,6 +229,28 @@ class RollingPnlResponse(BaseModel):
     periods: list[RollingPnlPeriod]
 
 
+class SectorExposureItem(BaseModel):
+    sector: str
+    market_value: Decimal
+    weight: Decimal
+
+
+class PortfolioExposureResponse(BaseModel):
+    total_market_value: Decimal
+    top_five_concentration: Decimal | None
+    sectors: list[SectorExposureItem]
+
+
+class PortfolioRiskMetricsResponse(BaseModel):
+    status: str
+    observations: int  # portfolio-return observations; beta uses aligned_observations
+    aligned_observations: int
+    beta: Decimal | None
+    volatility: Decimal | None
+    max_drawdown: Decimal | None
+    sharpe: Decimal | None
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -331,6 +355,83 @@ def _build_fx_rates_used(
 # ---------------------------------------------------------------------------
 # Endpoint
 # ---------------------------------------------------------------------------
+
+
+# Reader: frontend/src/pages/PortfolioPage.tsx#BookAnalytics (live allocation panel)
+@router.get("/exposure", response_model=PortfolioExposureResponse)
+def get_portfolio_exposure(
+    conn: psycopg.Connection[object] = Depends(get_conn),
+) -> PortfolioExposureResponse:
+    """Current marked holdings grouped by canonical GICS sector."""
+    valuation = compute_portfolio_valuation(conn)
+    ids = [holding.instrument_id for holding in valuation.holdings]
+    gics = gics_sectors(conn, ids)
+    result = exposure_summary(
+        [
+            (gics.get(holding.instrument_id) or holding.sector_name, Decimal(str(holding.market_value)))
+            for holding in valuation.holdings
+        ]
+    )
+    return PortfolioExposureResponse(
+        total_market_value=result.total_market_value,
+        top_five_concentration=result.top_five_concentration,
+        sectors=[
+            SectorExposureItem(sector=item.sector, market_value=item.market_value, weight=item.weight)
+            for item in result.sectors
+        ],
+    )
+
+
+# Reader: frontend/src/pages/PortfolioPage.tsx#BookAnalytics (portfolio risk panel)
+@router.get("/risk-metrics", response_model=PortfolioRiskMetricsResponse)
+def get_portfolio_risk_metrics(
+    conn: psycopg.Connection[object] = Depends(get_conn),
+) -> PortfolioRiskMetricsResponse:
+    """Risk from the auditable EOD book-value series, with explicit thin-history state."""
+    with conn.cursor(row_factory=psycopg.rows.dict_row) as cur:
+        cur.execute(
+            "SELECT snapshot_date, total_value FROM portfolio_eod_snapshots "
+            "WHERE total_value > 0 ORDER BY snapshot_date"
+        )
+        values = cur.fetchall()
+        cur.execute(
+            """
+            SELECT pd.price_date, pd.close
+            FROM price_daily pd JOIN instruments i USING (instrument_id)
+            WHERE i.symbol = 'SPX500' AND pd.close > 0
+            ORDER BY pd.price_date
+            """
+        )
+        benchmark = {row["price_date"]: Decimal(str(row["close"])) for row in cur.fetchall()}
+    pairs = [
+        (
+            Decimal(str(previous["total_value"])),
+            Decimal(str(current["total_value"])),
+            benchmark.get(previous["snapshot_date"]),
+            benchmark.get(current["snapshot_date"]),
+        )
+        for previous, current in zip(values, values[1:], strict=False)
+    ]
+    portfolio_returns = [
+        Decimal(str(current["total_value"])) / Decimal(str(previous["total_value"])) - Decimal("1")
+        for previous, current in zip(values, values[1:], strict=False)
+    ]
+    aligned = [
+        (now / before - Decimal("1"), benchmark_now / benchmark_before - Decimal("1"))
+        for before, now, benchmark_before, benchmark_now in pairs
+        if benchmark_before is not None and benchmark_now is not None
+    ]
+    result = risk_summary(portfolio_returns)
+    beta_result = risk_summary([item[0] for item in aligned], [item[1] for item in aligned])
+    return PortfolioRiskMetricsResponse(
+        status=result.status,
+        observations=result.observations,
+        aligned_observations=len(aligned),
+        beta=beta_result.beta if result.status == "ok" else None,
+        volatility=result.volatility,
+        max_drawdown=result.max_drawdown,
+        sharpe=result.sharpe,
+    )
 
 
 @router.get("", response_model=PortfolioResponse)

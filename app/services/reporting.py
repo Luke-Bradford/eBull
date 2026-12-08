@@ -22,9 +22,11 @@ import psycopg
 import psycopg.rows
 from psycopg.types.json import Jsonb
 
-from app.services.budget import FxRateUnavailable, compute_budget_state
+from app.services.budget import BudgetState, FxRateUnavailable, compute_budget_state
 from app.services.fx import FxRateNotFound, convert
 from app.services.sector_classification import resolve_sector_spdr
+from app.services.tax_ledger import current_tax_year
+from app.services.tax_view_reader import reserve_json
 from app.services.thesis_subject_identity import is_thesis_usable
 from app.services.valuation import PortfolioValuation, compute_portfolio_valuation
 
@@ -325,32 +327,40 @@ def _score_changes(
     return _select_rank_movers(collapsed, top_n=top_n), len(collapsed)
 
 
-def _budget_snapshot(conn: psycopg.Connection[Any]) -> dict[str, Any]:
-    """Current budget state via compute_budget_state.
+def _budget_state(conn: psycopg.Connection[Any], where: str) -> tuple[BudgetState, bool]:
+    """The current budget state and whether the GBP→USD conversion failed.
 
     Reporting paths must NOT hard-fail on a missing GBP→USD rate
     (#502 PR C, Codex round 2 finding 2). Reports are read-only
     snapshots — surfacing "FX unavailable" in-line is the right
     degrade for a weekly/monthly report, vs the execution-guard
-    fail-closed posture which actually blocks orders.
+    fail-closed posture which actually blocks orders. The exception carries the
+    GBP reserve that was computed, so the snapshot keeps it (3d-4a Design 7).
+
+    The caller owns the transaction and must hold it REPEATABLE READ: the reserve reads the effective tax
+    matching run in one snapshot.
     """
     try:
-        budget = compute_budget_state(conn)
-    except FxRateUnavailable:
-        logger.warning("_budget_snapshot: GBP→USD rate unavailable; emitting null tax/budget figures")
-        return {
-            "cash_balance": None,
-            "deployed_capital": None,
-            "estimated_tax_usd": None,
-            "available_for_deployment": None,
-            "fx_unavailable": True,
-        }
-    return {
+        return compute_budget_state(conn), False
+    except FxRateUnavailable as exc:
+        logger.warning("%s: GBP→USD rate unavailable; emitting the GBP reserve with null USD figures", where)
+        return exc.state, True
+
+
+def _budget_snapshot(conn: psycopg.Connection[Any]) -> dict[str, Any]:
+    """Current budget state via compute_budget_state, with the whole tax reserve."""
+    budget, fx_failed = _budget_state(conn, "_budget_snapshot")
+    snapshot: dict[str, Any] = {
         "cash_balance": _dec(budget.cash_balance),
         "deployed_capital": _dec(budget.deployed_capital),
         "estimated_tax_usd": _dec(budget.estimated_tax_usd),
         "available_for_deployment": _dec(budget.available_for_deployment),
+        "tax_reserve": reserve_json(budget.tax_reserve),
+        "conversion_diagnostic": budget.conversion_diagnostic,
     }
+    if fx_failed:
+        snapshot["fx_unavailable"] = True
+    return snapshot
 
 
 # ---------------------------------------------------------------------------
@@ -682,24 +692,19 @@ def _thesis_accuracy(
 
 
 def _tax_provision_snapshot(conn: psycopg.Connection[Any]) -> dict[str, Any]:
-    """Current tax provision from the budget service. Degrades to a
-    null snapshot when FX is unavailable rather than hard-failing
-    the monthly report (#502 PR C)."""
-    try:
-        budget = compute_budget_state(conn)
-    except FxRateUnavailable:
-        logger.warning("_tax_provision_snapshot: GBP→USD rate unavailable; emitting null")
-        return {
-            "estimated_tax_gbp": None,
-            "estimated_tax_usd": None,
-            "tax_year": None,
-            "fx_unavailable": True,
-        }
-    return {
+    """Current tax provision from the budget service: the whole reserve, its GBP and USD totals (None when the
+    reserve is unavailable, USD also None when the conversion failed) and the conversion diagnostic (#502 PR C)."""
+    budget, fx_failed = _budget_state(conn, "_tax_provision_snapshot")
+    snapshot: dict[str, Any] = {
         "estimated_tax_gbp": _dec(budget.estimated_tax_gbp),
         "estimated_tax_usd": _dec(budget.estimated_tax_usd),
-        "tax_year": budget.tax_year,
+        "tax_year": current_tax_year(),
+        "tax_reserve": reserve_json(budget.tax_reserve),
+        "conversion_diagnostic": budget.conversion_diagnostic,
     }
+    if fx_failed:
+        snapshot["fx_unavailable"] = True
+    return snapshot
 
 
 # ---------------------------------------------------------------------------
@@ -1386,7 +1391,7 @@ def _cover_and_performance(
     return cover, performance
 
 
-def _gics_sectors(
+def gics_sectors(
     conn: psycopg.Connection[Any],
     instrument_ids: list[int],
 ) -> dict[int, str]:
@@ -1803,7 +1808,7 @@ def generate_weekly_report(
         period_start=period_start,
         period_end=period_end,
     )
-    gics_by_id = _gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
+    gics_by_id = gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
     holdings = _holdings_section(
         valuation,
         prior_positions,
@@ -1895,7 +1900,7 @@ def generate_monthly_report(
         period_start=period_start,
         period_end=period_end,
     )
-    gics_by_id = _gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
+    gics_by_id = gics_sectors(conn, [h.instrument_id for h in valuation.holdings])
     holdings = _holdings_section(
         valuation,
         prior_positions,

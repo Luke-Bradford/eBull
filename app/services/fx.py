@@ -1,7 +1,8 @@
 """
 FX conversion service.
 
-Handles currency conversion for display purposes using live_fx_rates.
+Handles currency conversion for display purposes: eToro FX quotes
+(``app.services.fx_live``) over the Frankfurter ``live_fx_rates`` rows.
 Tax conversions do not use this module: their rate is the Bank of England
 series of #3616 slice 3b (``app.services.tax_fx``, tables ``tax_fx_*``),
 consumed by the slice 3c evidence lots. The sql/013 ``fx_rates`` table is
@@ -76,21 +77,27 @@ def convert(
 def load_live_fx_rates(
     conn: psycopg.Connection[Any],
 ) -> dict[tuple[str, str], Decimal]:
-    """Load all live FX rates into a lookup dict keyed by (from, to)."""
-    rows = conn.execute(
-        "SELECT from_currency, to_currency, rate FROM live_fx_rates",
-    ).fetchall()
-    return {(r[0], r[1]): r[2] for r in rows}
+    """Load all live FX rates into a lookup dict keyed by (from, to).
+
+    Display rates: eToro's own FX quotes where fresh (#281), Frankfurter otherwise.
+    """
+    return {k: v["rate"] for k, v in load_live_fx_rates_with_metadata(conn).items()}
 
 
 def load_live_fx_rates_with_metadata(
     conn: psycopg.Connection[Any],
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """Load live FX rates with quoted_at metadata for API responses."""
+    """Load live FX rates with quoted_at metadata for API responses.
+
+    Display rates: eToro's own FX quotes where fresh (#281), Frankfurter otherwise.
+    The order/budget path reads ``live_fx_rates`` directly and is not affected.
+    """
+    from app.services.fx_live import overlay_live_rates  # fx_live imports this module
+
     rows = conn.execute(
         "SELECT from_currency, to_currency, rate, quoted_at FROM live_fx_rates",
     ).fetchall()
-    return {(r[0], r[1]): {"rate": r[2], "quoted_at": r[3]} for r in rows}
+    return overlay_live_rates(conn, {(r[0], r[1]): {"rate": r[2], "quoted_at": r[3]} for r in rows})
 
 
 def convert_quote_fields(

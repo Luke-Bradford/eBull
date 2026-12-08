@@ -31,7 +31,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
 from app.api.auth import require_session_or_service_token
+from app.api.tax import DecimalStr, FlagResponse
 from app.db import get_conn
+from app.db.snapshot import snapshot_read
 from app.services.budget import (
     BudgetConfigCorrupt,
     FxRateUnavailable,
@@ -41,6 +43,8 @@ from app.services.budget import (
     record_capital_event,
     update_budget_config,
 )
+from app.services.tax_ledger import current_tax_year
+from app.services.tax_view_reader import TaxReserve, reserve_json
 from app.services.transaction_cost import (
     TransactionCostConfigCorrupt,
     get_transaction_cost_config,
@@ -61,19 +65,56 @@ router = APIRouter(
 # ---------------------------------------------------------------------------
 
 
+class ReserveYearResponse(BaseModel):
+    tax_year: str
+    cgt_gbp: DecimalStr
+    # The whole-amount provision for income lines (offshore income gains, unresolved gains): a buffer, not a
+    # computed income tax.
+    income_buffer_gbp: DecimalStr
+    total_gbp: DecimalStr
+    complete: bool
+
+
+class TaxReserveResponse(BaseModel):
+    """3d-4a Design 7's ``TaxReserve``: every GBP amount an exact decimal string; no amounts when unavailable."""
+
+    status: Literal["available", "incomplete", "unavailable"]
+    reason: str | None
+    reason_years: list[str]
+    matching_run_id: int | None
+    scenario: Literal["basic", "higher"]
+    labels: list[str]
+    figure_class: Literal["provisional"]
+    reasons: list[str]
+    assumption_ids: list[str]
+    # The defining sentence of each assumption id, from the one constant module.
+    assumption_definitions: dict[str, str]
+    flags: list[FlagResponse]
+    years: list[ReserveYearResponse]
+    total_gbp: DecimalStr | None
+
+
+def _reserve_response(reserve: TaxReserve) -> TaxReserveResponse:
+    return TaxReserveResponse.model_validate(reserve_json(reserve))
+
+
 class BudgetStateResponse(BaseModel):
     cash_balance: float | None
     deployed_capital: float
     mirror_equity: float
     working_budget: float | None
-    estimated_tax_gbp: float
-    estimated_tax_usd: float
+    # The operational totals the dashboard and budget arithmetic use. None when the reserve is unavailable, and
+    # the USD amount and availability are also None when the conversion failed (``conversion_diagnostic``).
+    estimated_tax_gbp: float | None
+    estimated_tax_usd: float | None
     gbp_usd_rate: float | None
     cash_buffer_reserve: float
     available_for_deployment: float | None
     cash_buffer_pct: float
     cgt_scenario: str
     tax_year: str
+    tax_reserve: TaxReserveResponse
+    conversion_diagnostic: Literal["fx_rate_unavailable"] | None
 
 
 class CapitalEventResponse(BaseModel):
@@ -156,27 +197,25 @@ def get_budget(
 ) -> BudgetStateResponse:
     """Compute and return a full budget state snapshot."""
     try:
-        state = compute_budget_state(conn)
+        # One snapshot: the reserve reads the effective tax matching run.
+        with snapshot_read(conn):
+            state = compute_budget_state(conn)
     except BudgetConfigCorrupt:
         logger.exception("budget config corrupt — cannot compute budget state")
         raise HTTPException(status_code=503, detail="budget configuration unavailable")
-    except FxRateUnavailable:
-        # Surface as 503 so the operator UI shows "FX unavailable"
-        # rather than a stale-zero tax estimate that misleads
-        # downstream BUY decisions.
-        logger.exception("budget compute failed: FX rate unavailable")
-        raise HTTPException(
-            status_code=503,
-            detail="FX rate unavailable; budget cannot be computed without a GBP→USD rate",
-        )
+    except FxRateUnavailable as exc:
+        # The GBP reserve is known; only its USD conversion failed. Keep the reserve and say so, rather than a
+        # 503 that hides it (3d-4a Design 7, FX).
+        logger.warning("budget compute: GBP→USD rate unavailable; returning the reserve without USD amounts")
+        state = exc.state
 
     return BudgetStateResponse(
         cash_balance=float(state.cash_balance) if state.cash_balance is not None else None,
         deployed_capital=float(state.deployed_capital),
         mirror_equity=float(state.mirror_equity),
         working_budget=float(state.working_budget) if state.working_budget is not None else None,
-        estimated_tax_gbp=float(state.estimated_tax_gbp),
-        estimated_tax_usd=float(state.estimated_tax_usd),
+        estimated_tax_gbp=float(state.estimated_tax_gbp) if state.estimated_tax_gbp is not None else None,
+        estimated_tax_usd=float(state.estimated_tax_usd) if state.estimated_tax_usd is not None else None,
         gbp_usd_rate=float(state.gbp_usd_rate) if state.gbp_usd_rate is not None else None,
         cash_buffer_reserve=float(state.cash_buffer_reserve),
         available_for_deployment=(
@@ -184,7 +223,9 @@ def get_budget(
         ),
         cash_buffer_pct=float(state.cash_buffer_pct),
         cgt_scenario=state.cgt_scenario,
-        tax_year=state.tax_year,
+        tax_year=current_tax_year(),
+        tax_reserve=_reserve_response(state.tax_reserve),
+        conversion_diagnostic=state.conversion_diagnostic,
     )
 
 

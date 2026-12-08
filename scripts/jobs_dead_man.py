@@ -34,7 +34,8 @@ in the status file, which is what lets a one-shot run de-duplicate.
 Each pass then runs the refusal-surface watch (``scripts/operator_alert_watch.py``:
 kill-switch changes, held execution blocks, sandbox and loss-limit entry
 refusals) on the same schedule, unless ``job_runs`` was unreadable. Its failure
-is logged and never changes this script's verdict or exit code.
+is logged and never changes this script's verdict or exit code. The same pass then runs
+the Needs-attention watch (``scripts/process_attention_watch.py``, #1515), under the same rule.
 
 ``--test-push`` sends one test notification and exits, to check the phone
 subscription. Runbook: ``docs/operator/runbooks/jobs-dead-man.md``.
@@ -225,6 +226,21 @@ def run_alert_watch() -> None:
         print(f"[jobs-dead-man] operator alert watch: {undelivered} notice(s) undelivered", file=sys.stderr, flush=True)
 
 
+def run_attention_watch() -> None:
+    """One Needs-attention pass (#1515), contained."""
+    try:
+        from scripts import process_attention_watch
+
+        undelivered = process_attention_watch.run()
+    except Exception as exc:  # noqa: BLE001 — the dead-man's own verdict must stand
+        print(f"[jobs-dead-man] process attention watch failed: {exc!r}", file=sys.stderr, flush=True)
+        return
+    if undelivered:
+        print(
+            f"[jobs-dead-man] process attention watch: {undelivered} notice(s) undelivered", file=sys.stderr, flush=True
+        )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--stale-after-s", type=float, default=_STALE_AFTER_S)
@@ -267,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     save_state(args.status_file, state)
     if error is None:
         run_alert_watch()
+        run_attention_watch()
     if not dark:
         return 0
     return 2 if delivered else 3

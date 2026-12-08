@@ -76,7 +76,7 @@ def _reconciliation(population: reader.Population) -> dict[str, Any]:
     total_gap = 0.0
     clipped = 0
     neutral_confidence = 0
-    value_thesis = 0
+    value_branches: Counter[reader.ValueBranch] = Counter()
     confidence_thesis = 0
     rows = 0
     for run in population.runs.values():
@@ -91,7 +91,7 @@ def _reconciliation(population: reader.Population) -> dict[str, Any]:
                 total_gap = max(total_gap, abs(stored.total_score - ra.rebuilt_key(stored.row, weights)))
             if stored.row.families["confidence"] == _NEUTRAL_CONFIDENCE:
                 neutral_confidence += 1
-            value_thesis += stored.value_from_thesis
+            value_branches[stored.value_branch] += 1
             confidence_thesis += stored.confidence_from_thesis
     return {
         "rows": rows,
@@ -99,7 +99,10 @@ def _reconciliation(population: reader.Population) -> dict[str, Any]:
         "max_abs_total_score_minus_key_full": total_gap,
         "clipped_rows": clipped,
         "confidence_at_neutral_share": neutral_confidence / rows if rows else None,
-        "branch_rows_value_thesis_path": value_thesis,
+        # Pre-#3624 thesis-path rows only: #3624 rows ("fundamentals_only") are counted apart.
+        "branch_rows_value_thesis_path": value_branches["thesis_targets"],
+        "branch_rows_value_fallback_no_thesis": value_branches["fallback_no_thesis"],
+        "branch_rows_value_fundamentals_only_3624": value_branches["fundamentals_only"],
         "branch_rows_confidence_from_thesis": confidence_thesis,
     }
 

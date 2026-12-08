@@ -1,3 +1,14 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Terminal feel (#317): numeric columns are monospace + tabular so digits
+   align down a table. Cells already marked `tabular-nums` are the numeric ones;
+   `data-numeric` opts any other element in. Deliberately NOT keyed on
+   `text-right`, which also holds buttons and text. */
+td.tabular-nums,
+th.tabular-nums,
+[data-numeric] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}

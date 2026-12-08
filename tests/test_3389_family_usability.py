@@ -35,11 +35,11 @@ class TestNoInputPathsAreMarked:
     @pytest.mark.parametrize(
         ("kwargs", "missing"),
         [
-            ({"base_value": 120.0, "bear_value": 80.0, "current_price": None}, True),
-            ({"base_value": None, "bear_value": None, "current_price": 0.0}, True),
-            ({"base_value": None, "bear_value": None, "current_price": 100.0}, True),
-            ({"base_value": None, "bear_value": None, "current_price": 100.0, "pe_ratio": 15.0}, False),
-            ({"base_value": 120.0, "bear_value": None, "current_price": 100.0}, False),
+            ({"current_price": None, "pe_ratio": 15.0}, True),
+            ({"current_price": 0.0}, True),
+            ({"current_price": 100.0}, True),
+            ({"current_price": 100.0, "pe_ratio": 15.0}, False),
+            ({"current_price": 100.0, "fcf_yield": 0.05}, False),
         ],
     )
     def test_value(self, kwargs: dict[str, float | None], missing: bool) -> None:
@@ -94,7 +94,7 @@ class TestFamilyUsability:
         notes = {family: [] for family in FAMILIES}
         notes["confidence"] = [NO_INPUT_NOTE]  # the rejected thesis carried the confidence
         notes["sentiment"] = [NO_INPUT_NOTE]  # unrelated absence stays "missing"
-        # value found a fundamentals fallback, so it is usable despite the rejected thesis
+        # value came from fundamentals alone, so it is usable despite the rejected thesis
         result = family_usability(notes, thesis_fed=frozenset(), thesis_stale=False, thesis_quarantined=True)
         assert result["confidence"] == "quarantined"
         assert result["sentiment"] == "missing"

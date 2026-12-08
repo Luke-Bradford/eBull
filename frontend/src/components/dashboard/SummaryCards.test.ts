@@ -17,6 +17,22 @@ function budget(overrides: Partial<BudgetStateResponse>): BudgetStateResponse {
     cash_buffer_pct: 0.05,
     cgt_scenario: "higher",
     tax_year: "2026/27",
+    tax_reserve: {
+      status: "incomplete",
+      reason: null,
+      reason_years: [],
+      matching_run_id: 8,
+      scenario: "higher",
+      labels: ["demo", "account_only_hypothetical"],
+      figure_class: "provisional",
+      reasons: [],
+      assumption_ids: [],
+      assumption_definitions: {},
+      flags: [],
+      years: [],
+      total_gbp: "0",
+    },
+    conversion_diagnostic: null,
     ...overrides,
   };
 }

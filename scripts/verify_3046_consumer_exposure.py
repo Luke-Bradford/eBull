@@ -292,7 +292,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/services/ranking_ablation_reader.py",
-        420,
+        442,
         "_REGIME_BENCHMARK_SQL (#1822 regime labels)",
         "WINDOWED",
         ("benchmark_propagation",),
@@ -311,7 +311,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     ),
     Occurrence(
         "app/services/reporting.py",
-        1091,
+        1096,
         "_close (period endpoints)",
         "COMPOSED",
         ("caller_span_whole_history",),
@@ -369,6 +369,14 @@ INVENTORY: tuple[Occurrence, ...] = (
         "carry-forward series over the requested span",
     ),
     Occurrence(
+        "app/api/portfolio.py",
+        400,
+        "portfolio-risk benchmark closes",
+        "WINDOWED",
+        ("caller_span_whole_history",),
+        "SPX500 return pairs aligned to the full available EOD portfolio series",
+    ),
+    Occurrence(
         "app/api/instruments.py",
         1232,
         "price-history (max range)",
@@ -407,6 +415,14 @@ INVENTORY: tuple[Occurrence, ...] = (
         "price anchor row",
         "DERIVED_COLUMN",
         (*_RETURN_COLS, *_TA_TREND_COLS, "rsi_14", "macd_histogram", "atr_14", "volatility_30d"),
+    ),
+    Occurrence(
+        "app/mcp_server.py",
+        231,
+        "instrument detail technical signals",
+        "DERIVED_COLUMN",
+        (*_RETURN_COLS, *_TA_COLS, "volatility_30d"),
+        "latest raw price row exposed to the conversational reader, including stored return and TA columns",
     ),
     Occurrence(
         "app/services/thesis_break_scan.py", 109, "regime metrics", "DERIVED_COLUMN", (*_TA_TREND_COLS, "rsi_14")
@@ -472,7 +488,7 @@ INVENTORY: tuple[Occurrence, ...] = (
     Occurrence("app/services/scoring.py", 1378, "price-history depth", "METADATA"),
     Occurrence("app/services/scoring.py", 1733, "price-history depth (bulk)", "METADATA"),
     Occurrence("app/services/scoring.py", 2277, "eligibility EXISTS", "METADATA"),
-    Occurrence("app/api/scores.py", 837, "not-scored eligibility EXISTS (#3389 d)", "METADATA"),
+    Occurrence("app/api/scores.py", 905, "not-scored eligibility EXISTS (#3389 d)", "METADATA"),
     Occurrence("app/workers/scheduler.py", 664, "eligibility EXISTS", "METADATA"),
     Occurrence("app/workers/scheduler.py", 3175, "_T3_CANDLE_SELECT last_bar", "METADATA"),
     Occurrence("app/workers/scheduler.py", 3418, "post-refresh usable count", "METADATA"),

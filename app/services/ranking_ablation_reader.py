@@ -60,9 +60,26 @@ LANE_CURRENCY: Final = "USD"
 WITNESS_JOB: Final = "morning_candidate_review"
 WITNESS_STATUS: Final = "success"
 #: The branch markers ``scoring.compute_score`` writes into ``explanation`` (``_value_score``'s
-#: fallback note, and the confidence default). Both predate v1.5; a test pins them to the writer.
+#: note, and the confidence default); a test pins them to the writer. Before #3624 the writer
+#: wrote "fundamentals fallback (no thesis)" only when it had no thesis, and the thesis path
+#: used the thesis's absolute targets. Since #3624 value never uses the targets and every row
+#: carries "fundamentals only". v1.5 was not bumped, so this marker is what tells the two apart.
 VALUE_FALLBACK_MARKER: Final = "fundamentals fallback"
+VALUE_FUNDAMENTALS_ONLY_MARKER: Final = "fundamentals only"
 CONFIDENCE_NO_THESIS_MARKER: Final = "confidence: no thesis"
+
+#: The value branch a stored row was written on. The first two are pre-#3624 rows, the third
+#: is a #3624 row; the census counts each on its own so the two definitions never mix.
+ValueBranch = Literal["thesis_targets", "fallback_no_thesis", "fundamentals_only"]
+
+
+def value_branch(explanation: str) -> ValueBranch:
+    if VALUE_FUNDAMENTALS_ONLY_MARKER in explanation:
+        return "fundamentals_only"
+    if VALUE_FALLBACK_MARKER in explanation:
+        return "fallback_no_thesis"
+    return "thesis_targets"
+
 
 WitnessRefusal = Literal["no_witness", "ambiguous_witness"]
 
@@ -92,9 +109,14 @@ class StoredRow:
     row: ScoreRow
     raw_total: float
     total_score: float | None
-    #: The branch the writer recorded: value on its thesis path, confidence from a thesis.
-    value_from_thesis: bool
+    #: The branches the writer recorded: value (see ``ValueBranch``), confidence from a thesis.
+    value_branch: ValueBranch
     confidence_from_thesis: bool
+
+    @property
+    def value_from_thesis(self) -> bool:
+        """Value used the thesis's absolute targets: a pre-#3624 thesis-path row only."""
+        return self.value_branch == "thesis_targets"
 
 
 @dataclass(frozen=True)
@@ -181,7 +203,7 @@ def build_population(rows: Iterable[Sequence[Any]]) -> Population:
             row=parsed,
             raw_total=float(raw_total),
             total_score=_as_float(total_score),
-            value_from_thesis=VALUE_FALLBACK_MARKER not in text,
+            value_branch=value_branch(text),
             confidence_from_thesis=CONFIDENCE_NO_THESIS_MARKER not in text,
         )
     return Population(
@@ -510,6 +532,9 @@ __all__ = [
     "execute",
     "LANE_CURRENCY",
     "VALUE_FALLBACK_MARKER",
+    "VALUE_FUNDAMENTALS_ONLY_MARKER",
+    "ValueBranch",
+    "value_branch",
     "WITNESS_JOB",
     "WITNESS_STATUS",
     "JobWindow",

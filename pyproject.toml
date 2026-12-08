@@ -44,6 +44,7 @@ dependencies = [
   # file (spec rule 7), not the OS zone path, and binds its version into the
   # bundle POLICY hash -- so it is pinned exactly; a bump invalidates bundles.
   "tzdata==2026.1",
+  "mcp==2.3.0",
 ]
 
 [tool.uv]

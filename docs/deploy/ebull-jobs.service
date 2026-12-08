@@ -1,0 +1,46 @@
+# eBull jobs daemon (scheduler, ingest, SEC lanes) -- install to
+# /etc/systemd/system/ (#94).
+#
+# Runs `python -m app.jobs` directly. NOT app.jobs.dev_reload: that is the dev
+# file-watching supervisor and is a pass-through outside a dev-like APP_ENV.
+#
+# Singleton: the daemon takes a Postgres advisory lock at boot and exits
+# fatally if another copy holds it. systemd stops the old process fully before
+# starting the new one, so a restart never overlaps.
+#
+# Restart=always covers both exits that matter: code 3 (the daemon stopped
+# itself at EBULL_JOBS_MEMORY_CEILING_MB and wants a fresh worker) and a crash.
+[Unit]
+Description=eBull jobs daemon
+After=network-online.target docker.service ebull-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ebull
+Group=ebull
+WorkingDirectory=/opt/ebull
+# docker.service only orders against the Docker daemon, not the Postgres
+# container. Wait until the database accepts a connection so the first start
+# after a reboot does not log connection errors: 30 tries of up to 3s connect
+# plus 2s sleep, so up to 150 seconds, inside TimeoutStartSec (which covers
+# ExecStartPre too).
+TimeoutStartSec=180
+# ($$ is systemd's escape for a literal $.)
+ExecStartPre=/bin/bash -c 'for i in $$(seq 30); do /opt/ebull/.venv/bin/python -c "import sys, psycopg; psycopg.connect(sys.argv[1], connect_timeout=3).close()" "$$DATABASE_URL" && exit 0; sleep 2; done; exit 1'
+EnvironmentFile=/etc/ebull/ebull.env
+ExecStart=/opt/ebull/.venv/bin/python -m app.jobs
+Restart=always
+RestartSec=10
+# SIGTERM starts a graceful drain that waits for in-flight syncs and ingests;
+# it routinely runs past two minutes. Give it 10 minutes before SIGKILL.
+TimeoutStopSec=600
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/ebull
+
+[Install]
+WantedBy=multi-user.target
