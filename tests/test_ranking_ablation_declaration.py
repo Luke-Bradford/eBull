@@ -708,4 +708,4 @@ def test_route_f_stays_on_the_cost_model_it_froze_under() -> None:
     assert rule_identities["cost_model"] == V4_COST_MODEL_ID
     series = {1: ranking_ablation_readout.SeriesPrices(opens={0: 50.0}, closes={}, dividends={}, terminal_ordinal=None)}
     half_spread = ranking_ablation_readout._half_spread(series, basis="as_traded")
-    assert half_spread(1, 0, None) == float(Decimal("0.509") / 200) + 0.0  # v4's $20-100 band, $0 commission
+    assert half_spread(1, 0, "arm") ==float(Decimal("0.509") / 200) + 0.0  # v4's $20-100 band, $0 commission
