@@ -14,7 +14,8 @@ eToro US-equity listing. Measured:
   1,000 largest by a size proxy (latest SEC shares outstanding times the last captured close).
 * **M2, obligation 7 (splits):** per instrument, the ratio of the own-session close to today's back-adjusted
   ``price_daily`` close across captured sessions. A split eToro has applied since the capture steps that ratio on its
-  session (:func:`ratio_steps`). Large raw moves with no step are listed as unexplained (:func:`unexplained_jumps`).
+  session (:func:`ratio_steps`). Large raw moves with no step are listed as unexplained (:func:`unexplained_jumps`),
+  apart from those that cross an uncaptured open session (:func:`split_at_capture_gaps`).
 * **M3, obligation 9 (dividends):** each calendar capture parsed by
   :func:`app.services.etoro_dividend_calendar.parse_calendar`. Per (ticker, ex-date): the days from ex-date to first
   sighting, amount revisions, and the share that maps to one population instrument. Amounts beside the 8-K
@@ -56,6 +57,7 @@ JUMP_LOG: Final = math.log(1.6)
 #: A dividend_events row within this many days of the calendar ex-date is the same event.
 MATCH_DAYS: Final = 3
 STATEMENT_TIMEOUT: Final = "300s"
+TIMEOUT_SQL: Final = "SELECT set_config('statement_timeout', %s, false)"
 #: #3621's MAX: at least 15 adjacent-session returns in the window.
 MAX_MIN_RETURNS: Final = 15
 #: The step-3 universe size, for the large-cap cut of M1.
@@ -178,6 +180,20 @@ def unexplained_jumps(captured: Mapping[date, float], steps: Iterable[Step]) -> 
         if not any(a < q and p < b for a, b in spans):
             out.append((p, q))
     return out
+
+
+def split_at_capture_gaps(
+    jumps: Iterable[tuple[date, date]], open_sessions: Iterable[date]
+) -> tuple[list[tuple[date, date]], list[tuple[date, date]]]:
+    """Split ``jumps`` into moves between adjacent open sessions and moves that span an uncaptured open session (a
+    capture gap). A gap-spanning move bundles several sessions' returns, so it is not evidence of an unrecorded
+    adjustment on its own."""
+    days = sorted(open_sessions)
+    adjacent: list[tuple[date, date]] = []
+    gap_spanning: list[tuple[date, date]] = []
+    for p, q in jumps:
+        (gap_spanning if any(p < d < q for d in days) else adjacent).append((p, q))
+    return adjacent, gap_spanning
 
 
 def calendar_lifecycle(sightings: Iterable[CalendarSighting]) -> dict[str, Any]:
@@ -312,7 +328,7 @@ def _capture_days(conn: psycopg.Connection[Any]) -> dict[str, Any]:
 
 
 def measure(conn: psycopg.Connection[Any]) -> dict[str, Any]:
-    conn.execute(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
+    conn.execute(TIMEOUT_SQL, (STATEMENT_TIMEOUT,))
     population = dict(conn.execute(_POPULATION_SQL, (STOCK_TYPE, list(US_EXCHANGES))).fetchall())
     ids = list(population)
     by_symbol: dict[str, list[int]] = defaultdict(list)
@@ -366,7 +382,9 @@ def measure(conn: psycopg.Connection[Any]) -> dict[str, Any]:
     classified = {i: split_steps(ratio_steps(own[i], adjusted.get(i, {}))) for i in own}
     stepped = {i: s for i, (s, _) in classified.items() if s}
     revised_bars = sum(len(r) for _, r in classified.values())
-    jumps = {i: unexplained_jumps(own[i], classified[i][0]) for i in own}
+    split = {i: split_at_capture_gaps(unexplained_jumps(own[i], classified[i][0]), sessions) for i in own}
+    jumps = {i: adjacent for i, (adjacent, _) in split.items()}
+    gap_jumps = {i: spanning for i, (_, spanning) in split.items()}
 
     sightings: list[CalendarSighting] = []
     unparsed = 0
@@ -467,6 +485,10 @@ def measure(conn: psycopg.Connection[Any]) -> dict[str, Any]:
                 ({"symbol": population[i], "from": str(p), "to": str(q)} for i, js in jumps.items() for p, q in js),
                 key=lambda r: (r["to"], r["symbol"]),
             ),
+            "gap_spanning_jumps": sorted(
+                ({"symbol": population[i], "from": str(p), "to": str(q)} for i, js in gap_jumps.items() for p, q in js),
+                key=lambda r: (r["to"], r["symbol"]),
+            ),
         },
         "m3_dividends": {
             **calendar_lifecycle(sightings),
@@ -487,6 +509,7 @@ def main() -> None:
     summary["m2_splits"] = {k: v for k, v in result["m2_splits"].items() if not isinstance(v, list)}
     summary["m2_splits"]["steps"] = len(result["m2_splits"]["steps"])
     summary["m2_splits"]["unexplained_jumps"] = len(result["m2_splits"]["unexplained_jumps"])
+    summary["m2_splits"]["gap_spanning_jumps"] = len(result["m2_splits"]["gap_spanning_jumps"])
     print(json.dumps(summary, indent=1))
 
 

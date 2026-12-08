@@ -50,8 +50,11 @@ Every day missed is lost: eToro keeps no history of any of the three.
 **M2, obligation 7 (splits).** Each instrument's own-session closes beside today's back-adjusted closes. A split eToro
 applied after the capture steps the ratio on its session. 116 persistent steps in 115 of 5,803 instruments, plus 13
 one-bar revisions (a ±2% step reversed the next session: eToro re-served one bar). The steps are nearly all small-cap
-reverse splits (ratios 5, 8, 10, 20, 40, 100); 3 fall in the top 1,000. 375 raw moves beyond ×1.6 have no step; 112 of them
-span the 10-29..11-04 capture gap.
+reverse splits (ratios 5, 8, 10, 20, 40, 100); 3 fall in the top 1,000. 375 raw moves beyond ×1.6 have no step. The
+measurement lists them in two fields. 217 (`unexplained_jumps`) are between adjacent open sessions, and none of those
+is in the top 1,000. 158 (`gap_spanning_jumps`) cross an open session with no capture for that name, so each one
+bundles several sessions' returns: 112 cross the 10-29..11-04 gap, 8 cross 11-30 and 38 cross a session missing for
+that name alone.
 
 **M3, obligation 9 (dividends).** 1,483 (ticker, ex-date) events in 45 captures; 5 rows did not parse; 66 events
 (4.5%) changed amount between captures; 1,249 map to exactly one population instrument. 342 events went ex before the first capture and are left out of

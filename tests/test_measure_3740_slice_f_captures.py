@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 
 from scripts.measure_3740_slice_f_captures import (
+    TIMEOUT_SQL,
     CalendarSighting,
     ClosingRow,
     agreement,
@@ -18,6 +19,7 @@ from scripts.measure_3740_slice_f_captures import (
     missing_sessions,
     parse_closing_prices,
     ratio_steps,
+    split_at_capture_gaps,
     split_steps,
     spy_instrument,
     unexplained_jumps,
@@ -135,6 +137,20 @@ def test_an_unexplained_jump_is_a_large_move_with_no_ratio_step() -> None:
     assert unexplained_jumps(captured, steps=[]) == [(sessions[0], sessions[1])]
     covered = ratio_steps(captured, {sessions[0]: 25.0, sessions[1]: 25.0, sessions[2]: 25.0})
     assert unexplained_jumps(captured, steps=covered) == []
+
+
+def test_a_jump_across_a_capture_gap_is_labelled_apart_from_an_adjacent_session_jump() -> None:
+    # 10-29..11-04 are open sessions with no capture: a 10-28 -> 11-05 move spans five sessions, not one.
+    jumps = [(date(2026, 10, 28), date(2026, 11, 5)), (date(2026, 11, 5), date(2026, 11, 6))]
+    open_sessions = [date(2026, 10, 28), date(2026, 10, 29), date(2026, 11, 4), date(2026, 11, 5), date(2026, 11, 6)]
+    adjacent, gap_spanning = split_at_capture_gaps(jumps, open_sessions)
+    assert adjacent == [(date(2026, 11, 5), date(2026, 11, 6))]
+    assert gap_spanning == [(date(2026, 10, 28), date(2026, 11, 5))]
+
+
+def test_the_statement_timeout_is_set_through_a_bound_parameter() -> None:
+    assert "%s" in TIMEOUT_SQL
+    assert "{" not in TIMEOUT_SQL
 
 
 # --------------------------------------------------------------------------- calendar
