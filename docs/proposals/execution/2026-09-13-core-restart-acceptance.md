@@ -747,11 +747,14 @@ the normal executor: `_execute_core_sell` obtains a close-side what-if quote,
 persists one close quote, and hands the exact owned position to the close manager.
 A later parent process resumes the accepted close.
 
-The assertions are deliberately economic as well as stateful: one entry mutation,
-one close mutation, one close-quote row, one submitted close transition, then zero
-active ownership and a closed trade. A duplicate entry or duplicate close fails the
-broker counters; a missing close-side quote fails the persisted quote assertion;
-and a release omission fails the active-ownership assertion.
+The assertions are deliberately economic as well as stateful: one entry submission,
+then one separate close submission, one close-quote row, one submitted close
+transition, then zero active ownership and a closed trade. The test records the
+entry counter before rebalance (one entry, zero closes), then requires that the
+entry counter stays unchanged while the independent close counter increments once.
+A duplicate entry or duplicate close therefore fails separately; a missing
+close-side quote fails the persisted quote assertion; and a release omission fails
+the active-ownership assertion.
 
 This is deterministic fake-broker evidence only. It does not prove broker-specific
 demo behaviour, partial fills, credential rotation, or exact realised-P&L

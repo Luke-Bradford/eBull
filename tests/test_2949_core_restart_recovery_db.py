@@ -224,6 +224,9 @@ def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_pos
     assert [result.state for result in reconcile_backlog(ebull_test_conn, broker=_provider(broker), limit=20)] == [
         "resolved"
     ]
+    entry_broker_state = broker.read()
+    assert entry_broker_state["mutation_calls"] == 1
+    assert entry_broker_state["close_calls"] == 0
     _retarget_core_to_30_percent(ebull_test_conn)
 
     rebalance = run_engine_until_fault(database_url=test_database_url(), workdir=core_world, fault="none")
@@ -240,10 +243,8 @@ def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_pos
     ebull_test_conn.commit()
     assert quote_count == (1,)
     broker_state = broker.read()
-    accepted_entry_calls = broker_state["mutation_calls"]
-    accepted_close_calls = broker_state["close_calls"]
-    assert accepted_entry_calls == 1
-    assert accepted_close_calls == 1
+    assert broker_state["mutation_calls"] == entry_broker_state["mutation_calls"]
+    assert broker_state["close_calls"] == entry_broker_state["close_calls"] + 1
 
     ownership = ebull_test_conn.execute(
         """
@@ -269,8 +270,8 @@ def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_pos
     # Releasing the ownership is the currently durable capital-release boundary.
     # Exact realised-P&L attribution remains the separate accounting prerequisite.
     recovered_broker_state = broker.read()
-    assert recovered_broker_state["mutation_calls"] == accepted_entry_calls
-    assert recovered_broker_state["close_calls"] == accepted_close_calls
+    assert recovered_broker_state["mutation_calls"] == entry_broker_state["mutation_calls"]
+    assert recovered_broker_state["close_calls"] == entry_broker_state["close_calls"] + 1
 
 
 # ---------------------------------------------------------------------------
