@@ -96,6 +96,7 @@ from app.services.signal_ledger import resolve_fills
 from app.services.strategies.s1_time_series_momentum import S1_STRATEGY_ID, s1_identity, s1_signals
 from app.services.strategies.s3_mean_reversion_in_trend import S3_STRATEGY_ID, s3_identity, s3_signals
 from app.services.strategies.validated_universe import load_validated_universe
+from app.services.universe_selection import vendor_for
 
 # ⚠ REUSED, not re-derived. `scripts` is a package and phase 5a already built
 # the corpus→positions path; a second copy of it here would be a second place
@@ -471,10 +472,12 @@ def positions(*, limit: int | None) -> int:
     with psycopg.connect(settings.database_url) as conn:
         universe = load_validated_universe(conn)
         print(f"  validated universe {len(universe)} instruments (US stocks ex-ETF, §4.0)", flush=True)
+        # ⚠ One vendor: the archive UNIVERSE is pinned to (#3545). A second archive was loaded
+        # later, so an unscoped read finds two series for most instruments and refuses below.
         pairs = conn.execute(
             "SELECT instrument_id, series_id FROM research_price_series "
-            "WHERE instrument_id = ANY(%(ids)s) ORDER BY instrument_id, series_id",
-            {"ids": list(universe)},
+            "WHERE instrument_id = ANY(%(ids)s) AND vendor = %(vendor)s ORDER BY instrument_id, series_id",
+            {"ids": list(universe), "vendor": vendor_for(UNIVERSE)},
         ).fetchall()
         instruments = {int(row[0]) for row in pairs}
         if len(instruments) != len(pairs):

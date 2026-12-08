@@ -21,7 +21,7 @@ results from the rule they ran under.
 "trade where the cost model charges least", so the gate reads
 ``min(BANDS, key=p75_spread_pct)`` — the mirror of ``cost_model``'s own
 ``UNKNOWN_NOMINAL_PRICE_BAND = max(BANDS, key=...)``. They are the same band today
-(``>=$100`` at 0.322% against 0.509 / 0.571 / 1.450) and ``_check_gate_is_expressible``
+(``>=$100`` at 0.252% against 0.471 / 1.149 / 5.794 under v5, #3545) and ``_check_gate_is_expressible``
 asserts at IMPORT that they still are.
 
 ⚠⚠ AND THAT ASSERTION IS NOT PEDANTRY. A recalibration that made a BOUNDED band the
