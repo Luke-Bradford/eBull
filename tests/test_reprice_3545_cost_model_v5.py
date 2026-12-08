@@ -45,9 +45,9 @@ def test_a_module_first_imported_inside_the_block_is_restored_too() -> None:
     try:
         with priced_with(V4_BANDS):
             late = types.ModuleType(name)
-            late.BANDS = cost_model.BANDS  # what `from cost_model import BANDS` binds in the block
+            vars(late)["BANDS"] = cost_model.BANDS  # what `from cost_model import BANDS` binds in the block
             sys.modules[name] = late
-        assert late.BANDS is cost_model.BANDS
-        assert late.BANDS is not V4_BANDS
+        assert vars(late)["BANDS"] is cost_model.BANDS
+        assert vars(late)["BANDS"] is not V4_BANDS
     finally:
         sys.modules.pop(name, None)
