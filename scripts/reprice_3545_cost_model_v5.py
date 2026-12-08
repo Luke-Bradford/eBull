@@ -23,7 +23,7 @@ import argparse
 import hashlib
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
@@ -36,28 +36,42 @@ _REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 FEASIBILITY_RECORD: Final = _REPO_ROOT / "docs/research/3620-condition4-feasibility.json"
 
 
-def _rebind(old: dict[str, object], new: dict[str, object]) -> None:
-    """In every loaded module, point each name bound to ``old[name]`` at ``new[name]``.
+def _namespaces(skip: Collection[str] = ()) -> list[tuple[str, dict[str, object]]]:
+    """Every loaded module's namespace, by module name, except those in ``skip``."""
+    out: list[tuple[str, dict[str, object]]] = []
+    for module_name, module in list(sys.modules.items()):
+        namespace = getattr(module, "__dict__", None)
+        if module_name not in skip and isinstance(namespace, dict):
+            out.append((module_name, namespace))
+    return out
+
+
+def _rebind(
+    namespaces: list[tuple[str, dict[str, object]]], old: dict[str, object], new: dict[str, object]
+) -> list[tuple[dict[str, object], str, object]]:
+    """In ``namespaces``, point each name bound to ``old[name]`` at ``new[name]``; return what was changed.
 
     ``from cost_model import BANDS`` gives the importer its own binding (``execution_tca``, ``hunt_compute``,
     ``verify_2240_cost_model``, ...), so swapping only ``cost_model``'s would leave those on the old table.
     Matching by identity touches only bindings of the very table being swapped.
     """
-    for module in list(sys.modules.values()):
-        namespace = getattr(module, "__dict__", None)
-        if not isinstance(namespace, dict):
-            continue
+    changed: list[tuple[dict[str, object], str, object]] = []
+    for _module_name, namespace in namespaces:
         for name, value in old.items():
             if namespace.get(name) is value:
+                changed.append((namespace, name, value))
                 namespace[name] = new[name]
+    return changed
 
 
 @contextmanager
 def priced_with(bands: tuple[PriceBand, ...]) -> Iterator[None]:
     """Price everything in this process with ``bands`` until the block exits.
 
-    Every loaded module's ``BANDS`` and ``UNKNOWN_NOMINAL_PRICE_BAND`` bindings are swapped, and on exit every
-    binding of the swapped tables is put back, including one made by a module first imported inside the block.
+    Every loaded module's ``BANDS`` and ``UNKNOWN_NOMINAL_PRICE_BAND`` bindings of the live table are swapped. On
+    exit exactly those bindings are put back, and a module first imported inside the block has its bindings of
+    the swapped table pointed back at the live one. A module that held the swapped table before the block (one
+    bound to ``V4_BANDS`` under either name, say) is left as it was.
     ⚠ Values DERIVED from the table at import (s12's ``CHEAPEST_BAND``) are not re-derived. Neither arm below
     reads one.
     """
@@ -70,11 +84,14 @@ def priced_with(bands: tuple[PriceBand, ...]) -> Iterator[None]:
         "BANDS": bands,
         "UNKNOWN_NOMINAL_PRICE_BAND": max(bands, key=lambda band: band.p75_spread_pct),
     }
-    _rebind(live, swapped)
+    before = _namespaces()
+    changed = _rebind(before, live, swapped)
     try:
         yield
     finally:
-        _rebind(swapped, live)
+        for namespace, name, value in changed:
+            namespace[name] = value
+        _rebind(_namespaces(skip={module_name for module_name, _ in before}), swapped, live)
 
 
 def feasibility_3620() -> int:

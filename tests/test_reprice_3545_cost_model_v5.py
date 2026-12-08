@@ -51,3 +51,17 @@ def test_a_module_first_imported_inside_the_block_is_restored_too() -> None:
         assert vars(late)["BANDS"] is not V4_BANDS
     finally:
         sys.modules.pop(name, None)
+
+
+def test_a_module_already_bound_to_the_swapped_table_keeps_it_after_the_block() -> None:
+    """Exit restores what entry changed; it must not rewrite a binding that held the swapped table all along."""
+    name = "_reprice_3545_bound_to_v4"
+    early = types.ModuleType(name)
+    vars(early)["BANDS"] = V4_BANDS
+    sys.modules[name] = early
+    try:
+        with priced_with(V4_BANDS):
+            pass
+        assert vars(early)["BANDS"] is V4_BANDS
+    finally:
+        sys.modules.pop(name, None)
