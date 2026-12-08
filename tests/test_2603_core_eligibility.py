@@ -53,10 +53,11 @@ def row(
     allow_open_position: bool = True,
     min_position_exposure: Decimal | None = Decimal("10"),
     max_units_per_order: Decimal | None = Decimal("134"),
+    symbol: str = "SPY.RTH",
 ) -> BrokerInstrumentEligibility:
     return BrokerInstrumentEligibility(
         instrument_id=instrument_id,
-        symbol="SPY.RTH",
+        symbol=symbol,
         min_position_exposure=min_position_exposure,
         max_units_per_order=max_units_per_order,
         allow_open_position=allow_open_position,
@@ -173,6 +174,35 @@ def test_the_spy_rth_shape_proves_the_underlying() -> None:
     assert assessment.direction == "long"
     assert assessment.qualifying_arm_count == 1
     assert assessment.leverage_values == (1,)
+
+
+def test_the_cspx_l_shape_proves_the_underlying() -> None:
+    """#3781: CSPX.L (3434), the planned UK-reporting-fund core, passes the same evaluator.
+
+    Shape from the live demo proof of 2026-12-08 (proof_id 3207): a USD response with
+    exactly one real/long/x1 arm and a 10.0 minimum. The evaluator is venue-blind, so
+    an LSE listing is no reason to refuse; the venue question is the preflight's.
+    """
+    cspx = 3434
+    assessment = evaluate_core_eligibility(
+        response(
+            row(
+                arm(min_position_amount=Decimal("10.0")),
+                instrument_id=cspx,
+                symbol="CSPX.L",
+                min_position_exposure=Decimal("10.0"),
+            ),
+            currency="USD",
+        ),
+        instrument_id=cspx,
+    )
+    assert assessment.verdict == "underlying"
+    assert assessment.reason_code is None
+    assert assessment.settlement_type == "real"
+    assert assessment.direction == "long"
+    assert assessment.qualifying_arm_count == 1
+    assert assessment.leverage_values == (1,)
+    assert assessment.min_position_amount == Decimal("10.0")
 
 
 def test_the_plain_spy_shape_is_not_underlying_rather_than_ambiguous() -> None:

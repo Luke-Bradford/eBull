@@ -64,7 +64,7 @@ does not change the ranking or the decision.
 say the sleeve has no re-entry rule, so a stop leaves it in cash indefinitely.  That was
 true of AUTOMATIC re-entry when written (2026-09-21, when ``execute_core_rebalance`` ran
 only from the attended endpoint) and stopped being true on 2026-09-24, when #3359
-scheduled ``core_rebalance_execution`` daily at 15:37 UTC.  The automatic re-entry rule is
+scheduled ``core_rebalance_execution`` daily at 15:37 UTC (14:57 UTC since #3781).  The automatic re-entry rule is
 now the rebalance band:
 
 - A stop-out that takes the core below its lower band edge (a whole-sleeve stop-out
