@@ -387,9 +387,9 @@ class PriceBand:
     """One price band's calibrated round-trip spread.
 
     ⚠ ``sample_size`` is a FIELD, not a comment, so a band cannot be read
-    without the *n* it rests on. Under v4 the ``<$5`` band was 76 quotes and the model was
-    applied to every penny stock in the universe; that has to travel with the
-    number rather than sit in a spec section nobody opens.
+    without the *n* it rests on. v4's ``<$5`` band rested on 76 quotes and
+    priced every penny stock in the universe; an *n* like that has to travel
+    with the number, not sit in a spec section nobody opens.
     """
 
     label: str

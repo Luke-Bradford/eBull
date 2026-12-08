@@ -17,8 +17,8 @@ THE RULES (spec ``docs/proposals/etl/2026-10-03-3545-session-rate-capture.md`` �
 - Spread: ``(ask − bid) / mid × 100`` from one row; the band is chosen on that mid (an as-traded price).
 - Admission: ``bid > 0``, ``ask > 0``, ``ask >= bid``, and a ``quote_at`` from the SAME NYSE session as the
   capture (at or after that day's 09:30 ET open). The freshness bound is fixed by construction, not tuned: a
-  quote last refreshed before today's open is a price nobody could trade at today. 224k of 1.57M rows carry a
-  quote more than 10 days old (halted or dormant names); this rule removes them.
+  quote last refreshed before today's open is a price nobody could trade at today. Halted and dormant names
+  carry quotes days or weeks old; this rule removes them, and the count is printed.
 - Weighting: one row per instrument per session-hour (the capture's ET date and clock hour). When two complete
   captures share an hour (a manual run beside the scheduled one), the earlier capture's row is kept.
 - Sessions: only FULL sessions, as the slice-1 wake condition defines them (a complete capture started in
@@ -43,7 +43,7 @@ from decimal import Decimal
 import psycopg
 
 from app.config import settings
-from app.services.cost_model import BANDS, CALIBRATION_WINDOW, COST_MODEL_ID, band_for
+from app.services.cost_model import BANDS, CALIBRATION_LIMITS, CALIBRATION_WINDOW, COST_MODEL_ID, band_for
 from app.services.market_calendar import us_market_status
 from scripts.report_3545_session_rate_coverage import required_hours
 from scripts.verify_2240_cost_model import NY, SESSION_OPEN, _freeze_ready, _percentile_disc
@@ -115,23 +115,25 @@ def calibrate(rows: Iterable[SessionRateRow], *, full_sessions_only: bool = Fals
     ET hours (the slice-1 wake condition's definition, ``report_3545_session_rate_coverage``); the rest are
     dropped whole, so a short session cannot tilt the hour mix.
     """
-    excluded: Counter[str] = Counter()
+    # Counted per session day, so a session dropped below adds nothing to the counts reported for the sample.
+    excluded_by_day: dict[str, Counter[str]] = defaultdict(Counter)
+    duplicates_by_day: Counter[str] = Counter()
     kept: dict[tuple[int, str, int], tuple[datetime, int, Decimal, Decimal]] = {}
     hours_seen: dict[str, set[int]] = defaultdict(set)
-    duplicates = 0
     for row in rows:
         local = row.started_at.astimezone(NY)
-        hours_seen[local.date().isoformat()].add(local.hour)
+        day = local.date().isoformat()
+        hours_seen[day].add(local.hour)
         reason = exclusion_reason(row)
         if reason is not None:
-            excluded[reason] += 1
+            excluded_by_day[day][reason] += 1
             continue
         assert row.bid is not None and row.ask is not None  # exclusion_reason has checked both
-        key = (row.instrument_id, local.date().isoformat(), local.hour)
+        key = (row.instrument_id, day, local.hour)
         candidate = (row.started_at, row.capture_id, (row.bid + row.ask) / 2, spread_pct(row.bid, row.ask))
         previous = kept.get(key)
         if previous is not None:
-            duplicates += 1
+            duplicates_by_day[day] += 1
             if (previous[0], previous[1]) <= (candidate[0], candidate[1]):
                 continue
         kept[key] = candidate
@@ -148,14 +150,30 @@ def calibrate(rows: Iterable[SessionRateRow], *, full_sessions_only: bool = Fals
         for sample in (bands[band_for(mid).label], by_hour[hour]):
             sample.spreads.append(spread)
             sample.instruments.add(instrument_id)
+    excluded: Counter[str] = Counter()
+    for day, reasons in excluded_by_day.items():
+        if day not in dropped:
+            excluded.update(reasons)
     return Calibration(
         bands=bands,
         by_et_hour=dict(by_hour),
         excluded=excluded,
-        duplicates_dropped=duplicates,
+        duplicates_dropped=sum(n for day, n in duplicates_by_day.items() if day not in dropped),
         sessions={day for (_i, day, _h) in kept} - dropped,
         sessions_dropped=dropped,
     )
+
+
+def cited_figures(result: Calibration) -> list[str]:
+    """The figures ``cost_model.CALIBRATION_LIMITS`` 1-3 must quote, as they are written there."""
+    first, last = min(result.by_et_hour), max(result.by_et_hour)
+    return [
+        f"{result.by_et_hour[first].p75():.3f}% at {first:02d}:37",
+        f"{result.by_et_hour[last].p75():.3f}% at {last:02d}:37",
+        f"{sum(len(b.spreads) for b in result.bands.values()):,} instrument-hours",
+        " / ".join(f"{len(result.bands[band.label].instruments):,}" for band in BANDS),
+        f"{len(result.sessions)} full sessions",
+    ]
 
 
 _ROWS_SQL = """
@@ -204,7 +222,10 @@ def main() -> int:
         f"  full sessions {len(complete.sessions)}   sessions dropped as not full {len(complete.sessions_dropped)}"
         f"   admitted instrument-hours {admitted:,}"
     )
-    print(f"  excluded {dict(complete.excluded)}   repeats in one hour dropped {complete.duplicates_dropped:,}")
+    print(
+        f"  in full sessions: excluded {dict(complete.excluded)}   "
+        f"repeats in one hour dropped {complete.duplicates_dropped:,}"
+    )
 
     problems: list[str] = []
     print("\n  band        n instrument-hours   instruments   p75 measured   p75 frozen-ready   p75 in model")
@@ -229,6 +250,13 @@ def main() -> int:
         sample = complete.by_et_hour[hour]
         p50 = _percentile_disc(sample.spreads, percentile=50)
         print(f"  {hour:02d}:37   {len(sample.spreads):>9,}   {p50:.4f}   {sample.p75():.4f}")
+
+    # Limits 1-3 quote figures from this run; one that no longer matches is a stale limit, not prose.
+    problems.extend(
+        f"CALIBRATION_LIMITS 1-3 do not quote {figure!r}"
+        for figure in cited_figures(complete)
+        if figure not in " ".join(CALIBRATION_LIMITS[:3])
+    )
 
     print("\n  partial captures' surviving rows (not in the model)   n   p75")
     for band in BANDS:

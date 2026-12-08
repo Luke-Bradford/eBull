@@ -13,8 +13,8 @@ FLIGHT's scope ruling (option A): only evidence that spends no hold-out. Two arm
   beside the stock run under v5 on the same corpus and code. The stock run is the v5 arm:
   ``PYTHONPATH=. uv run python scripts/verify_2240_cost_model.py --positions``.
 
-The swap: ``band_for`` and ``cost_band_for`` read ``cost_model.BANDS`` and ``UNKNOWN_NOMINAL_PRICE_BAND`` at call
-time, so replacing those two module globals reprices every consumer in the process. Read-only.
+The swap: ``priced_with`` rebinds ``BANDS`` and ``UNKNOWN_NOMINAL_PRICE_BAND`` in ``cost_model`` and in every
+loaded module that imported them by name, then puts every binding back. Read-only.
 """
 
 from __future__ import annotations
@@ -36,17 +36,45 @@ _REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 FEASIBILITY_RECORD: Final = _REPO_ROOT / "docs/research/3620-condition4-feasibility.json"
 
 
+def _rebind(old: dict[str, object], new: dict[str, object]) -> None:
+    """In every loaded module, point each name bound to ``old[name]`` at ``new[name]``.
+
+    ``from cost_model import BANDS`` gives the importer its own binding (``execution_tca``, ``hunt_compute``,
+    ``verify_2240_cost_model``, ...), so swapping only ``cost_model``'s would leave those on the old table.
+    Matching by identity touches only bindings of the very table being swapped.
+    """
+    for module in list(sys.modules.values()):
+        namespace = getattr(module, "__dict__", None)
+        if not isinstance(namespace, dict):
+            continue
+        for name, value in old.items():
+            if namespace.get(name) is value:
+                namespace[name] = new[name]
+
+
 @contextmanager
 def priced_with(bands: tuple[PriceBand, ...]) -> Iterator[None]:
-    """Price everything in this process with ``bands`` until the block exits."""
+    """Price everything in this process with ``bands`` until the block exits.
+
+    Every loaded module's ``BANDS`` and ``UNKNOWN_NOMINAL_PRICE_BAND`` bindings are swapped, and on exit every
+    binding of the swapped tables is put back, including one made by a module first imported inside the block.
+    ⚠ Values DERIVED from the table at import (s12's ``CHEAPEST_BAND``) are not re-derived. Neither arm below
+    reads one.
+    """
     cost_model._check_bands_are_total(bands)
-    saved = (cost_model.BANDS, cost_model.UNKNOWN_NOMINAL_PRICE_BAND)
-    cost_model.BANDS = bands
-    cost_model.UNKNOWN_NOMINAL_PRICE_BAND = max(bands, key=lambda band: band.p75_spread_pct)
+    live: dict[str, object] = {
+        "BANDS": cost_model.BANDS,
+        "UNKNOWN_NOMINAL_PRICE_BAND": cost_model.UNKNOWN_NOMINAL_PRICE_BAND,
+    }
+    swapped: dict[str, object] = {
+        "BANDS": bands,
+        "UNKNOWN_NOMINAL_PRICE_BAND": max(bands, key=lambda band: band.p75_spread_pct),
+    }
+    _rebind(live, swapped)
     try:
         yield
     finally:
-        cost_model.BANDS, cost_model.UNKNOWN_NOMINAL_PRICE_BAND = saved
+        _rebind(swapped, live)
 
 
 def feasibility_3620() -> int:
@@ -80,13 +108,8 @@ def positions_v4() -> int:
     from scripts import verify_2240_cost_model as verify
 
     with priced_with(V4_BANDS):
-        saved = verify.UNKNOWN_NOMINAL_PRICE_BAND
-        verify.UNKNOWN_NOMINAL_PRICE_BAND = cost_model.UNKNOWN_NOMINAL_PRICE_BAND
-        try:
-            print("[positions under the v4 table — the id printed below is the live one; the charges are v4's]")
-            return verify.positions(limit=None)
-        finally:
-            verify.UNKNOWN_NOMINAL_PRICE_BAND = saved
+        print("[positions under the v4 table — the id printed below is the live one; the charges are v4's]")
+        return verify.positions(limit=None)
 
 
 def main() -> int:

@@ -15,6 +15,7 @@ import pytest
 from scripts.calibrate_3545_session_hour_bands import (
     SessionRateRow,
     calibrate,
+    cited_figures,
     exclusion_reason,
     spread_pct,
 )
@@ -107,6 +108,17 @@ class TestCalibrate:
         assert result.sessions_dropped == {"2026-10-07"}
         assert len(result.bands[">=$100"].spreads) == 7
 
+    def test_a_dropped_session_adds_nothing_to_the_exclusion_or_repeat_counts(self) -> None:
+        """The counts describe the admitted sample, so a session dropped as not full is left out of them."""
+        full = _full_session(6)
+        short = _full_session(7)[1:]  # no 09:37 capture
+        stale = _row(instrument_id=200, started_at=short[0].started_at, quote_at=datetime(2026, 10, 1, tzinfo=UTC))
+        repeat = _row(capture_id=999, started_at=short[0].started_at, quote_at=short[0].started_at)
+        result = calibrate(full + short + [stale, repeat], full_sessions_only=True)
+        assert result.sessions_dropped == {"2026-10-07"}
+        assert result.excluded == {}
+        assert result.duplicates_dropped == 0
+
     def test_one_row_per_instrument_per_session_hour_the_earliest_capture_wins(self) -> None:
         first = _row(capture_id=1, started_at=datetime(2026, 10, 6, 14, 37, tzinfo=UTC), bid="99", ask="101")
         repeat = _row(capture_id=2, started_at=datetime(2026, 10, 6, 14, 50, tzinfo=UTC), bid="90", ask="110")
@@ -157,3 +169,15 @@ class TestCalibrate:
         band = calibrate([_row(bid="99.99995", ask="100.00005")]).bands[">=$100"]
         assert band.p75() == Decimal("0.0001")
         assert band.frozen_p75() == Decimal("0.001")
+
+
+def test_the_cited_figures_are_written_as_the_limits_quote_them() -> None:
+    """``CALIBRATION_LIMITS`` 1-3 are checked against these strings, so their format is the contract."""
+    rows = _full_session(6) + _full_session(6, instrument_id=101, bid="9", ask="11")
+    assert cited_figures(calibrate(rows, full_sessions_only=True)) == [
+        "20.000% at 09:37",
+        "20.000% at 15:37",
+        "14 instrument-hours",
+        "0 / 1 / 0 / 1",
+        "1 full sessions",
+    ]
