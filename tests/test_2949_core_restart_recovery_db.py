@@ -31,7 +31,7 @@ different transaction, a different recovery reader and a different broker verb.
 Round 3 added item 6's mandate revocation and credential rotation, round 4
 item 5's outage and contention halves, and round 7 item 7's supported
 rebalance SELL. What is still NOT run — partial fills (blocked on #2965's
-attended partial fill) — is recorded in
+attended partial fill) and non-crash close failures — is recorded in
 ``docs/proposals/execution/2026-09-13-core-restart-acceptance.md``; a silently
 dropped scenario reads as a covered one.
 """
@@ -65,6 +65,7 @@ from app.services.strategy_order_reconciliation import (
     terminalise_unsubmitted_core_entry,
     try_reconciliation_order_lock,
 )
+from app.services.strategy_position_manager import manage_owned_position
 from tests.fixtures.core_restart import (
     API_CREDENTIAL_ID,
     CLOCK,
@@ -239,8 +240,10 @@ def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_pos
     ebull_test_conn.commit()
     assert quote_count == (1,)
     broker_state = broker.read()
-    assert broker_state["mutation_calls"] == 1
-    assert broker_state["close_calls"] == 1
+    accepted_entry_calls = broker_state["mutation_calls"]
+    accepted_close_calls = broker_state["close_calls"]
+    assert accepted_entry_calls == 1
+    assert accepted_close_calls == 1
 
     ownership = ebull_test_conn.execute(
         """
@@ -251,8 +254,6 @@ def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_pos
     ).fetchone()
     ebull_test_conn.commit()
     assert ownership is not None
-    from app.services.strategy_position_manager import manage_owned_position
-
     released = manage_owned_position(
         ebull_test_conn,
         broker=_provider(broker),
@@ -267,8 +268,9 @@ def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_pos
     assert recovered["trade_statuses"] == ["closed"]
     # Releasing the ownership is the currently durable capital-release boundary.
     # Exact realised-P&L attribution remains the separate accounting prerequisite.
-    assert broker.read()["mutation_calls"] == 1
-    assert broker.read()["close_calls"] == 1
+    recovered_broker_state = broker.read()
+    assert recovered_broker_state["mutation_calls"] == accepted_entry_calls
+    assert recovered_broker_state["close_calls"] == accepted_close_calls
 
 
 # ---------------------------------------------------------------------------
