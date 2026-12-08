@@ -16,7 +16,7 @@ both fill sides are charged — so §9's first threshold (*"the mean net return 
 the random cohort must lie within its own 95% bootstrap CI of zero"*) could
 never pass and the "edge" arm would fail for a reason that has nothing to do
 with the edge. The panel therefore drifts, and the drift has two parts:
-``_FILL_BREAK_EVEN`` is arithmetic from the cost model, and
+``_FILL_BREAK_EVEN`` is arithmetic from the declared ``_FIXTURE_BANDS``, and
 ``_REBALANCE_OFFSET`` is the sizing rule's turnover drag, which has no closed
 form and is frozen against a measurement recorded beside it. The property both
 exist to produce is ASSERTED in ``TestBothDirections``, so a change to either
@@ -43,7 +43,7 @@ import numpy as np
 import pytest
 
 from app.services import synthetic_control_run
-from app.services.cost_model import UNKNOWN_NOMINAL_PRICE_BAND, cost_band_for
+from app.services.cost_model import UNKNOWN_NOMINAL_PRICE_BAND, PriceBand, cost_band_for
 from app.services.equity_curve import LegBook, build_equity_curve
 from app.services.indicator_series import BarSeries
 from app.services.position_builder import Position, Window
@@ -74,6 +74,7 @@ from app.services.synthetic_control_run import (
     run_worker_canary,
 )
 from app.services.technical_analysis import OHLCVRow
+from scripts.reprice_3545_cost_model_v5 import priced_with
 
 _HALF_SPREAD = float(UNKNOWN_NOMINAL_PRICE_BAND.half_spread)
 
@@ -88,10 +89,22 @@ _SERIES = 6
 #: multiset would leave the null's mean off zero by an amount nobody declared.
 _HOLD = 10
 
-#: The drift that returns a ``_HOLD``-bar leg to zero after BOTH FILL SIDES.
-#: Arithmetic from ``UNKNOWN_NOMINAL_PRICE_BAND``, so it moves by itself if the
-#: cost model is recalibrated.
-_FILL_BREAK_EVEN = ((1.0 + _HALF_SPREAD) / (1.0 - _HALF_SPREAD)) ** (1.0 / _HOLD)
+#: ⚠ THE COST LEVEL THIS PANEL WAS SOLVED AT, DECLARED rather than read from
+#: the live model (#3545). The construction below is tuned to one half-spread:
+#: at v5's maximum band (5.794% round trip) the arms' turnover gap (about 12
+#: against the cohort's 25 a year) alone lets the NO-edge arm beat the null,
+#: so ``TestBothDirections`` would stop testing the wiring and start testing
+#: the cost level. It prices its cohorts at this table instead: ONE unbounded
+#: band, so every price lands in it, at 1.450% (the figure v4 charged the
+#: split-adjusted panel, its maximum band). Its shape is not the real table's
+#: and need not be: the panel is split-adjusted, so only the maximum is ever
+#: read. Every other test here still reads the live model.
+_FIXTURE_BANDS = (PriceBand(label="fixture", lower=None, upper=None, p75_spread_pct=Decimal("1.450"), sample_size=1),)
+_FIXTURE_HALF_SPREAD = float(_FIXTURE_BANDS[0].half_spread)
+
+#: The drift that returns a ``_HOLD``-bar leg to zero after BOTH FILL SIDES,
+#: at the fixture's declared cost level.
+_FILL_BREAK_EVEN = ((1.0 + _FIXTURE_HALF_SPREAD) / (1.0 - _FIXTURE_HALF_SPREAD)) ** (1.0 / _HOLD)
 
 #: ⚠⚠ THE FILL SIDES ARE NOT THE WHOLE COST, and this constant is what that
 #: cost us. ``build_equity_curve``'s sizing rule (``equal_weight_concurrent_v1``)
@@ -736,23 +749,34 @@ class TestBothDirections:
 
     @pytest.fixture(scope="class")
     def edge(self) -> object:
-        return run_cohort(
-            _collector(exits_on_spike=True),
-            axis=AXIS,
-            strategy_metrics=_sleeve_metrics(exits_on_spike=True),
-            benchmark=None,
-            cohort_size=_TEST_COHORT,
-        )
+        with priced_with(_FIXTURE_BANDS):
+            return run_cohort(
+                _collector(exits_on_spike=True),
+                axis=AXIS,
+                strategy_metrics=_sleeve_metrics(exits_on_spike=True),
+                benchmark=None,
+                cohort_size=_TEST_COHORT,
+            )
 
     @pytest.fixture(scope="class")
     def flat(self) -> object:
-        return run_cohort(
-            _collector(exits_on_spike=False),
-            axis=AXIS,
-            strategy_metrics=_sleeve_metrics(exits_on_spike=False),
-            benchmark=None,
-            cohort_size=_TEST_COHORT,
-        )
+        with priced_with(_FIXTURE_BANDS):
+            return run_cohort(
+                _collector(exits_on_spike=False),
+                axis=AXIS,
+                strategy_metrics=_sleeve_metrics(exits_on_spike=False),
+                benchmark=None,
+                cohort_size=_TEST_COHORT,
+            )
+
+    def test_the_fixture_spread_is_stored_at_collection_not_read_after_the_block(self) -> None:
+        """The fixtures above price inside ``priced_with`` and are used after it exits. That holds only because
+        ``collect`` stores each bar's half-spread as it runs; spawned cohort workers receive that array and never
+        select a band. A lazy price would read the live table here instead."""
+        with priced_with(_FIXTURE_BANDS):
+            collector = _collector(exits_on_spike=True)
+        assert collector.placements
+        assert all(bool((p.half_spread == _FIXTURE_HALF_SPREAD).all()) for p in collector.placements)
 
     def test_the_null_is_centred_so_the_first_threshold_can_pass(self, edge) -> None:  # type: ignore[no-untyped-def]
         """⚠ THE PANEL'S PROPERTY, ASSERTED. If the paired spikes or the solved
@@ -1116,7 +1140,7 @@ class TestTheNullIsChargedPerBand:
 
     def test_each_eligible_bar_carries_the_band_its_own_nominal_open_selects(self) -> None:
         placement = self._placement(["3", "12", "45", "250"], holds=[1])
-        assert [round(value * 200, 3) for value in placement.half_spread.tolist()] == [1.450, 0.571, 0.509, 0.322]
+        assert [round(value * 200, 3) for value in placement.half_spread.tolist()] == [5.794, 1.149, 0.471, 0.252]
 
     def test_the_charge_is_keyed_on_the_entry_bar_and_never_on_the_exit_bar(self) -> None:
         """⚠⚠ THE ONE-CHARACTER DEFECT THIS CHANGE INVITES.

@@ -31,7 +31,7 @@ from typing import Any, Final
 
 from app.services import ranking_ablation as ra
 from app.services import ranking_ablation_reader as reader
-from app.services.cost_model import cost_band_for
+from app.services.cost_model import V4_BANDS, cost_band_for
 from app.services.hunt_evaluator import Book, Grid, HalfSpread, SeriesPrices, select_arm
 from app.services.hunt_harness import HUNT_TARIFF
 from app.services.hunt_inference import MIN_ARM_FORMATIONS, SHORT_SAMPLE_LAGS, StatRefused, hunt_lag, sparse_arm_count
@@ -109,7 +109,10 @@ def _half_spread(series: Mapping[int, SeriesPrices], *, basis: str) -> HalfSprea
                 raise ValueError(f"series {name} has no valid open on {e} to price")
             band = cache[key] = float(
                 cost_band_for(
-                    Decimal(repr(price)), price_basis="as_traded" if basis == "as_traded" else "split_adjusted"
+                    Decimal(repr(price)),
+                    price_basis="as_traded" if basis == "as_traded" else "split_adjusted",
+                    # Route F prices with the table its terms name (V4_COST_MODEL_ID, #3545).
+                    bands=V4_BANDS,
                 ).half_spread
             )
         return band + commission

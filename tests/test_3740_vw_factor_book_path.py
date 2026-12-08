@@ -16,7 +16,7 @@ from app.services.vw_factor_book_path import Captured, Missed, Step, VwPathResul
 
 OBSERVED, TERMINAL = HoldingStatus.OBSERVED, HoldingStatus.TERMINAL
 #: Half-spread of the $20-100 band (``cost_model.BANDS``); every name closes at $50 here.
-H_MID = 0.002545
+H_MID = 0.002355
 ARM = "best_case"
 TOL = 1e-12
 
