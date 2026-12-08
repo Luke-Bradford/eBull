@@ -28,11 +28,10 @@ backlog genuinely over the batch cap, which #2962 made non-vacuous for the core
 arm); item 7's position-closure half lives in
 ``tests/test_2949_core_close_recovery_db.py`` because the EXIT lifecycle is a
 different transaction, a different recovery reader and a different broker verb.
-Round 3 added item 6's mandate revocation and credential rotation, and round 4
-item 5's outage and contention halves.  What is still NOT run — item 7's
-rebalance SELL (blocked by ``core_close_side_cost_quote_unavailable``), partial
-fills (blocked on #2965's attended partial fill) and non-crash close failures —
-is recorded in
+Round 3 added item 6's mandate revocation and credential rotation, round 4
+item 5's outage and contention halves, and round 7 item 7's supported
+rebalance SELL. What is still NOT run — partial fills (blocked on #2965's
+attended partial fill) — is recorded in
 ``docs/proposals/execution/2026-09-13-core-restart-acceptance.md``; a silently
 dropped scenario reads as a covered one.
 """
@@ -56,6 +55,7 @@ from app.services.strategy_core_executor import (
     mark_core_submission_entered,
     resume_core_submission,
 )
+from app.services.strategy_core_mandate import CORE_MANDATE_MODE, CORE_MANDATE_POLICY_VERSION
 from app.services.strategy_core_submission_gate import CORE_SUBMISSION_ADVISORY_LOCK
 from app.services.strategy_order_reconciliation import (
     RECONCILIATION_RETRY_CAP_SECONDS,
@@ -68,10 +68,12 @@ from app.services.strategy_order_reconciliation import (
 from tests.fixtures.core_restart import (
     API_CREDENTIAL_ID,
     CLOCK,
+    CORE_INSTRUMENT_ID,
     OPERATOR_ID,
     SIGKILL_RETURNCODE,
     USER_CREDENTIAL_ID,
     FileBackedFakeBroker,
+    close_state_report,
     core_state_report,
     revoke_core_mandate,
     run_engine_until_fault,
@@ -148,6 +150,22 @@ def _execute(conn: psycopg.Connection[Any], broker: FileBackedFakeBroker) -> Any
     )
 
 
+def _retarget_core_to_30_percent(conn: psycopg.Connection[Any]) -> None:
+    """Make the filled 60% setup position a supported whole-close rebalance."""
+    conn.execute(
+        """
+        INSERT INTO strategy_core_mandate_events (
+            revision, enabled, base_currency, core_instrument_id, core_target_pct,
+            liquidity_reserve_pct, rebalance_band_pct, min_rebalance_amount,
+            policy_version, changed_by, reason, mode
+        ) VALUES (2, TRUE, 'USD', %s, 30, 5, 5, 25, %s, 'core-restart-harness',
+                  '#2949 matrix 7 rebalance close', %s)
+        """,
+        (CORE_INSTRUMENT_ID, CORE_MANDATE_POLICY_VERSION, CORE_MANDATE_MODE),
+    )
+    conn.commit()
+
+
 # ---------------------------------------------------------------------------
 # Baseline — the fault-free arc, which no prior test established
 # ---------------------------------------------------------------------------
@@ -179,6 +197,78 @@ def test_the_executor_writes_one_durable_authority_against_the_real_schema(
     assert report["trade_statuses"] == ["submitted"]
     assert report["reconciliation_states"] == ["pending"]
     assert report["requested_amount_total"] == Decimal(result["amount"])
+
+
+# ---------------------------------------------------------------------------
+# Scenario 7 — rebalance SELL closes the owned core position
+# ---------------------------------------------------------------------------
+
+
+def test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_position(
+    ebull_test_conn: psycopg.Connection[Any],
+    core_world: Path,
+) -> None:
+    """A restarted process closes the whole core position exactly once.
+
+    The first process establishes and fills the owned 60% core position.  The
+    retargeted mandate makes the restarted process take the supported sell path,
+    which obtains its own close-side quote before handing the position to the
+    close manager.  A later process resolves that accepted close and releases
+    the capital; no second entry or close is allowed during either recovery step.
+    """
+    entry = run_engine_until_fault(database_url=test_database_url(), workdir=core_world, fault="none")
+    assert entry.returncode == 0, entry.stderr
+
+    broker = _restarted_engine_broker(core_world)
+    assert [result.state for result in reconcile_backlog(ebull_test_conn, broker=_provider(broker), limit=20)] == [
+        "resolved"
+    ]
+    _retarget_core_to_30_percent(ebull_test_conn)
+
+    rebalance = run_engine_until_fault(database_url=test_database_url(), workdir=core_world, fault="none")
+    assert rebalance.returncode == 0, rebalance.stderr
+    result = json.loads((core_world / "result.json").read_text())
+    assert (result["state"], result["reason_code"]) == ("submitted", "core_rebalance_close_submitted")
+
+    submitted = core_state_report(ebull_test_conn)
+    assert submitted["core_trades"] == 1
+    assert submitted["strategy_orders"] == 2
+    assert submitted["active_ownership"] == 1
+    assert close_state_report(ebull_test_conn)["close_statuses"] == ["submitted"]
+    quote_count = ebull_test_conn.execute("SELECT count(*) FROM strategy_core_rebalance_close_quotes").fetchone()
+    ebull_test_conn.commit()
+    assert quote_count == (1,)
+    broker_state = broker.read()
+    assert broker_state["mutation_calls"] == 1
+    assert broker_state["close_calls"] == 1
+
+    ownership = ebull_test_conn.execute(
+        """
+        SELECT strategy_trade_id, broker_position_id
+        FROM strategy_position_ownership
+        WHERE status='active'
+        """
+    ).fetchone()
+    ebull_test_conn.commit()
+    assert ownership is not None
+    from app.services.strategy_position_manager import manage_owned_position
+
+    released = manage_owned_position(
+        ebull_test_conn,
+        broker=_provider(broker),
+        strategy_trade_id=int(ownership[0]),
+        broker_position_id=int(ownership[1]),
+        now=CLOCK,
+    )
+    assert (released.state, released.reason_code) == ("applied", "exact_position_closed")
+
+    recovered = core_state_report(ebull_test_conn)
+    assert recovered["active_ownership"] == 0
+    assert recovered["trade_statuses"] == ["closed"]
+    # Releasing the ownership is the currently durable capital-release boundary.
+    # Exact realised-P&L attribution remains the separate accounting prerequisite.
+    assert broker.read()["mutation_calls"] == 1
+    assert broker.read()["close_calls"] == 1
 
 
 # ---------------------------------------------------------------------------

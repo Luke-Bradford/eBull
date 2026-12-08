@@ -733,3 +733,31 @@ row nobody meant to write. Probe: neutralising the clause fails this test and no
 
 ⚠ `fixed_exit_repair`, not `'edit'` — `sql/289`'s CHECK admits only
 `fixed_exit_repair`/`stop_ratchet`/`close`, so "the edit path" is those first two.
+
+## Round 7 — rebalance SELL across the process boundary
+
+`test_scenario_7_rebalance_sell_quotes_closes_and_releases_the_owned_core_position`
+in `tests/test_2949_core_restart_recovery_db.py` completes the supported matrix-7
+rebalance path using the existing disposable database and file-backed broker.
+
+The first child process opens the core sleeve and the reconciliation reader records
+one owned position. The harness then appends a 30% target mandate, making that
+filled 60% position an allocator-driven `sell_core`. A second child process runs
+the normal executor: `_execute_core_sell` obtains a close-side what-if quote,
+persists one close quote, and hands the exact owned position to the close manager.
+A later parent process resumes the accepted close.
+
+The assertions are deliberately economic as well as stateful: one entry mutation,
+one close mutation, one close-quote row, one submitted close transition, then zero
+active ownership and a closed trade. A duplicate entry or duplicate close fails the
+broker counters; a missing close-side quote fails the persisted quote assertion;
+and a release omission fails the active-ownership assertion.
+
+This is deterministic fake-broker evidence only. It does not prove broker-specific
+demo behaviour, partial fills, credential rotation, or exact realised-P&L
+attribution. The accounting reader still rejects incomplete realised-P&L evidence,
+so this result records the durable ownership-release boundary and reuses the
+separate accounting acceptance rather than declaring a new tolerance.
+
+**Still no green "ready" status.** Partial fills and complete economic accounting
+remain prerequisites for any unattended readiness claim.
