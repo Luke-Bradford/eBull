@@ -49,7 +49,7 @@ _CORE_LANES: tuple[tuple[str, str], ...] = (
 #: rather than leaving a test that passes for the wrong reason.
 #: Lanemates admitted by review, each named so a further join still fails the
 #: ownership test below. #3359: the scheduled core EXECUTION shares the
-#: observation's lane on purpose -- one short broker cycle at 15:37 UTC against a
+#: observation's lane on purpose -- one short broker cycle at 14:57 UTC against a
 #: 22:45 observation, both over the same sleeve and intents table. Neither holds
 #: the lane for hours, which is the starvation the split exists to prevent.
 _REVIEWED_LANEMATES: dict[str, set[str]] = {

@@ -3241,7 +3241,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name=JOB_CORE_REBALANCE_EXECUTION,
         display_name="Core/cash rebalance execution (#3359)",
         # Shares ``etoro_core_rebalance`` with the observation, deliberately: both
-        # evaluate the same sleeve and write the same intents table, and 15:37 vs
+        # evaluate the same sleeve and write the same intents table, and 14:57 vs
         # 22:45 never overlap on schedule. Still dispatched on the GENERAL execution
         # lane (a source buys no lane -- ``execution_lane_for``), where admission
         # waits of up to ~1033 s were measured on 2026-09-18. A late admission is
@@ -3256,15 +3256,21 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
             "endpoint. Demo-only; skips without credentials or a broker call when "
             "no enabled mandate exists or the core venue is closed."
         ),
-        # 15:37 UTC is inside EVERY NYSE regular session in both DST regimes
-        # (09:30-16:00 ET = 13:30-20:00 UTC in summer, 14:30-21:00 UTC in winter) and
-        # before the 13:00 ET half-day close (17:00/18:00 UTC). It is off the
-        # five-minute grid so it does not land on the same tick as
+        # 14:57 UTC is inside EVERY NYSE regular session AND every full LSE session
+        # (#3781: the core may move to CSPX.L). The UTC window open in both venues
+        # under every DST combination is 14:30-15:30: NYSE opens 14:30 UTC in EST,
+        # and the LSE closes 15:30 UTC in BST (16:30 London). The US and UK change
+        # clocks on different dates, and those weeks only widen the window. The old
+        # 15:37 was 16:37 London in BST, after the LSE close. 14:57 sits near the
+        # middle, so a late lane admission (~1033 s measured) still lands before
+        # 15:30. Both half days are fine for the NYSE (13:00 ET is 17:00/18:00 UTC);
+        # the LSE's 12:30 half day closes before any NYSE open, so it skips.
+        # It is off the five-minute grid so it does not land on the same tick as
         # ``strategy_paper_cycle`` (the other core-order reconciler), and two minutes
         # after a ``core_candidate_quote_refresh`` fire, so the quote the preflight
         # reads is post-open (the 09-23 acceptance's pre-open POST refused
         # ``core_quote_stale``).
-        cadence=Cadence.daily(hour=15, minute=37),
+        cadence=Cadence.daily(hour=14, minute=57),
         # Submits orders: never as a surprise catch-up on boot, and never re-armed
         # (``rearm_on_lost_fire`` stays False -- same contract as
         # ``execute_approved_orders``). A lost fire costs one session's evaluation.
