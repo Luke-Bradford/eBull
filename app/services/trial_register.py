@@ -265,7 +265,13 @@ from app.services.deflated_sharpe import expected_max_sharpe
 #: arms = 86 searches, non-claiming, declared before v2 reads either artefact. Not a `hunt-` entry, so it counts in
 #: M_inh: 585 -> 671. Measured the same way before the bump: the SAME five groups, 488 rows, every one
 #: `harness_validation`. It strands nothing that could have promoted.
-TRIAL_REGISTER_VERSION: Final = "trial-register-2026-10-09-r29"
+#:
+#: r30 (2026-12-08, #3740 slice 3) adds `3740-step3-planning-2026-12-08`: premise 5's planner on the historical path,
+#: all seven candidate family sets evaluated (exposures only, no return printed), none powered = 7 searches. Not a
+#: `hunt-` entry, so it counts in M_inh: 671 -> 678. Measured the same way before the bump: the SAME five groups,
+#: 488 rows, every one `harness_validation`. It strands nothing that could have promoted. Its evidence pins the plan
+#: file; `tests/test_3740_step3_plan_pin.py` checks the pin and that every evaluated set is counted.
+TRIAL_REGISTER_VERSION: Final = "trial-register-2026-12-08-r30"
 
 #: #2600 Gate D-0.1. Every search this register counts happened at or before this
 #: instant; the two durable clocks (``strategy_results_store.created_at`` and
@@ -1740,6 +1746,28 @@ TRIAL_REGISTER: Final = TrialRegister(
             ),
             exactness=TrialExactness.EXACT,
             searches=86,
+        ),
+        DeclaredTrial(
+            trial_id="3740-step3-planning-2026-12-08",
+            description=(
+                "#3740 (#3609 step 3) premise-5 planning: the value-weighted, capped, MAX-filtered book on the "
+                "historical path (stage A development and stage B reused validation, holding months "
+                "2014-10..2024-08) at base cost in both termination arms, for each candidate family set in the "
+                "preference order, regressed on FF5 + momentum with a 24-month block-bootstrap bar and power. "
+                "Exposures, standard errors, residual sd and R^2 only; no mean return, alpha or growth. All seven "
+                "sets were evaluated and none passed, so step 3 stops before any declaration. A 50-replication "
+                "wiring run of the same fits preceded it and is not a separate search. Non-claiming."
+            ),
+            evidence=(
+                "docs/research/2026-10-10-3740-step3-vw-book.md premise 5; "
+                "plan docs/research/3740-step3-plan.json "
+                "sha256=a273ec66edc5169aaaeb100b74afab550fca58f1b213027807ea5e545b4e3dc5 "
+                "(planner sha256, stage A, stage B capture, stage B and SUB manifest pins inside); "
+                "results docs/research/2026-12-08-3740-slices-3-5-results.md; "
+                "reproduce with PYTHONPATH=. uv run python -m scripts.run_3740_step3_planning (#3740, 2026-12-08)"
+            ),
+            exactness=TrialExactness.EXACT,
+            searches=7,
         ),
         DeclaredTrial(
             trial_id="recent-evidence-refresh-cost-v4-2026-09-26",

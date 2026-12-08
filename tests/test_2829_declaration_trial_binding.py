@@ -327,9 +327,12 @@ class TestWhatThisChangeDeliberatelyDoesNotMove:
 
         r29 (2026-10-09, #3621) added ``3621-avoidance-filters-v2`` (86 searches); the same command
         returned the same five groups, 488 rows, all ``harness_validation``.
+
+        r30 (2026-12-08, #3740) added ``3740-step3-planning-2026-12-08`` (7 searches); the same command
+        returned the same five groups, 488 rows, all ``harness_validation``.
         """
-        assert TRIAL_REGISTER.declared_count == 674
-        assert len(TRIAL_REGISTER.trials) == 57
+        assert TRIAL_REGISTER.declared_count == 681
+        assert len(TRIAL_REGISTER.trials) == 58
 
     def test_the_declaration_refusal_vocabulary_is_untouched(self) -> None:
         """⚠ The first draft added ``trial_not_in_register`` here. Codex ckpt-1
