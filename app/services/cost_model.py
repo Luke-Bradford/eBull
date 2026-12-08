@@ -19,9 +19,13 @@ That is also why there is NO database table here. A migration would put the
 numbers a strategy's identity depends on into mutable rows.
 
 **Recalibration is therefore a code change plus a new** ``COST_MODEL_ID``, which
-moves every strategy version. Reproduce the measurement with::
+moves every strategy version. Reproduce the v5 measurement (#3545) with::
 
-    PYTHONPATH=. uv run python scripts/verify_2240_cost_model.py --calibrate
+    PYTHONPATH=. uv run python -m scripts.calibrate_3545_session_hour_bands
+
+It reads the hourly in-session captures (sql/465), which refuse UPDATE, so the
+frozen window gives the same rows on every later run and the script exits 1 if
+the table below no longer matches them.
 
 WHAT IS CHARGED, AND WHAT IS NOT
 --------------------------------
@@ -50,6 +54,7 @@ an argument; a caller cannot accidentally re-key mid-hold.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Literal, get_args
 
@@ -90,7 +95,12 @@ from typing import Literal, get_args
 #: the other direction too: a claim moves the id, and "every leg costs 1.450%"
 #: was a claim. The ``split-adjusted-max`` token additionally described the
 #: behaviour being removed, so leaving it would have been a false label.
-COST_MODEL_ID = "static-p75-insession-v4+archive-basis-band+carry-fx-structural-zero-long-x1-real-usd"
+#: ⚠⚠ v4 -> v5 (#3545). The band TABLE moved: recalibrated from the hourly
+#: in-session captures (27 full sessions, every session hour) instead of one
+#: ``quotes`` snapshot taken at the closing hour. ``sessionhours`` replaces
+#: ``insession`` because the old token named a filter and the new one names
+#: the sample. Band edges, basis rule, lane and closures are unchanged.
+COST_MODEL_ID = "static-p75-sessionhours-v5+archive-basis-band+carry-fx-structural-zero-long-x1-real-usd"
 
 #: Whether a price can honestly select a nominal-price spread band.  The
 #: ``survivor_only`` corpus is split-adjusted, not as-traded; treating those two
@@ -98,61 +108,61 @@ COST_MODEL_ID = "static-p75-insession-v4+archive-basis-band+carry-fx-structural-
 PriceBasis = Literal["as_traded", "split_adjusted"]
 PRICE_BASES: frozenset[str] = frozenset(get_args(PriceBasis))
 
-#: When the frozen table below was measured, and against what.
-#:
-#: ⚠ ``quotes`` is a live snapshot, so these numbers are NOT reproducible from a
-#: later database — the calibration arm of the verify script reports today's
-#: figures BESIDE the frozen ones rather than asserting equality, because a gate
-#: that fails whenever the quote refresh runs is a gate nobody keeps.
-CALIBRATION_RUN_DATE = "2026-08-07"
+#: When the frozen table below was measured.
+CALIBRATION_RUN_DATE = "2026-12-08"
 
-#: The session rule the calibration applied, stated because §5.1 shipped a
-#: literal (``14–19 UTC``) and flagged it as wrong in both DST regimes.
-#:
-#: ⚠⚠ MEASURED, NOT ASSUMED: on this snapshot the calendar rule and the
-#: ``14–19 UTC`` literal select the SAME 1,159 rows — symmetric difference 0.
-#: The in-session stamps land on 9 distinct NY dates, none of them an NYSE
-#: closure or half day, and none inside 13:30–13:59 UTC (the half-hour the
-#: literal wrongly drops under EDT). So the correction §5.1 asked for is right
-#: by construction and null on this data; it is applied anyway, because a rule
-#: that happens to agree today is not the same as a rule that is right.
-SESSION_RULE = "NYSE regular session 09:30–16:00 ET (13:00 ET on a half day), from app.services.market_calendar"
+#: The ET dates, inclusive, whose hourly captures the table is calibrated on:
+#: the first complete capture to the last one before the run. Inside it, 27 of
+#: 35 sessions are full and only those are used (``SESSION_RULE``).
+CALIBRATION_WINDOW: tuple[date, date] = (date(2026, 10, 5), date(2026, 12, 2))
 
-#: The calibration population, and its size. §5.1's own limit 2 says the
-#: ``us_equity`` set it used *"is not even the right set"* — the model is applied
-#: to the §4.0 validated universe (``us_equity`` **and** ``instrument_type_id =
-#: Stocks``), so that is what it is calibrated on here. Measured this run, the
-#: two differ only in the top two bands and by ≤0.006 percentage points.
-CALIBRATION_POPULATION = "§4.0 validated universe (app.services.strategies.validated_universe)"
-CALIBRATION_QUOTES_IN_SESSION = 1_159
+#: Which captures and which rows the calibration admits (#3545; the rules are
+#: argued in ``scripts/calibrate_3545_session_hour_bands.py``). Captures fire
+#: hourly at :37 inside the NYSE regular session, resolved from
+#: ``market_calendar``; only ``complete`` captures in FULL sessions count, a
+#: session being full when a capture started in every scheduled ET hour.
+SESSION_RULE = (
+    "hourly :37 ET captures inside the NYSE regular session (app.services.market_calendar); complete captures"
+    " in full sessions only; one row per instrument per session-hour; quote_at at or after that day's open"
+)
 
-#: ⚠ SIX LIMITS, EVERY ONE STILL LIVE — §5.1's four, with its fourth split in
-#: two by #2363, and 4/5 REWRITTEN plus 6 ADDED by #2720 when carry and FX
-#: closed as structural zero for the declared lane. They are constants rather
-#: than prose so stage 5c can put them on the result row.
+#: The calibration population, and its size. The capture job reads the §4.0
+#: validated universe (``us_equity`` **and** ``instrument_type_id = Stocks``) at
+#: each capture and stores it on its request ledger, so membership is the
+#: universe AT CAPTURE TIME, never the current one.
+CALIBRATION_POPULATION = "§4.0 validated universe at capture time (etoro_session_rate_requests.instrument_ids)"
+#: Admitted instrument-session-hours: the sum of the bands' ``sample_size``.
+CALIBRATION_QUOTES_IN_SESSION = 1_056_468
+
+#: ⚠ SIX LIMITS, EVERY ONE STILL LIVE. Limits 1-3 were REWRITTEN by #3545 when
+#: the table moved from one closing-hour ``quotes`` snapshot to the hourly
+#: captures; 4-6 are #2720's, unchanged. They are constants rather than prose
+#: so stage 5c can put them on the result row, and every figure in 1-3 is
+#: printed by the calibration script.
 #:
-#: 1. The sample is one hour of the day — 1,149 of the 1,159 in-session captures
-#:    sit at UTC hour 19 (15:00–15:59 ET), the session's final and most liquid
-#:    hour. A closing-hour spread is at the favourable end of the day.
-#: 2. It is a sample: 1,159 in-session quotes against a 6,735-instrument
-#:    universe, and the ``<$5`` band rests on 76 of them.
-#: 3. Those captures land on 9 distinct NY dates in one summer. Nothing here
-#:    observes a volatile regime.
+#: 1. The p75 is POOLED over the session's hours with equal weight, and the
+#:    hours differ: 2.536% at 09:37 against 0.892% at 15:37, all bands
+#:    together. A backtest that fills at the open pays more than the pooled
+#:    figure. The first 7 and last 23 minutes are never captured, and a name
+#:    with no quote since the open is excluded, which leaves out the least
+#:    liquid names hardest at 09:37.
+#: 2. Hourly rows of one instrument are correlated, so the information in
+#:    1,056,468 instrument-hours is far below that count. Distinct instruments
+#:    per band: 1,893 / 1,768 / 2,039 / 1,188.
+#: 3. 27 full sessions, 5 Oct to 2 Dec 2026: one autumn, no volatile regime
+#:    observed.
 #: 4. Carry is structurally zero FOR THE DECLARED LANE ONLY; any other lane is
 #:    unpriced, not free.
 #: 5. FX is structurally zero for the same lane, and the account-currency half
 #:    of it is measured on ONE account (the configured demo account).
 #: 6. Real-settlement fills are ASSUMED, not observed, in the backtest.
-#:
-#: ⚠ Every figure in this tuple is printed by ``--calibrate``. It is written
-#: down because 5c has to put it on a result row, and a hand-written statistic
-#: goes stale silently — the run that produced this table corrected two of these
-#: numbers, which had been carried over from §5.1's ``us_equity`` measurement
-#: rather than measured on the population actually used.
 CALIBRATION_LIMITS: tuple[str, ...] = (
-    "one hour of the day — 1,149 of 1,159 in-session captures are at UTC hour 19 (15:00-15:59 ET)",
-    "a sample — 1,159 in-session quotes against a 6,735-instrument universe; the <$5 band rests on 76",
-    "9 distinct NY capture dates in one summer; no volatile regime is observed",
+    "the p75 pools the session's hours with equal weight, and they differ: 2.536% at 09:37 ET against 0.892%"
+    " at 15:37 ET; a fill at the open pays more; the first 7 and last 23 minutes are never captured, and a"
+    " name unquoted since the open is excluded",
+    "hourly rows of one instrument are correlated: 1,056,468 instrument-hours rest on 1,893 / 1,768 / 2,039 /"
+    " 1,188 distinct instruments per band",
+    "27 full sessions, 2026-10-05 to 2026-12-02, in one autumn; no volatile regime is observed",
     "carry is structurally zero for the declared lane ONLY (long x1 real-settlement USD); any other lane"
     " — short, leveraged, CFD-resolved, non-USD — is UNPRICED, not free",
     "FX is structurally zero for the same lane; the account currency is measured on the configured demo"
@@ -377,7 +387,7 @@ class PriceBand:
     """One price band's calibrated round-trip spread.
 
     ⚠ ``sample_size`` is a FIELD, not a comment, so a band cannot be read
-    without the *n* it rests on. The ``<$5`` band is 76 quotes and the model is
+    without the *n* it rests on. Under v4 the ``<$5`` band was 76 quotes and the model was
     applied to every penny stock in the universe; that has to travel with the
     number rather than sit in a spec section nobody opens.
     """
@@ -387,7 +397,7 @@ class PriceBand:
     lower: Decimal | None
     #: EXCLUSIVE. ``None`` on the highest band.
     upper: Decimal | None
-    #: p75 of ``quotes.spread_pct`` over the calibration population, in PERCENT.
+    #: p75 of ``(ask − bid) / mid`` over the calibration population, in PERCENT.
     p75_spread_pct: Decimal
     sample_size: int
 
@@ -424,38 +434,38 @@ class PriceBand:
         return (self.lower is None or price >= self.lower) and (self.upper is None or price < self.upper)
 
 
-#: §5.1's model, recalibrated this run against the population and session rule
-#: above. ⚠ The p75s are QUANTISED TO 0.001 PERCENTAGE POINTS (0.1 bp) with
-#: ROUND_CEILING, so the frozen model is never CHEAPER than the measurement it
-#: came from — criterion 2 puts the model *"deliberately at the pessimistic
-#: end"*, and rounding a cost down is the one direction that flatters a result.
+#: v5 (#3545), measured on the hourly captures under ``SESSION_RULE``. ⚠ The
+#: p75s are QUANTISED TO 0.001 PERCENTAGE POINTS (0.1 bp) with ROUND_CEILING,
+#: so the frozen model is never CHEAPER than the measurement it came from —
+#: criterion 2 puts the model *"deliberately at the pessimistic end"*, and
+#: rounding a cost down is the one direction that flatters a result.
 #:
-#: Raw measurement, 2026-08-07, ``--calibrate`` reproduces it:
+#: ``sample_size`` counts instrument-session-hours. Raw measurement, 2026-12-08,
+#: beside v4's table:
 #:
-#: ===========  =====  ==============  =========
-#: band         n      p75 (measured)  frozen
-#: ===========  =====  ==============  =========
-#: ``<$5``      76     1.449275        1.450
-#: ``$5–20``    244    0.570162        0.571
-#: ``$20–100``  625    0.508671        0.509
-#: ``>=$100``   210    0.321569        0.322
-#: ===========  =====  ==============  =========
+#: ===========  =======  ===========  ==============  ======  ==========
+#: band         n        instruments  p75 (measured)  frozen  v4 frozen
+#: ===========  =======  ===========  ==============  ======  ==========
+#: ``<$5``      295,120  1,893        5.793075        5.794   1.450
+#: ``$5–20``    246,328  1,768        1.148325        1.149   0.571
+#: ``$20–100``  316,438  2,039        0.470173        0.471   0.509
+#: ``>=$100``   198,582  1,188        0.251572        0.252   0.322
+#: ===========  =======  ===========  ==============  ======  ==========
 #:
-#: ⚠ These are NOT §5.1's printed figures (1.600 / 0.564 / 0.509 / 0.316), and
-#: the difference is snapshot drift, not a disagreement: ``quotes`` gained rows
-#: between the spec run and this one (1,528 → 1,557 total), which moves a
-#: percentile most in the thinnest band. ``<$5`` fell 1.600 → 1.450 on n=76.
-#: Acceptance C2(c) says the table is *"pinned by test to the §5.1 figures"*;
-#: it is pinned by test to THESE, because the §5.1 snapshot no longer exists and
-#: cannot be reproduced from any later database. What the pin buys is the same
-#: either way — no silent recalibration.
+#: ⚠ The two cheap bands got CHEAPER and the two expensive ones got dearer.
+#: v4's 1,159 quotes were whichever instruments ``quotes`` held at one moment,
+#: at the closing hour; the captures cover the whole validated universe, and the
+#: ``<$5`` band now rests on 1,893 instruments instead of 76 quotes. See
+#: ``docs/proposals/ta/2026-12-08-3545-cost-model-v5.md``.
 BANDS: tuple[PriceBand, ...] = (
-    PriceBand(label="<$5", lower=None, upper=Decimal("5"), p75_spread_pct=Decimal("1.450"), sample_size=76),
-    PriceBand(label="$5-20", lower=Decimal("5"), upper=Decimal("20"), p75_spread_pct=Decimal("0.571"), sample_size=244),
+    PriceBand(label="<$5", lower=None, upper=Decimal("5"), p75_spread_pct=Decimal("5.794"), sample_size=295_120),
     PriceBand(
-        label="$20-100", lower=Decimal("20"), upper=Decimal("100"), p75_spread_pct=Decimal("0.509"), sample_size=625
+        label="$5-20", lower=Decimal("5"), upper=Decimal("20"), p75_spread_pct=Decimal("1.149"), sample_size=246_328
     ),
-    PriceBand(label=">=$100", lower=Decimal("100"), upper=None, p75_spread_pct=Decimal("0.322"), sample_size=210),
+    PriceBand(
+        label="$20-100", lower=Decimal("20"), upper=Decimal("100"), p75_spread_pct=Decimal("0.471"), sample_size=316_438
+    ),
+    PriceBand(label=">=$100", lower=Decimal("100"), upper=None, p75_spread_pct=Decimal("0.252"), sample_size=198_582),
 )
 
 #: A split-adjusted historical price cannot select a nominal price band without
@@ -491,18 +501,37 @@ def _check_bands_are_total(bands: tuple[PriceBand, ...]) -> None:
 
 _check_bands_are_total(BANDS)
 
+#: ⚠ v4 STAYS ADDRESSABLE BY NAME (#3545). A declaration frozen under v4 must
+#: keep pricing as it declared: #1822 route F hashes this id into its frozen
+#: terms and reads ``V4_BANDS`` at readout. Everything else prices with
+#: ``BANDS``. Not a default anywhere: a caller has to name it.
+V4_COST_MODEL_ID = "static-p75-insession-v4+archive-basis-band+carry-fx-structural-zero-long-x1-real-usd"
+#: v4's table, 2026-08-07: one ``quotes`` snapshot, 1,159 in-session quotes,
+#: 1,149 of them at UTC hour 19.
+V4_BANDS: tuple[PriceBand, ...] = (
+    PriceBand(label="<$5", lower=None, upper=Decimal("5"), p75_spread_pct=Decimal("1.450"), sample_size=76),
+    PriceBand(label="$5-20", lower=Decimal("5"), upper=Decimal("20"), p75_spread_pct=Decimal("0.571"), sample_size=244),
+    PriceBand(
+        label="$20-100", lower=Decimal("20"), upper=Decimal("100"), p75_spread_pct=Decimal("0.509"), sample_size=625
+    ),
+    PriceBand(label=">=$100", lower=Decimal("100"), upper=None, p75_spread_pct=Decimal("0.322"), sample_size=210),
+)
+_check_bands_are_total(V4_BANDS)
 
-def band_for(price: Decimal) -> PriceBand:
+
+def band_for(price: Decimal, *, bands: tuple[PriceBand, ...] | None = None) -> PriceBand:
     """The band a price falls in.
 
     ⚠ A NON-POSITIVE PRICE RAISES rather than defaulting to the cheapest or the
     dearest band. ``EntryFill`` and ``ExitFill`` already require ``> 0``
     (``position_builder``), so reaching here with one means the caller assembled
     a position from something that is not a price.
+
+    ``bands`` names another table (``V4_BANDS``); omitted, it is ``BANDS``.
     """
     if price <= 0:
         raise ValueError(f"price must be > 0 to carry a cost band, got {price}")
-    for band in BANDS:
+    for band in BANDS if bands is None else bands:
         if band.contains(price):
             return band
     # Unreachable while `_check_bands_are_total` holds; kept so a future edit to
@@ -520,21 +549,26 @@ def half_spread_for(entry_fill_price: Decimal) -> Decimal:
     return band_for(entry_fill_price).half_spread
 
 
-def cost_band_for(entry_fill_price: Decimal, *, price_basis: PriceBasis) -> PriceBand:
+def cost_band_for(
+    entry_fill_price: Decimal, *, price_basis: PriceBasis, bands: tuple[PriceBand, ...] | None = None
+) -> PriceBand:
     """Select a cost band without confusing adjusted and nominal prices.
 
     ``as_traded`` may use the price thresholds. ``split_adjusted`` cannot: in
     the absence of a point-in-time split factor it receives the maximum frozen
     spread.  The price is still validated because callers must never cost a
     non-price, even when its scale cannot choose a band.
+
+    ``bands`` names another table (``V4_BANDS``), whose own maximum then
+    prices a ``split_adjusted`` price; omitted, it is ``BANDS``.
     """
     if price_basis not in PRICE_BASES:
         raise ValueError(f"unknown price basis {price_basis!r}; must be one of {sorted(PRICE_BASES)}")
     if entry_fill_price <= 0:
         raise ValueError(f"price must be > 0 to carry a cost band, got {entry_fill_price}")
     if price_basis == "split_adjusted":
-        return UNKNOWN_NOMINAL_PRICE_BAND
-    return band_for(entry_fill_price)
+        return UNKNOWN_NOMINAL_PRICE_BAND if bands is None else max(bands, key=lambda band: band.p75_spread_pct)
+    return band_for(entry_fill_price, bands=bands)
 
 
 def cost_price_basis(adjustment_basis: str | None) -> PriceBasis:
@@ -611,6 +645,8 @@ __all__ = [
     "PriceBand",
     "PriceBasis",
     "UNKNOWN_NOMINAL_PRICE_BAND",
+    "V4_BANDS",
+    "V4_COST_MODEL_ID",
     "band_for",
     "buy_price",
     "cost_band_for",

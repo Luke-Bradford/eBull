@@ -696,3 +696,16 @@ def test_turnover_skips_an_empty_book_and_regimes_never_wrap() -> None:
     last_only = replace(inputs, regimes={inputs.sessions[-1]: "bull_quiet"})
     _, of = readout._session_regimes(last_only, readout.Grid(formations=(), first=0, last=1))
     assert of[0] is None  # d = 0 never borrows the calendar's last session
+
+
+def test_route_f_stays_on_the_cost_model_it_froze_under() -> None:
+    """#3545: v5 is the default, but route F's terms and its readout pricing name v4 (FLIGHT ruling, option C)."""
+    from app.services import ranking_ablation_readout
+    from app.services.cost_model import COST_MODEL_ID, V4_COST_MODEL_ID
+
+    rule_identities = terms.semantic_terms()["rule_identities"]
+    assert COST_MODEL_ID != V4_COST_MODEL_ID
+    assert rule_identities["cost_model"] == V4_COST_MODEL_ID
+    series = {1: ranking_ablation_readout.SeriesPrices(opens={0: 50.0}, closes={}, dividends={}, terminal_ordinal=None)}
+    half_spread = ranking_ablation_readout._half_spread(series, basis="as_traded")
+    assert half_spread(1, 0, None) == float(Decimal("0.509") / 200) + 0.0  # v4's $20-100 band, $0 commission
