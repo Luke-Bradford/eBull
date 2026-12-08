@@ -69,6 +69,12 @@ def test_g1_reads_each_intended_loading_against_its_frozen_bar_not_a_normal_quan
     assert strict.failing == ("HML",)
 
 
+def test_a_bar_for_a_loading_g1_does_not_fit_refuses_as_a_forward_error() -> None:
+    returns, factors, months = _forward(0.8, seed=3)
+    with pytest.raises(ForwardError, match="NOT_A_FACTOR"):
+        g1_forward(returns, factors, months, bars={"NOT_A_FACTOR": 2.0})
+
+
 def test_the_verdict_order_puts_refusals_before_insufficient_before_g1_before_g2() -> None:
     assert verdict(refusal="ACCRUAL_GAPS", insufficient=True, g1_passed=False, g2_failing=("B1",), turnover=True) == (
         "REFUSED",

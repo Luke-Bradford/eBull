@@ -83,6 +83,9 @@ def g1_forward(
     result = g1(returns, factors, months)
     if result.refusal is not None:
         return G1Forward(result.refusal, {}, tuple(bars))
+    unfitted = sorted(set(bars) - set(result.t_stats))
+    if unfitted:
+        raise ForwardError(f"G1 fits no loading for the frozen bars {unfitted}")
     ts = {name: result.t_stats[name] for name in bars}
     return G1Forward(None, ts, tuple(name for name, bar in bars.items() if not ts[name] > bar))
 

@@ -296,6 +296,13 @@ def _one(row: tuple[Any, ...] | None, what: str) -> tuple[Any, ...]:
     return row
 
 
+def spy_instrument(rows: Sequence[tuple[Any, ...]]) -> int | None:
+    """The one tradable SPY instrument; None when there is none, and a refusal when the choice is ambiguous."""
+    if len(rows) > 1:
+        raise RuntimeError(f"{len(rows)} tradable SPY instruments: {[r[0] for r in rows]}")
+    return int(rows[0][0]) if rows else None
+
+
 def _capture_days(conn: psycopg.Connection[Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for table, query in _CAPTURE_DAYS_SQL.items():
@@ -394,10 +401,10 @@ def measure(conn: psycopg.Connection[Any]) -> dict[str, Any]:
         else:
             unmatched += 1
 
-    spy = conn.execute(_SPY_SQL).fetchone()
+    spy = spy_instrument(conn.execute(_SPY_SQL).fetchall())
     spy_own: dict[date, float] = {}
     if spy is not None:
-        spy_own = {d: c for _, d, c in conn.execute(_SESSION_CLOSE_SQL, ([spy[0]],))}
+        spy_own = {d: c for _, d, c in conn.execute(_SESSION_CLOSE_SQL, ([spy],))}
     month_end_rows = []
     for d in _month_ends(sessions):
         month = [s for s in sessions if (s.year, s.month) == (d.year, d.month) and s <= d]

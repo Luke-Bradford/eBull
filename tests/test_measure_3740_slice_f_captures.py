@@ -19,8 +19,19 @@ from scripts.measure_3740_slice_f_captures import (
     parse_closing_prices,
     ratio_steps,
     split_steps,
+    spy_instrument,
     unexplained_jumps,
 )
+
+
+def test_spy_is_the_one_tradable_row_or_none() -> None:
+    assert spy_instrument([]) is None
+    assert spy_instrument([(42,)]) == 42
+
+
+def test_more_than_one_tradable_spy_refuses() -> None:
+    with pytest.raises(RuntimeError, match="SPY"):
+        spy_instrument([(42,), (43,)])
 
 
 def _row(iid: int, official: float, daily: tuple[float, str], monthly: tuple[float, str]) -> dict[str, object]:

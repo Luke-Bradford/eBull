@@ -162,6 +162,11 @@ def stage_b_binding(capture: bytes, digest: str, *, expected_stage_b: str) -> tu
 
 
 def read_factors(conn: psycopg.Connection[Any]) -> dict[str, dict[Month, float]]:
+    """Every factor and RF month in one SELECT, so one statement snapshot; the panel is read from frozen files.
+
+    The rows sit under the pinned FACTOR_SNAPSHOTS ids, and each series must cover HISTORICAL_GRID exactly,
+    so RF and the regressors are aligned to the panel months and a rerun reads the same values.
+    """
     rows = conn.execute(
         "SELECT series_key, observation_date, value, unit FROM reference_data_observations "
         "WHERE snapshot_id = ANY(%s) AND observation_date BETWEEN '2014-10-01' AND '2024-08-31'",
