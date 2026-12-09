@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from app.api.scores import not_scored_reason
-from app.services.scoring import _ELIGIBLE_INSTRUMENT_IDS_SQL, compute_rankings
+from app.services.scoring import _ELIGIBLE_INSTRUMENT_IDS_SQL
 
 
 @pytest.mark.parametrize(
