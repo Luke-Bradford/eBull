@@ -81,3 +81,27 @@ def test_the_review_job_gates_on_this_script_for_every_reviewed_pr() -> None:
     assert "-f name=review" in check["run"]
     assert "steps.verdict.outputs.conclusion" in check["env"]["CONCLUSION"]
     assert "CONCLUSION=failure" in check["run"]
+
+
+def test_the_review_job_condenses_both_diffs_from_the_base_branch_before_the_prompt() -> None:
+    """#3791: large data hunks are summarised before the prompt is built, by the base branch's script."""
+    workflow = cast(dict[str, Any], yaml.safe_load(WORKFLOW_PATH.read_text()))
+    steps = cast(list[dict[str, Any]], workflow["jobs"]["review"]["steps"])
+    names = [step.get("name") for step in steps]
+    condense = steps[names.index("Condense large data hunks in the diff")]
+    run = condense["run"]
+    # Skipped for doc-only PRs, like the other diff steps.
+    assert condense["if"] == "steps.docs_only.outputs.docs_only != 'true'"
+    # After both diffs exist, before the prompt is built.
+    assert names.index("Condense large data hunks in the diff") > names.index(
+        "Get incremental diff (changes since last push)"
+    )
+    assert names.index("Condense large data hunks in the diff") < names.index("Build request body")
+    # Read from the base branch, never the PR's own copy.
+    assert "origin/$BASE_REF:scripts/review_diff_condense.py" in run
+    assert "python3 scripts/review_diff_condense.py" not in run
+    # One call over both files, so the size limit covers their sum.
+    assert 'condense.py" pr.diff incremental.diff' in run
+    # An unfetched base ref fails loudly instead of passing as "script missing".
+    assert 'git rev-parse --verify --quiet "origin/$BASE_REF"' in run
+    assert "2>/dev/null" not in run

@@ -193,6 +193,32 @@ jobs:
             : > incremental.diff
           fi
 
+      - name: Condense large data hunks in the diff
+        if: steps.docs_only.outputs.docs_only != 'true'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        # #3791: a PR committing large generated data (e.g. 660k lines of
+        # JSON) overflowed the review prompt. The script runs from the BASE
+        # branch, so a PR cannot change what the reviewer is shown. One call
+        # covers both files: the script limits their combined size.
+        # A non-zero exit fails the job on purpose: either the diffs are still
+        # too large ("split the PR") or the script broke; neither may send an
+        # oversized or half-written diff on to the reviewer.
+        run: |
+          set -euo pipefail
+          # The base ref must resolve; only a missing script is a soft skip.
+          git rev-parse --verify --quiet "origin/$BASE_REF" > /dev/null || {
+            echo "::error::origin/$BASE_REF is not fetched; cannot read the condenser"
+            exit 1
+          }
+          script="origin/$BASE_REF:scripts/review_diff_condense.py"
+          if git cat-file -e "$script"; then
+            git show "$script" > "$RUNNER_TEMP/condense.py"
+            python3 "$RUNNER_TEMP/condense.py" pr.diff incremental.diff
+          else
+            echo "::notice::scripts/review_diff_condense.py is not on $BASE_REF yet; diff sent unchanged"
+          fi
+
       - name: Get PR comments
         if: steps.docs_only.outputs.docs_only != 'true'
         env:
