@@ -84,7 +84,6 @@ _STALE_LINES: frozenset[tuple[str, int]] = frozenset(
         ("app/services/strategies/s2_cross_sectional_momentum.py", 300),
         ("app/services/strategy_monitoring.py", 690),
         ("app/workers/scheduler.py", 419),
-        ("app/workers/scheduler.py", 664),
         ("app/workers/scheduler.py", 3175),
         ("app/workers/scheduler.py", 3418),
     }
