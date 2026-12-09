@@ -3,8 +3,7 @@ count-based form on the #3850 market cap.
 
 Read-only; every database read shares one REPEATABLE READ snapshot. "Legacy" is the arm sql/241 names: an instrument
 with no complete TTM window, valued from its latest ``financial_periods_ttm_history`` row, whose ``book_value`` is that
-quarter's ``shareholders_equity / shares_outstanding`` (``app/services/fundamentals/__init__.py::
-_SNAPSHOT_WRITE_THROUGH_SQL``).
+quarter's ``shareholders_equity / shares_outstanding`` (the ``financial_periods_ttm_history`` view, sql/541).
 
 "Proposed" (spec "Construction") is ``market_cap_live / E`` with E the latest normalized quarter's
 ``shareholders_equity`` (``financial_periods_ttm``, the column the complete arm divides by), NULL when the cap is

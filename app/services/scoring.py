@@ -58,9 +58,8 @@ _DEFAULT_MODEL_VERSION = "v1.5-balanced"
 # (data-engineer skill "Views" + I19), and it is what the OTHER consumer of
 # `short_interest_pct_shares_out` already divides by
 # (`thesis_break_scan._short_interest_observations`, whose docstring names it "the
-# settled short_interest_signal denominator"). `fundamentals_snapshot.shares_outstanding` (since #541, the
-# `financial_periods_ttm_history` view)
-# — what this path read until #2411 — carries only the us-gaap balance-sheet concept
+# settled short_interest_signal denominator"). `financial_periods_ttm_history.shares_outstanding`
+# (what this path read until #2411) carries only the us-gaap balance-sheet concept
 # (`sec_fundamentals.py:237`), has no filed date to bound, and is NULL or zero for
 # 1,427 of 4,529 instruments.
 #
