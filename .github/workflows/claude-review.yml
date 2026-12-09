@@ -197,12 +197,13 @@ jobs:
         if: steps.docs_only.outputs.docs_only != 'true'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-        # #3791: a PR committing large generated data (e.g. 660k lines of JSON) overflowed the review prompt.
-        # The script runs from the BASE branch, so a PR cannot change what the reviewer is shown.
+        # #3791: a PR committing large generated data (e.g. 660k lines of
+        # JSON) overflowed the review prompt. The script runs from the BASE
+        # branch, so a PR cannot change what the reviewer is shown. One call
+        # covers both files: the script limits their combined size.
         run: |
           if git show "origin/$BASE_REF:scripts/review_diff_condense.py" > "$RUNNER_TEMP/condense.py" 2>/dev/null; then
-            python3 "$RUNNER_TEMP/condense.py" pr.diff
-            if [ -s incremental.diff ]; then python3 "$RUNNER_TEMP/condense.py" incremental.diff; fi
+            python3 "$RUNNER_TEMP/condense.py" pr.diff incremental.diff
           else
             echo "::notice::scripts/review_diff_condense.py is not on the base branch yet; diff sent unchanged"
           fi
