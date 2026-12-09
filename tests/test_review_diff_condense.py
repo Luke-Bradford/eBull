@@ -35,6 +35,27 @@ def test_large_data_file_is_summarised_with_path_lines_and_sha() -> None:
     assert code in out
 
 
+def test_minified_one_line_data_file_is_summarised_by_chars() -> None:
+    blob = '{"k": "' + "x" * 5000 + '"}'
+    data = _block("docs/research/min.json", [blob])
+    out = rdc.condense_diff(data, max_data_lines=10, max_data_chars=1000)
+    assert "docs/research/min.json" in out
+    assert "1 lines added" in out
+    assert "xxxxx" not in out
+
+
+def test_deleting_a_big_data_file_is_summarised_not_too_large() -> None:
+    rows = [f'  "k{i}": {i},' for i in range(50)]
+    body = "".join(f"-{r}\n" for r in rows)
+    deleted = (
+        "diff --git a/docs/research/out.json b/docs/research/out.json\ndeleted file mode 100644\n"
+        f"index 1111111..0000000\n--- a/docs/research/out.json\n+++ /dev/null\n@@ -1,50 +0,0 @@\n{body}"
+    )
+    out = rdc.condense_diff(deleted, max_data_lines=10, max_chars=1000)
+    assert "50 lines removed" in out
+    assert '"k49"' not in out
+
+
 def test_small_data_file_and_code_are_kept_whole() -> None:
     small = _block("docs/research/small.json", ['{"a": 1}'])
     big_code = _block("app/big.py", [f"x{i} = {i}" for i in range(500)])

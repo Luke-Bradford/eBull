@@ -18,8 +18,10 @@ import sys
 
 #: Extensions of generated data; code, docs and config are never summarised.
 DATA_EXTENSIONS = (".json", ".jsonl", ".ndjson", ".csv", ".tsv")
-#: A data file with more added lines than this is summarised.
+#: A data file with more added or removed lines than this is summarised.
 MAX_DATA_LINES = 2000
+#: A data file whose changed lines total more characters than this is summarised too (catches minified one-line JSON).
+MAX_DATA_CHARS = 100_000
 #: ~3 chars per token; the API limit is 1M tokens and the system prompt, comments and description need room.
 MAX_CHARS = 2_400_000
 
@@ -39,28 +41,41 @@ def _blocks(diff: str) -> list[str]:
     return ["".join(b) for b in blocks if b]
 
 
-def _summarise(block: str, max_data_lines: int) -> str:
+def _summarise(block: str, max_data_lines: int, max_data_chars: int) -> str:
     head = _FILE_START.match(block.splitlines()[0])
     if head is None or not head.group(2).lower().endswith(DATA_EXTENSIONS):
         return block
-    added = [ln[1:] for ln in block.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
-    if len(added) <= max_data_lines:
+    lines = block.splitlines()
+    added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]
+    removed = [ln[1:] for ln in lines if ln.startswith("-") and not ln.startswith("---")]
+    chars = sum(len(ln) for ln in added) + sum(len(ln) for ln in removed)
+    if max(len(added), len(removed)) <= max_data_lines and chars <= max_data_chars:
         return block
     sha = hashlib.sha256(("\n".join(added) + "\n").encode()).hexdigest()
     return (
         f"diff --git a/{head.group(1)} b/{head.group(2)}\n"
         f"[generated data file omitted from review: {head.group(2)}, {len(added)} lines added, "
-        f"{len(block.splitlines())} diff lines, sha256 of added lines {sha}]\n"
+        f"{len(removed)} lines removed, {len(lines)} diff lines, sha256 of added lines {sha}]\n"
     )
 
 
-def condense_diff(diff: str, max_data_lines: int = MAX_DATA_LINES, max_chars: int = MAX_CHARS) -> str:
-    return condense_diffs([diff], max_data_lines, max_chars)[0]
+def condense_diff(
+    diff: str,
+    max_data_lines: int = MAX_DATA_LINES,
+    max_chars: int = MAX_CHARS,
+    max_data_chars: int = MAX_DATA_CHARS,
+) -> str:
+    return condense_diffs([diff], max_data_lines, max_chars, max_data_chars)[0]
 
 
-def condense_diffs(diffs: list[str], max_data_lines: int = MAX_DATA_LINES, max_chars: int = MAX_CHARS) -> list[str]:
+def condense_diffs(
+    diffs: list[str],
+    max_data_lines: int = MAX_DATA_LINES,
+    max_chars: int = MAX_CHARS,
+    max_data_chars: int = MAX_DATA_CHARS,
+) -> list[str]:
     """Condense each diff; their combined size must fit, since the prompt carries all of them."""
-    out = ["".join(_summarise(b, max_data_lines) for b in _blocks(d)) for d in diffs]
+    out = ["".join(_summarise(b, max_data_lines, max_data_chars) for b in _blocks(d)) for d in diffs]
     total = sum(len(d) for d in out)
     if total > max_chars:
         raise DiffTooLarge(
