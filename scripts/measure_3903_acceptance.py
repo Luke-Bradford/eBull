@@ -44,6 +44,7 @@ from psycopg.rows import dict_row
 
 from app.config import settings
 from app.security.master_key import resolve_data_dir
+from app.services.scoring import _ELIGIBLE_INSTRUMENT_IDS_SQL
 from scripts.measure_3850_acceptance import REL_TOL, _best, _close, _dec, _ranks, _score, view_body
 from scripts.measure_3903_ib_deviation import NI, ni_star_ttm, quarter_value
 from scripts.measure_3903_premise import _WINDOW, inventory_cause
@@ -99,21 +100,7 @@ _BULK_SQL = (
     "SELECT instrument_id, pe_ratio, pb_ratio, p_fcf_ratio, fcf_yield, debt_equity_ratio, market_cap_live, "
     "current_price, fcf_ttm FROM instrument_valuation WHERE instrument_id = ANY(%(ids)s::bigint[])"
 )
-_ELIGIBLE_SQL = """
-    SELECT DISTINCT i.instrument_id
-    FROM instruments i
-    JOIN coverage c ON c.instrument_id = i.instrument_id
-    WHERE i.is_tradable = TRUE
-      AND c.filings_status = 'analysable'
-      AND (
-          EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-          OR EXISTS (SELECT 1 FROM financial_periods f
-                  WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
-                    AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
-          OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
-      )
-    ORDER BY i.instrument_id
-"""
+_ELIGIBLE_SQL = _ELIGIBLE_INSTRUMENT_IDS_SQL
 _CIK_SQL = (
     "SELECT instrument_id, lpad(identifier_value, 10, '0') FROM external_identifiers "
     "WHERE provider = 'sec' AND identifier_type = 'cik' AND is_primary"
