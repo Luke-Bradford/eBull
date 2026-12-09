@@ -476,8 +476,11 @@ BEGIN
     FROM fundamentals_snapshot s
     JOIN financial_periods_ttm_history h
       ON h.instrument_id = s.instrument_id AND h.as_of_date = s.as_of_date
-    WHERE (h.revenue_ttm, h.gross_margin, h.operating_margin, h.fcf, h.cash, h.debt, h.net_debt,
-           h.shares_outstanding, h.book_value, h.eps)
+    -- The table columns are NUMERIC(20,4) / NUMERIC(10,4); the view returns unrounded values, so round to the
+    -- table's scale first or every fractional row would count as a difference.
+    WHERE (ROUND(h.revenue_ttm, 4), ROUND(h.gross_margin, 4), ROUND(h.operating_margin, 4), ROUND(h.fcf, 4),
+           ROUND(h.cash, 4), ROUND(h.debt, 4), ROUND(h.net_debt, 4), ROUND(h.shares_outstanding, 4),
+           ROUND(h.book_value, 4), ROUND(h.eps, 4))
           IS DISTINCT FROM
           (s.revenue_ttm, s.gross_margin, s.operating_margin, s.fcf, s.cash, s.debt, s.net_debt,
            s.shares_outstanding, s.book_value, s.eps);
