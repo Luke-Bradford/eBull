@@ -453,6 +453,39 @@ COMMENT ON VIEW instrument_valuation IS
     'period end (pb_ratio: shareholders_equity_end; the rest: the TTM window end, or the legacy arm''s latest quarter end '
     'as_of_date); roe and roa carry the same bound, with no currency guard.';
 
+-- Equivalence report before the drop: compare the view with the table on every (instrument_id, as_of_date) the table
+-- holds. A divergence is reported, not fatal: the table was a stale-able write-through, so a row can legitimately
+-- differ once an instrument was re-normalised without the write-through running. The counts land in the migration log.
+DO $$
+DECLARE
+    n_table   bigint;
+    n_missing bigint;
+    n_differ  bigint;
+BEGIN
+    IF to_regclass('fundamentals_snapshot') IS NULL THEN
+        RETURN;
+    END IF;
+    SELECT COUNT(*) INTO n_table FROM fundamentals_snapshot;
+    SELECT COUNT(*) INTO n_missing
+    FROM fundamentals_snapshot s
+    WHERE NOT EXISTS (
+        SELECT 1 FROM financial_periods_ttm_history h
+        WHERE h.instrument_id = s.instrument_id AND h.as_of_date = s.as_of_date
+    );
+    SELECT COUNT(*) INTO n_differ
+    FROM fundamentals_snapshot s
+    JOIN financial_periods_ttm_history h
+      ON h.instrument_id = s.instrument_id AND h.as_of_date = s.as_of_date
+    WHERE (h.revenue_ttm, h.gross_margin, h.operating_margin, h.fcf, h.cash, h.debt, h.net_debt,
+           h.shares_outstanding, h.book_value, h.eps)
+          IS DISTINCT FROM
+          (s.revenue_ttm, s.gross_margin, s.operating_margin, s.fcf, s.cash, s.debt, s.net_debt,
+           s.shares_outstanding, s.book_value, s.eps);
+    RAISE NOTICE '#541 fundamentals_snapshot drop: % table rows, % absent from financial_periods_ttm_history, % differing',
+        n_table, n_missing, n_differ;
+END
+$$;
+
 DROP TABLE IF EXISTS fundamentals_snapshot;
 
 COMMIT;
