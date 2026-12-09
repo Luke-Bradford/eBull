@@ -25,7 +25,25 @@ MAX_DATA_CHARS = 100_000
 #: ~3 chars per token; the API limit is 1M tokens and the system prompt, comments and description need room.
 MAX_CHARS = 2_400_000
 
-_FILE_START = re.compile(r"^diff --git a/(.*) b/(.*)$")
+# git quotes a path holding spaces-adjacent specials, tabs, quotes or non-ASCII bytes: diff --git "a/..." "b/..."
+_FILE_START = re.compile(r'^diff --git (?:"a/(.*)" "b/(.*)"|a/(.*) b/(.*))$')
+
+
+def _new_path(header: str) -> str | None:
+    """The b-side path of a ``diff --git`` header line, or None when the line is not one."""
+    m = _FILE_START.match(header)
+    if m is None:
+        return None
+    return m.group(2) if m.group(2) is not None else m.group(4)
+
+
+def _split_lines(text: str) -> list[str]:
+    """Lines keeping their "\n"; unlike str.splitlines this does not also split on \r, \x0b, \x1c and the like."""
+    pieces = text.split("\n")
+    lines = [p + "\n" for p in pieces[:-1]]
+    if pieces[-1]:
+        lines.append(pieces[-1])
+    return lines
 
 
 class DiffTooLarge(Exception):
@@ -34,28 +52,32 @@ class DiffTooLarge(Exception):
 
 def _blocks(diff: str) -> list[str]:
     blocks: list[list[str]] = [[]]
-    for line in diff.splitlines(keepends=True):
-        if _FILE_START.match(line.rstrip("\n")) and blocks[-1]:
+    for line in _split_lines(diff):
+        if _new_path(line.rstrip("\n")) is not None and blocks[-1]:
             blocks.append([])
         blocks[-1].append(line)
     return ["".join(b) for b in blocks if b]
 
 
 def _summarise(block: str, max_data_lines: int, max_data_chars: int) -> str:
-    head = _FILE_START.match(block.splitlines()[0])
-    if head is None or not head.group(2).lower().endswith(DATA_EXTENSIONS):
+    lines = [ln.rstrip("\n") for ln in _split_lines(block)]
+    path = _new_path(lines[0])
+    if path is None or not path.lower().endswith(DATA_EXTENSIONS):
         return block
-    lines = block.splitlines()
-    added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]
-    removed = [ln[1:] for ln in lines if ln.startswith("-") and not ln.startswith("---")]
+    # Only the file header precedes the first hunk; inside hunks a changed line may itself start with "++" or "--".
+    body = next((i for i, ln in enumerate(lines) if ln.startswith("@@")), len(lines))
+    added = [ln[1:] for ln in lines[body:] if ln.startswith("+")]
+    removed = [ln[1:] for ln in lines[body:] if ln.startswith("-")]
     chars = sum(len(ln) for ln in added) + sum(len(ln) for ln in removed)
     if max(len(added), len(removed)) <= max_data_lines and chars <= max_data_chars:
         return block
-    sha = hashlib.sha256(("\n".join(added) + "\n").encode()).hexdigest()
+    # A pure deletion has no added lines to hash, so hash what was removed.
+    which, hashed = ("added", added) if added else ("removed", removed)
+    sha = hashlib.sha256(("\n".join(hashed) + "\n").encode()).hexdigest()
     return (
-        f"diff --git a/{head.group(1)} b/{head.group(2)}\n"
-        f"[generated data file omitted from review: {head.group(2)}, {len(added)} lines added, "
-        f"{len(removed)} lines removed, {len(lines)} diff lines, sha256 of added lines {sha}]\n"
+        f"{lines[0]}\n"
+        f"[generated data file omitted from review: {path}, {len(added)} lines added, "
+        f"{len(removed)} lines removed, {len(lines)} diff lines, sha256 of {which} lines {sha}]\n"
     )
 
 

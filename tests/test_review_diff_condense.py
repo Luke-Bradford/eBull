@@ -56,6 +56,45 @@ def test_deleting_a_big_data_file_is_summarised_not_too_large() -> None:
     assert '"k49"' not in out
 
 
+def test_quoted_path_data_block_is_summarised() -> None:
+    rows = [f'  "k{i}": {i},' for i in range(50)]
+    path = 'docs/research/caf\\303\\251 "x".json'
+    body = "".join(f"+{r}\n" for r in rows)
+    data = (
+        f'diff --git "a/{path}" "b/{path}"\nnew file mode 100644\nindex 0000000..1111111\n'
+        f'--- /dev/null\n+++ "b/{path}"\n@@ -0,0 +1,50 @@\n{body}'
+    )
+    code = _block("app/x.py", ["def f():", "    return 1"])
+    out = rdc.condense_diff(data + code, max_data_lines=10)
+    assert "50 lines added" in out
+    assert '"k49"' not in out
+    assert code in out
+
+
+def test_changed_lines_starting_with_plus_or_minus_markers_still_count() -> None:
+    rows = ["+ x", "- y"] * 10
+    data = _block("docs/research/out.json", rows)  # added lines "++ x" and "+- y"
+    out = rdc.condense_diff(data, max_data_lines=15)
+    assert "20 lines added" in out
+
+
+def test_carriage_return_inside_a_line_does_not_split_it() -> None:
+    data = _block("docs/research/out.json", ["a\rb\x0bc"] * 3)
+    assert rdc.condense_diff(data, max_data_lines=10) == data
+
+
+def test_pure_deletion_hashes_the_removed_lines() -> None:
+    rows = [f'  "k{i}": {i},' for i in range(50)]
+    body = "".join(f"-{r}\n" for r in rows)
+    deleted = (
+        "diff --git a/docs/research/out.json b/docs/research/out.json\ndeleted file mode 100644\n"
+        f"index 1111111..0000000\n--- a/docs/research/out.json\n+++ /dev/null\n@@ -1,50 +0,0 @@\n{body}"
+    )
+    out = rdc.condense_diff(deleted, max_data_lines=10)
+    assert hashlib.sha256(("\n".join(rows) + "\n").encode()).hexdigest() in out
+    assert "sha256 of removed lines" in out
+
+
 def test_small_data_file_and_code_are_kept_whole() -> None:
     small = _block("docs/research/small.json", ['{"a": 1}'])
     big_code = _block("app/big.py", [f"x{i} = {i}" for i in range(500)])
