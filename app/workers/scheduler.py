@@ -114,7 +114,11 @@ from app.services.return_attribution import (
     compute_attribution_summary,
     persist_attribution_summary,
 )
-from app.services.scoring import _DEFAULT_MODEL_VERSION, _ELIGIBLE_INSTRUMENT_IDS_SQL, compute_rankings
+from app.services.scoring import (
+    _DEFAULT_MODEL_VERSION,
+    _ELIGIBLE_INSTRUMENT_IDS_SQL,
+    compute_rankings,
+)
 from app.services.session_rate_capture import capture_session_rates, session_open
 from app.services.strategy_core_eligibility import CORE_ELIGIBILITY_PASS_VERDICT
 from app.services.sync_orchestrator import prereq_skip_reason
