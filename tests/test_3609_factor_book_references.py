@@ -98,7 +98,7 @@ def _saved(months: Sequence[str], returns: Sequence[float], costs: Sequence[floa
 def test_b1_takes_the_window_and_charges_entry_and_exit_at_the_start_band() -> None:
     saved = _saved(["2014-09", "2014-10", "2014-11", "2014-12"], [0.5, 0.02, -0.01, 0.03])
     got = b1_path(saved, first=(2014, 10), last=(2014, 12), close=197.0, cost_multiplier=1.0)
-    h = 0.00161  # >=$100
+    h = 0.00126  # >=$100
     assert got.band == ">=$100"
     assert got.returns == {
         (2014, 10): (1.0 - h) * 1.02 - 1.0,

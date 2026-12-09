@@ -61,8 +61,11 @@ def test_definition_is_complete_stable_and_contains_no_measured_result() -> None
     # is stranded — `strategy_signals`, `strategy_results_store` and
     # `strategy_preregistration_declarations` hold 0 rows on any
     # `residual-confluence%` version.
-    assert definition_hash() == "022ee19d4fe654ad3854305b5b55706a04bd5634165d7eca1d5dae689e29d8a6"
-    assert CANDIDATE_VERSION == "residual-confluence-v1+022ee19d4fe6"
+    # ⚠ Moved again by #3545: v5 recalibrates the band table, a new model by the
+    # same rule. Checked again on 2026-12-08: the same three tables hold 0 rows on
+    # any `residual-confluence%` version.
+    assert definition_hash() == "297714ac32f2a62dfd2bc7db52536c5b1baeb5461dcac9ba25edfbad493a9624"
+    assert CANDIDATE_VERSION == "residual-confluence-v1+297714ac32f2"
     assert DEFINITION.market_vol_long_lookback == 252
     assert DEFINITION.model_features == MODEL_FEATURE_NAMES
     assert "expectancy" not in payload

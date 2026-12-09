@@ -380,7 +380,12 @@ class HuntTariff:
         if not (type(c) is float and math.isfinite(c) and 0.0 <= c < 1.0):
             raise ValueError(f"proportional_commission_per_side must be a float in [0, 1), got {c!r}")
 
-    def cost_model_id(self) -> str:
+    def cost_model_id(self, *, spread_model_id: str = COST_MODEL_ID) -> str:
+        """The tariff's cost identity over ``spread_model_id``'s band table.
+
+        ``spread_model_id`` defaults to the live ``COST_MODEL_ID``; #1822 route F names
+        ``cost_model.V4_COST_MODEL_ID``, the table its declaration froze under (#3545).
+        """
         form = canonical_form(
             {
                 "url": self.url,
@@ -389,7 +394,7 @@ class HuntTariff:
                 "residence_country": self.residence_country,
                 "account_currency": self.account_currency,
                 "proportional_commission_per_side": self.proportional_commission_per_side,
-                "cost_model_id": COST_MODEL_ID,
+                "cost_model_id": spread_model_id,
             }
         )
         return f"{HUNT_COST_MODEL_PREFIX}+{sha256_form(form)[:16]}"

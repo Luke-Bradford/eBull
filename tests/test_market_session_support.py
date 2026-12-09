@@ -96,6 +96,35 @@ def test_us_equity_keeps_the_boundaries_it_had_before_the_venue_dispatch() -> No
     assert venue_session_is_open("us_equity", datetime(2026, 7, 3, 15, 0, tzinfo=UTC)) is False
 
 
+@pytest.mark.parametrize(
+    ("when", "expected"),
+    [
+        # BST (UTC+1): 08:00-16:30 London is 07:00-15:30 UTC.
+        (datetime(2026, 9, 16, 6, 59, tzinfo=UTC), False),
+        (datetime(2026, 9, 16, 7, 0, tzinfo=UTC), True),  # 08:00 London, inclusive
+        (datetime(2026, 9, 16, 15, 29, tzinfo=UTC), True),
+        (datetime(2026, 9, 16, 15, 30, tzinfo=UTC), False),  # 16:30 London, exclusive
+        # GMT (UTC+0): the same civil hours land an hour later in UTC.
+        (datetime(2026, 1, 14, 7, 59, tzinfo=UTC), False),
+        (datetime(2026, 1, 14, 8, 0, tzinfo=UTC), True),
+        (datetime(2026, 1, 14, 16, 29, tzinfo=UTC), True),
+        (datetime(2026, 1, 14, 16, 30, tzinfo=UTC), False),
+        # Christmas Eve: the 12:30 London early close, exclusive.
+        (datetime(2026, 12, 24, 12, 29, tzinfo=UTC), True),
+        (datetime(2026, 12, 24, 12, 30, tzinfo=UTC), False),
+        # Summer bank holiday (England and Wales), and a Saturday.
+        (datetime(2026, 8, 31, 12, 0, tzinfo=UTC), False),
+        (datetime(2026, 9, 19, 12, 0, tzinfo=UTC), False),
+    ],
+)
+def test_uk_equity_uses_london_session_boundaries(when: datetime, expected: bool) -> None:
+    """#3781: a CSPX.L core is timed against the LSE's own hours, not New York's.
+
+    ⚠ Being open here does not admit the venue: ``session_support_reason`` still
+    refuses ``uk_equity`` until a halt feed covers it."""
+    assert venue_session_is_open("uk_equity", when) is expected
+
+
 def test_an_unverified_year_refuses_rather_than_raising_into_the_caller() -> None:
     """The LSE calendar raises outside its verified horizon; the submission-path
     helper must turn that into a REFUSAL, not an exception a preflight caller has

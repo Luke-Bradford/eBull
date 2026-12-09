@@ -246,7 +246,7 @@ def _utc_at(day: date, hour: int, minute: int) -> datetime:
 
 
 class TestTheFireTimeIsInsideEverySession:
-    """15:37 UTC must be open on exactly the days the NYSE trades -- both DST
+    """The fire must be open on exactly the days the NYSE trades -- both DST
     regimes, half days included. Compared against 11:00 ET, which is inside every
     regular and half-day session, so this pins the constant, not the calendar."""
 
@@ -265,14 +265,37 @@ class TestTheFireTimeIsInsideEverySession:
             day += timedelta(days=1)
         assert mismatches == []
 
+    def test_every_lse_day_2025_through_2027(self) -> None:
+        """#3781: a CSPX.L core must not be skipped by the fire time itself.
+
+        15:37 UTC is 16:37 London in BST, after the 16:30 close, so every summer
+        day would skip. The fire must be inside the LSE session on every full LSE
+        trading day, in both DST regimes and across the weeks where the US and UK
+        clocks change on different dates. A 12:30 half day closes before any NYSE
+        session opens, so no single daily fire can serve it; it must skip."""
+        from app.services.lse_market_calendar import lse_market_status
+        from app.workers.scheduler import SCHEDULED_JOBS
+
+        entry = next(j for j in SCHEDULED_JOBS if j.name == JOB_CORE_REBALANCE_EXECUTION)
+        mismatches = []
+        day = date(2025, 1, 1)
+        while day <= date(2027, 12, 31):
+            fire = _utc_at(day, entry.cadence.hour, entry.cadence.minute)
+            if venue_session_is_open("uk_equity", fire) != (lse_market_status(day) == "open"):
+                mismatches.append(day)
+            day += timedelta(days=1)
+        assert mismatches == []
+
     @pytest.mark.parametrize(
         ("asset_class", "when", "expected"),
         [
-            ("us_equity", _utc_at(date(2026, 9, 24), 15, 37), None),  # Thu, EDT
-            ("us_equity", _utc_at(date(2026, 1, 15), 15, 37), None),  # Thu, EST
-            ("us_equity", _utc_at(date(2026, 9, 26), 15, 37), "closed"),  # Sat
-            ("us_equity", _utc_at(date(2026, 12, 25), 15, 37), "closed"),  # Christmas
-            (None, _utc_at(date(2026, 9, 24), 15, 37), "not session-supported"),
+            ("us_equity", _utc_at(date(2026, 9, 24), 14, 57), None),  # Thu, EDT
+            ("us_equity", _utc_at(date(2026, 1, 15), 14, 57), None),  # Thu, EST
+            ("us_equity", _utc_at(date(2026, 9, 26), 14, 57), "closed"),  # Sat
+            ("us_equity", _utc_at(date(2026, 12, 25), 14, 57), "closed"),  # Christmas
+            (None, _utc_at(date(2026, 9, 24), 14, 57), "not session-supported"),
+            # Calendar present, halt feed absent: refused by name, not as "no calendar".
+            ("uk_equity", _utc_at(date(2026, 9, 24), 14, 57), "no halt feed covers that venue"),
         ],
     )
     def test_skip_reason(self, asset_class: str | None, when: datetime, expected: str | None) -> None:

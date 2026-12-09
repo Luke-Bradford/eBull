@@ -26,6 +26,7 @@ import gzip
 import io
 import json
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
 
@@ -39,7 +40,7 @@ from app.services.vw_factor_book import FAMILIES, composite_scores
 from app.services.vw_factor_book_decisions import Formation, max_flagged
 from scripts.build_3609_factor_panel import VerifiedArtefact
 from scripts.report_3609_step2 import TABLE9_SIGNS, PanelMonth, ReportError, ScoredMonth
-from scripts.run_3621_avoidance import STAGE_KEEP, load_stage
+from scripts.run_3621_avoidance import STAGE_KEEP, Stage, load_stage
 
 #: The family members step 2's loader does not sign (it reads the value family only).
 EXTRA_MEMBERS: Final = tuple(c for members in FAMILIES.values() for c in members if c not in CHARACTERISTICS)
@@ -141,21 +142,41 @@ def formation_inputs(month: PanelMonth, scored: ScoredMonth, readings: Mapping[i
     )
 
 
-def assemble(verified: VerifiedArtefact, chosen: Sequence[str]) -> list[Formation]:
-    """Every formation of one verified stage artefact (read with ``keep=KEEP``), in order, for the ``chosen`` set."""
+@dataclass(frozen=True)
+class LoadedStage:
+    """One stage's parsed panel, MAX readings and extra members: everything :func:`assemble` reads that does not
+    depend on the family set, so a caller scoring several sets parses the artefact once."""
+
+    stage: Stage
+    members: Members
+
+
+def load(verified: VerifiedArtefact) -> LoadedStage:
     stage = load_stage(verified)
     members = read_members(verified)
     check_members(stage.months, members)
+    return LoadedStage(stage, members)
+
+
+def assemble_loaded(loaded: LoadedStage, chosen: Sequence[str]) -> list[Formation]:
     return [
-        formation_inputs(month, score(month, members.get(month.formation, {}), chosen), readings)
-        for month, readings in zip(stage.months, stage.readings, strict=True)
+        formation_inputs(month, score(month, loaded.members.get(month.formation, {}), chosen), readings)
+        for month, readings in zip(loaded.stage.months, loaded.stage.readings, strict=True)
     ]
+
+
+def assemble(verified: VerifiedArtefact, chosen: Sequence[str]) -> list[Formation]:
+    """Every formation of one verified stage artefact (read with ``keep=KEEP``), in order, for the ``chosen`` set."""
+    return assemble_loaded(load(verified), chosen)
 
 
 __all__ = [
     "EXTRA_MEMBERS",
     "KEEP",
+    "LoadedStage",
     "assemble",
+    "assemble_loaded",
+    "load",
     "check_members",
     "formation_inputs",
     "read_members",

@@ -132,7 +132,7 @@ the rate — it does not.
   **3.2-3.8 hours** (dev, 09-15 -> 09-18). Anything landing in that window skips.
   Do not add a job here whose missed cadence is expensive.
 * ``etoro_core_rebalance`` — ``core_rebalance_observation`` (#2603 step 3b-3)
-  plus ``core_rebalance_execution`` (#3359, daily 15:37 UTC). Sharing is
+  plus ``core_rebalance_execution`` (#3359, daily 14:57 UTC since #3781). Sharing is
   deliberate: both evaluate the same sleeve and append the same intents table,
   and the lane serialises a manual dispatch of one against the other. The
   executor re-proves capital authority under ``core_submission_lock`` and

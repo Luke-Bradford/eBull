@@ -27,7 +27,7 @@ from app.services.factor_panel_prices import HoldingStatus
 OBSERVED, TERMINAL, COVERAGE_EXIT = HoldingStatus.OBSERVED, HoldingStatus.TERMINAL, HoldingStatus.COVERAGE_EXIT
 SEASONED = date(2000, 1, 3)
 #: Half-spreads of the $20-100 and >=$100 bands (``cost_model.BANDS``).
-H_MID, H_HIGH = 0.002545, 0.00161
+H_MID, H_HIGH = 0.002355, 0.00126
 
 
 def _formation(

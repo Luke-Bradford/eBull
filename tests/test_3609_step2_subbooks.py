@@ -98,7 +98,7 @@ def test_a_sale_is_reported_in_its_band_at_s_m_and_charged_at_its_entry_band() -
     decisions = _decisions()
     path = _path(decisions)
     sale = next(t for t in path.trades if t.category is TradeCategory.DISCRETIONARY_EXIT)
-    assert sale.name == 8 and sale.cost == pytest.approx(sale.notional * 0.002855)  # the $5-20 half-spread
+    assert sale.name == 8 and sale.cost == pytest.approx(sale.notional * 0.005745)  # the $5-20 half-spread
     books = sub_books(decisions, path, ARM)
     f2 = month_of(F2)
     mid_costs = [t.cost for t in path.trades if t.month == f2 and (t.name == 8 or decisions[1].close[t.name] == 50.0)]

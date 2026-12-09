@@ -329,9 +329,9 @@ def test_fills_are_grouped_by_week_side_and_the_entry_fills_band() -> None:
 
 
 def test_a_band_rows_model_figures_are_the_cost_models_fractions() -> None:
-    (row,) = band_rows([entry_tca(_row())], [])  # fill 100.05: the >=$100 band, frozen p75 0.322 percent
-    assert row.model_half_spread == Decimal("0.00161")  # per side: 0.161 percent
-    assert row.model_spread == Decimal("0.00322")  # both sides: 0.322 percent = 32.2 bps
+    (row,) = band_rows([entry_tca(_row())], [])  # fill 100.05: the >=$100 band, frozen p75 0.252 percent
+    assert row.model_half_spread == Decimal("0.00126")  # per side: 0.126 percent
+    assert row.model_spread == Decimal("0.00252")  # both sides: 0.252 percent = 25.2 bps
 
 
 def test_a_naive_fill_time_is_refused_rather_than_read_as_local_time() -> None:
