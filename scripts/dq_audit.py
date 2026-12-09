@@ -135,9 +135,10 @@ def _ttm_snapshot_view_mismatch(conn: psycopg.Connection[object]) -> dict[str, o
 
     - ``mismatch``: instruments whose latest ``financial_periods_ttm_history``
       revenue_ttm and complete-TTM ``financial_periods_ttm`` revenue_ttm
-      (both present, snapshot > 0) differ by >25%. The snapshot is a
-      write-through FROM financial_periods, so any drift means a second
-      writer re-appeared or one side's TTM rules changed alone.
+      (both present, history > 0) differ by >25%. Both are computed on read
+      from financial_periods (since #541 the history is a view, not a
+      write-through table), so drift means one view's TTM rules changed
+      alone.
     - ``rotten_windows``: complete-TTM windows whose revenue_ttm is NULL
       while every member quarter row carries revenue — a NULLed sum that
       the strict per-column CASE should make impossible (rot detector for

@@ -263,8 +263,9 @@ def _apply(conn: psycopg.Connection[Any], path: Path, clock: date | None = None)
     if path == SQL_524:
         # #541: sql/524 also re-creates instrument_valuation over the dropped fundamentals_snapshot table, so only
         # its financial_periods_ttm statement can be applied; the view's columns and dependents are unchanged.
-        start = body.index("CREATE OR REPLACE VIEW financial_periods_ttm AS")
-        body = body[start : body.index(") u;\n", start) + len(") u;\n")]
+        match = re.search(r"CREATE OR REPLACE VIEW financial_periods_ttm AS.*?^\) u;", body, flags=re.M | re.S)
+        assert match is not None
+        body = match.group(0)
     if clock is not None:
         assert body.count("CURRENT_DATE <=") == 1
         body = body.replace("CURRENT_DATE", f"DATE '{clock.isoformat()}'")

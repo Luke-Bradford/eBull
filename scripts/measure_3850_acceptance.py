@@ -154,7 +154,9 @@ _ELIGIBLE_SQL = """
       AND c.filings_status = 'analysable'
       AND (
           EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-          OR EXISTS (SELECT 1 FROM financial_periods_ttm_history f WHERE f.instrument_id = i.instrument_id)
+          OR EXISTS (SELECT 1 FROM financial_periods f
+                  WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
+                    AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
           OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
       )
     ORDER BY i.instrument_id
