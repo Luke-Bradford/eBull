@@ -26,7 +26,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Final, Literal, LiteralString
 
 import psycopg
 import psycopg.rows
@@ -47,6 +47,25 @@ from app.services.xbrl_derived_stats import (
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL_VERSION = "v1.5-balanced"
+
+#: The one scoring-population contract. Measurements and scheduler prerequisites
+#: import this rather than copying the EXISTS predicate, so their populations cannot
+#: drift when the scorer changes.
+_ELIGIBLE_INSTRUMENT_IDS_SQL: Final[LiteralString] = """
+    SELECT DISTINCT i.instrument_id
+    FROM instruments i
+    JOIN coverage c ON c.instrument_id = i.instrument_id
+    WHERE i.is_tradable = TRUE
+      AND c.filings_status = 'analysable'
+      AND (
+          EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
+          OR EXISTS (SELECT 1 FROM financial_periods f
+                  WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
+                    AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
+          OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
+      )
+    ORDER BY i.instrument_id
+"""
 
 # The IAR analytics denominator (#2411). Newest POSITIVE point-in-time share count
 # per instrument, with the filing date the freshness bound is measured against.
@@ -2362,23 +2381,7 @@ def compute_rankings(
     # deterministic signals alone.  The coverage JOIN ensures scores are
     # only created for instruments that review_coverage can see.
     with conn.cursor(row_factory=psycopg.rows.dict_row) as elig_cur:
-        elig_cur.execute(
-            """
-            SELECT DISTINCT i.instrument_id
-            FROM instruments i
-            JOIN coverage c ON c.instrument_id = i.instrument_id
-            WHERE i.is_tradable = TRUE
-              AND c.filings_status = 'analysable'
-              AND (
-                  EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-                  OR EXISTS (SELECT 1 FROM financial_periods f
-                          WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
-                            AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
-                  OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
-              )
-            ORDER BY i.instrument_id
-            """,
-        )
+        elig_cur.execute(_ELIGIBLE_INSTRUMENT_IDS_SQL)
         rows = elig_cur.fetchall()
 
     instrument_ids = [int(r["instrument_id"]) for r in rows]

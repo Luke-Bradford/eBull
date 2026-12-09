@@ -114,7 +114,7 @@ from app.services.return_attribution import (
     compute_attribution_summary,
     persist_attribution_summary,
 )
-from app.services.scoring import _DEFAULT_MODEL_VERSION, compute_rankings
+from app.services.scoring import _DEFAULT_MODEL_VERSION, _ELIGIBLE_INSTRUMENT_IDS_SQL, compute_rankings
 from app.services.session_rate_capture import capture_session_rates, session_open
 from app.services.strategy_core_eligibility import CORE_ELIGIBILITY_PASS_VERDICT
 from app.services.sync_orchestrator import prereq_skip_reason
@@ -814,7 +814,7 @@ def _has_scores(conn: psycopg.Connection[Any]) -> PrerequisiteResult:
 def _has_scoreable_instruments(conn: psycopg.Connection[Any]) -> PrerequisiteResult:
     """True if at least one tradable instrument has data to score.
 
-    Mirrors the eligibility query in compute_rankings (scoring.py) so the
+    Uses the eligibility query in compute_rankings (scoring.py) so the
     prerequisite passes if and only if scoring would find at least one
     instrument to score.  This replaces _has_scores for
     morning_candidate_review to break the bootstrap deadlock where
@@ -828,22 +828,7 @@ def _has_scoreable_instruments(conn: psycopg.Connection[Any]) -> PrerequisiteRes
     if _exists(
         conn,
         psycopg.sql.SQL(
-            """
-            SELECT EXISTS(
-                SELECT 1
-                FROM instruments i
-                JOIN coverage c ON c.instrument_id = i.instrument_id
-                WHERE i.is_tradable = TRUE
-                  AND c.filings_status = 'analysable'
-                  AND (
-                      EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-                      OR EXISTS (SELECT 1 FROM financial_periods f
-                              WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
-                                AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
-                      OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
-                  )
-            )
-            """
+            "SELECT EXISTS(SELECT 1 FROM (" + _ELIGIBLE_INSTRUMENT_IDS_SQL + ") AS eligible)"
         ),
     ):
         return (True, "")

@@ -6,12 +6,10 @@ non-stock outside the filings model must not read as thin filings or as pending.
 
 from __future__ import annotations
 
-import inspect
-
 import pytest
 
 from app.api.scores import not_scored_reason
-from app.services.scoring import compute_rankings
+from app.services.scoring import _ELIGIBLE_INSTRUMENT_IDS_SQL, compute_rankings
 
 
 @pytest.mark.parametrize(
@@ -45,7 +43,7 @@ def test_not_scored_reason(
 
 def test_gate_matches_compute_rankings() -> None:
     """The reason mirrors the gate; if the gate's inputs change, this reason must too."""
-    source = inspect.getsource(compute_rankings)
+    source = _ELIGIBLE_INSTRUMENT_IDS_SQL
     for fragment in (
         "i.is_tradable = TRUE",
         "c.filings_status = 'analysable'",
