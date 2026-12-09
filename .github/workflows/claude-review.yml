@@ -193,12 +193,6 @@ jobs:
             : > incremental.diff
           fi
 
-      - name: Condense large data hunks in the diff
-        if: steps.docs_only.outputs.docs_only != 'true'
-        # #3791: summarise large generated data hunks so the prompt fits the model's context;
-        # fails with "split the PR" if the full and incremental diffs together are still too large.
-        run: python3 scripts/review_diff_condense.py pr.diff incremental.diff
-
       - name: Get PR comments
         if: steps.docs_only.outputs.docs_only != 'true'
         env:
