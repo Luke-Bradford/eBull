@@ -95,6 +95,11 @@ def test_pure_deletion_hashes_the_removed_lines() -> None:
     assert "sha256 of removed lines" in out
 
 
+def test_path_containing_b_slash_keeps_its_own_extension() -> None:
+    assert rdc._new_path("diff --git a/dir b/x.json b/dir b/x.json") == "dir b/x.json"
+    assert rdc._new_path("diff --git a/old.txt b/new.json") == "new.json"  # rename: sides differ
+
+
 def test_small_data_file_and_code_are_kept_whole() -> None:
     small = _block("docs/research/small.json", ['{"a": 1}'])
     big_code = _block("app/big.py", [f"x{i} = {i}" for i in range(500)])

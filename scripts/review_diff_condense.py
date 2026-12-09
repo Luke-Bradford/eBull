@@ -29,8 +29,15 @@ MAX_CHARS = 2_400_000
 _FILE_START = re.compile(r'^diff --git (?:"a/(.*)" "b/(.*)"|a/(.*) b/(.*))$')
 
 
+# Unquoted, same path both sides (everything but a rename): the back-reference settles a path that itself holds " b/".
+_SAME_PATH = re.compile(r"^diff --git a/(.+) b/\1$")
+
+
 def _new_path(header: str) -> str | None:
     """The b-side path of a ``diff --git`` header line, or None when the line is not one."""
+    same = _SAME_PATH.match(header)
+    if same is not None:
+        return same.group(1)
     m = _FILE_START.match(header)
     if m is None:
         return None
