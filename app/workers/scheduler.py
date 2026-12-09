@@ -831,9 +831,7 @@ def _has_scoreable_instruments(conn: psycopg.Connection[Any]) -> PrerequisiteRes
     """
     if _exists(
         conn,
-        psycopg.sql.SQL(
-            "SELECT EXISTS(SELECT 1 FROM (" + _ELIGIBLE_INSTRUMENT_IDS_SQL + ") AS eligible)"
-        ),
+        psycopg.sql.SQL("SELECT EXISTS(SELECT 1 FROM (" + _ELIGIBLE_INSTRUMENT_IDS_SQL + ") AS eligible)"),
     ):
         return (True, "")
     return (False, "no scoreable instruments")
