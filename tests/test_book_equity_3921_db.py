@@ -9,10 +9,8 @@ view's 18-month annual bound (``CURRENT_DATE``) holds whenever the suite runs. T
 
 from __future__ import annotations
 
-import re
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -41,14 +39,6 @@ Q_ENDS = (
 CAP = Decimal("1.5e11")
 NI_TTM = Decimal("4e9")
 SE = Decimal("50e9")
-ROLLBACK = Path(__file__).resolve().parents[1] / "sql" / "rollback" / "524_financial_periods_book_equity.sql"
-NEW_COLUMNS = {
-    "minority_interest",
-    "deferred_tax_liabilities",
-    "investment_tax_credit",
-    "preferred_stock",
-    "shareholders_equity_concept",
-}
 
 PLAIN, ALL_PARTS, TXDB_ONLY, ITCB_ONLY, PSTK_ONLY, NEGATIVE, OLDER_PARTS, FY_SUPPLIES, LEGACY = range(392101, 392110)
 #: Per instrument, the latest quarter's (shareholders_equity, txdb, itcb, pstk); earlier quarters carry SE alone.
@@ -104,7 +94,7 @@ def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
             "VALUES (%s, %s, %s, TRUE, 'USD')",
             (iid, f"B{iid}", f"Book equity {iid}"),
         )
-        # The legacy arm: three quarters, so no complete TTM window, and a fundamentals_snapshot row.
+        # The legacy arm: three quarters, so no complete TTM window.
         ends = Q_ENDS[1:] if iid == LEGACY else Q_ENDS
         older: Parts = ("40e9", "30e9", "30e9", None) if iid == OLDER_PARTS else ("40e9", None, None, None)
         for i, end in enumerate(ends):
@@ -112,13 +102,6 @@ def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
             _insert_period(conn, iid, end, f"Q{i + 1}", f"b{iid}{i}", parts, "1e9")
         if iid == FY_SUPPLIES:
             _insert_period(conn, iid, Q_ENDS[-1], "FY", f"b{iid}fy", ("60e9", "10e9", None, None), "4e9")
-        if iid == LEGACY:
-            conn.execute(
-                "INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, revenue_ttm, gross_margin, "
-                " operating_margin, fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-                "VALUES (%s, %s, 1e10, 0.5, 0.3, 1e9, 1e9, 2e9, 1e9, 1e9, 50, 4)",
-                (iid, Q_ENDS[-1]),
-            )
         seed_pit_step(conn, iid, session=SESSION, close=150, shares=1e9)
     conn.commit()
     return conn
@@ -188,27 +171,6 @@ def test_non_positive_be_x_refuses_pb_and_roe(_seed: psycopg.Connection[Any]) ->
     assert row["ttm_equity"] > 0
     assert row["pb_ratio"] is None
     assert row["roe"] is None
-
-
-@pytest.mark.db
-def test_rollback_restores_views(_seed: psycopg.Connection[Any]) -> None:
-    valuation_524 = _columns(_seed, "instrument_valuation")
-    ttm_524 = _columns(_seed, "financial_periods_ttm")
-    assert ttm_524[-1] == "book_equity"
-    body = re.sub(r"^(BEGIN|COMMIT);$", "", ROLLBACK.read_text(), flags=re.M)
-    _seed.execute(body)  # type: ignore[arg-type]  # a reviewed file, not user input
-    try:
-        assert _columns(_seed, "instrument_valuation") == valuation_524
-        assert _columns(_seed, "financial_periods_ttm") == ttm_524[:-1]
-        for table in ("financial_periods", "financial_periods_raw"):
-            assert not NEW_COLUMNS & set(_columns(_seed, table))
-        with _seed.cursor(row_factory=psycopg.rows.dict_row) as cur:
-            row = cur.execute(
-                "SELECT pb_ratio, roe FROM instrument_valuation WHERE instrument_id = %s", (ALL_PARTS,)
-            ).fetchone()
-        assert row == {"pb_ratio": CAP / SE, "roe": NI_TTM / SE}
-    finally:
-        _seed.rollback()
 
 
 @pytest.mark.db

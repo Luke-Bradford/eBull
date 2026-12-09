@@ -6,8 +6,8 @@ the reason. Companies House streaming remains independent of the flag.
 
 (The former #414 ``enable_sec_fundamentals_dedupe`` tests are gone with
 the flag itself — #2008 removed BOTH SEC snapshot sweeps; the
-fundamentals_snapshot write-through is covered in
-``tests/test_fundamentals_snapshot_writethrough.py``.)
+financial_periods_ttm_history derivation is covered in
+``tests/test_financial_periods_ttm_history.py``.)
 """
 
 from __future__ import annotations

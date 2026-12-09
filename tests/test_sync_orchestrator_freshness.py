@@ -265,18 +265,17 @@ class TestCandlesIsFresh:
 
 
 class TestFundamentalsIsFresh:
-    def test_stale_when_audit_fresh_but_writethrough_gap(self) -> None:
+    def test_stale_when_audit_fresh_but_no_normalized_quarters(self) -> None:
         now = datetime.now(UTC)
         conn = _mock_conn_with_rows(
             [(now - timedelta(hours=1), "success", None, timedelta(hours=1).total_seconds()), (5,)]
         )
         fresh, detail = fundamentals_is_fresh(conn)
         assert fresh is False
-        # #2008: consistency gate — instruments with normalized quarter
-        # periods but no snapshot rows mean the write-through broke.
-        assert "5 instruments have normalized quarter periods" in detail
+        # #2008/#541: content gate — no normalized quarter periods at all.
+        assert "no normalized quarter periods" in detail
 
-    def test_fresh_when_writethrough_consistent(self) -> None:
+    def test_fresh_when_normalized_quarters_exist(self) -> None:
         now = datetime.now(UTC)
         conn = _mock_conn_with_rows(
             [(now - timedelta(hours=1), "success", None, timedelta(hours=1).total_seconds()), (0,)]
@@ -300,7 +299,7 @@ class TestFundamentalsIsFresh:
         assert len(gap_query_calls) == 1, f"expected exactly one consistency-gap execute, got {len(gap_query_calls)}"
         gap_query = gap_query_calls[0].args[0]
         assert "normalization_status = 'normalized'" in gap_query
-        assert "fundamentals_snapshot" in gap_query
+        assert "fundamentals_snapshot" not in gap_query
         assert "as_of_date >=" not in gap_query
         assert "external_identifiers" not in gap_query
 

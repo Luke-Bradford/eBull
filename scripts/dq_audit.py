@@ -133,11 +133,12 @@ def _dual_pipeline_insider_collision(conn: psycopg.Connection[object]) -> dict[s
 def _ttm_snapshot_view_mismatch(conn: psycopg.Connection[object]) -> dict[str, object]:
     """#2008 standing invariant. Two counts, both expected 0 steady-state:
 
-    - ``mismatch``: instruments whose latest ``fundamentals_snapshot``
+    - ``mismatch``: instruments whose latest ``financial_periods_ttm_history``
       revenue_ttm and complete-TTM ``financial_periods_ttm`` revenue_ttm
-      (both present, snapshot > 0) differ by >25%. The snapshot is a
-      write-through FROM financial_periods, so any drift means a second
-      writer re-appeared or one side's TTM rules changed alone.
+      (both present, history > 0) differ by >25%. Both are computed on read
+      from financial_periods (since #541 the history is a view, not a
+      write-through table), so drift means one view's TTM rules changed
+      alone.
     - ``rotten_windows``: complete-TTM windows whose revenue_ttm is NULL
       while every member quarter row carries revenue — a NULLed sum that
       the strict per-column CASE should make impossible (rot detector for
@@ -146,7 +147,7 @@ def _ttm_snapshot_view_mismatch(conn: psycopg.Connection[object]) -> dict[str, o
     sql = """
         WITH snap AS (
             SELECT DISTINCT ON (instrument_id) instrument_id, revenue_ttm
-            FROM fundamentals_snapshot ORDER BY instrument_id, as_of_date DESC
+            FROM financial_periods_ttm_history ORDER BY instrument_id, as_of_date DESC
         ),
         mismatch AS (
             SELECT count(*) AS n

@@ -10,10 +10,8 @@ wiring is ``scripts/measure_3903_acceptance.py`` section 1.
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -28,7 +26,6 @@ Q_TYPES = ("Q3", "Q4", "Q1", "Q2")
 #: Pre-split quarters then post-split ones (25-for-1): Σ = 125.2, so sql/505's P/E is 150 / 125.2.
 EPS = (Decimal("60"), Decimal("62"), Decimal("1.6"), Decimal("1.6"))
 SHARES = (Decimal("16e6"), Decimal("16e6"), Decimal("4e8"), Decimal("4e8"))
-SQL_505_BODY = Path(__file__).resolve().parents[1] / "sql" / "rollback" / "506_instrument_valuation_pe_total_form.sql"
 
 PUBLISHED, ZERO, NEGATIVE, NI_NULL, NAN, REFUSED, FPI, DUAL, ADS = range(301, 310)
 NI_QUARTER: dict[int, list[str | None]] = {
@@ -92,11 +89,6 @@ def _val(conn: psycopg.Connection[Any], iid: int) -> dict[str, Any]:
     return row
 
 
-def _apply_sql_505(conn: psycopg.Connection[Any]) -> None:
-    body = re.sub(r"^(BEGIN|COMMIT);$", "", SQL_505_BODY.read_text(), flags=re.M)
-    conn.execute(body)  # type: ignore[arg-type]  # a reviewed file, not user input
-
-
 @pytest.mark.db
 def test_published_on_the_total_form(_seed: psycopg.Connection[Any]) -> None:
     row = _val(_seed, PUBLISHED)
@@ -105,15 +97,6 @@ def test_published_on_the_total_form(_seed: psycopg.Connection[Any]) -> None:
     assert row["market_cap_live"] == Decimal("1.5e11")
     assert row["net_income_ttm"] == Decimal("4e9")
     assert row["pe_ratio"] == Decimal("1.5e11") / Decimal("4e9")
-
-
-@pytest.mark.db
-def test_split_window_that_sql_505_published_near_one(_seed: psycopg.Connection[Any]) -> None:
-    # The BKNG shape: sql/505 divides the price by a per-share sum across a 25-for-1 split.
-    _apply_sql_505(_seed)
-    assert float(_val(_seed, PUBLISHED)["pe_ratio"]) == pytest.approx(150 / 125.2)
-    _seed.rollback()
-    assert float(_val(_seed, PUBLISHED)["pe_ratio"]) == pytest.approx(37.5)
 
 
 @pytest.mark.db
@@ -127,42 +110,10 @@ def test_non_positive_missing_or_non_finite_earnings_publish_no_pe(_seed: psycop
 
 @pytest.mark.db
 @pytest.mark.parametrize(
-    ("iid", "reason", "pe_505_positive"),
-    [(REFUSED, "no_left_anchor", True), (DUAL, "dual_class", True), (ADS, "ads_ratio", True), (FPI, "fpi_adr", False)],
+    ("iid", "reason"),
+    [(REFUSED, "no_left_anchor"), (DUAL, "dual_class"), (ADS, "ads_ratio"), (FPI, "fpi_adr")],
 )
-def test_refused_cap_refuses_pe_with_its_reason(
-    _seed: psycopg.Connection[Any], iid: int, reason: str, pe_505_positive: bool
-) -> None:
+def test_refused_cap_refuses_pe_with_its_reason(_seed: psycopg.Connection[Any], iid: int, reason: str) -> None:
     row = _val(_seed, iid)
     assert row["market_cap_reason"] == reason
     assert row["pe_ratio"] is None
-    # The control: sql/505 published a per-share P/E for each, except FPI, which it suppressed.
-    _apply_sql_505(_seed)
-    before = _val(_seed, iid)["pe_ratio"]
-    _seed.rollback()
-    assert (before is not None and before > 0) is pe_505_positive
-
-
-@pytest.mark.db
-def test_rollback_restores_sql_505(_seed: psycopg.Connection[Any]) -> None:
-    columns_506 = [
-        r[0]
-        for r in _seed.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'instrument_valuation' "
-            "ORDER BY ordinal_position"
-        ).fetchall()
-    ]
-    _apply_sql_505(_seed)
-    columns_505 = [
-        r[0]
-        for r in _seed.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'instrument_valuation' "
-            "ORDER BY ordinal_position"
-        ).fetchall()
-    ]
-    assert columns_505 == columns_506
-    restored = {iid: _val(_seed, iid)["pe_ratio"] for iid in (PUBLISHED, FPI, NEGATIVE)}
-    _seed.rollback()
-    assert float(restored[PUBLISHED]) == pytest.approx(150 / 125.2)
-    assert restored[FPI] is None  # sql/505's FPI suppression
-    assert restored[NEGATIVE] is not None  # the per-share sum is positive beside a loss

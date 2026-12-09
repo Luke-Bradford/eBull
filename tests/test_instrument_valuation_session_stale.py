@@ -2,8 +2,8 @@
 
 Spec ``docs/specs/fundamentals/2026-10-19-3850-live-cap-share-basis.md`` Amendment 2, acceptance item 2. Every test
 inserts its build row with an explicit ``build_date`` before seeding, because ``seed_pit_step`` otherwise dates the
-shared build at the first seeded session. Instruments are on the legacy arm (``fundamentals_snapshot``), where
-``p_fcf_ratio`` and ``fcf_yield`` are published with the cap, so their NULLs prove the refusal reached them.
+shared build at the first seeded session. Instruments are on the legacy arm (one normalized quarter with stored
+equity), where ``pb_ratio`` is published with the cap, so its NULL proves the refusal reached the count-based columns.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import psycopg
 import psycopg.rows
 import pytest
 
+from tests.fixtures.legacy_arm import seed_legacy_quarter
 from tests.fixtures.pit_market_cap import BUILD_ID, seed_pit_step
 
 COUNT_BASED = (
@@ -40,20 +41,14 @@ def _build(conn: psycopg.Connection[Any], build_id: int, build_date: date) -> No
 
 
 def _instrument(conn: psycopg.Connection[Any], iid: int, as_of: date = date(2026, 6, 30)) -> None:
-    # #3920 (sql/525): USD, and a snapshot period end within 18 months of every session, keep p_fcf_ratio's own guards
-    # out of these tests.
+    # #3920 (sql/525): USD, and a quarter ending within 18 months of every session, keep pb_ratio's own guards out of
+    # these tests.
     conn.execute(
         "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
         "VALUES (%s, %s, %s, TRUE, 'USD')",
         (iid, f"S{iid}", f"Stale {iid}"),
     )
-    conn.execute(
-        "INSERT INTO fundamentals_snapshot "
-        "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
-        " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-        "VALUES (%s, %s, 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
-        (iid, as_of),
-    )
+    seed_legacy_quarter(conn, iid, as_of)
 
 
 def _val(conn: psycopg.Connection[Any], iid: int) -> dict[str, Any]:
@@ -65,7 +60,7 @@ def _val(conn: psycopg.Connection[Any], iid: int) -> dict[str, Any]:
 
 def _assert_published(row: dict[str, Any]) -> None:
     assert row["market_cap_reason"] is None
-    assert row["market_cap_live"] is not None and row["p_fcf_ratio"] is not None
+    assert row["market_cap_live"] is not None and row["pb_ratio"] is not None
 
 
 def _assert_refused(row: dict[str, Any], reason: str) -> None:

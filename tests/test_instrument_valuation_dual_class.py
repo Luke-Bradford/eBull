@@ -16,6 +16,7 @@ import psycopg
 import psycopg.rows
 import pytest
 
+from tests.fixtures.legacy_arm import seed_legacy_quarter
 from tests.fixtures.pit_market_cap import seed_pit_step
 
 
@@ -52,13 +53,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
         )
     # Legacy-path fundamentals (no complete TTM → instrument_valuation.legacy CTE).
     for iid in (1, 2, 3):
-        conn.execute(
-            "INSERT INTO fundamentals_snapshot "
-            "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
-            " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-            "VALUES (%s, '2026-06-30', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
-            (iid,),
-        )
+        seed_legacy_quarter(conn, iid, "2026-06-30")
     # #3850: the control's cap is the #3841 PIT cap at its session.
     seed_pit_step(conn, 3, session=date(2026, 10, 16), close=150, shares=1e10)
     conn.commit()
@@ -93,7 +88,8 @@ def test_dual_class_columns_suppressed(_seed: psycopg.Connection[tuple]) -> None
 def test_single_class_control_unchanged(_seed: psycopg.Connection[tuple]) -> None:
     row = _val(_seed, 3)
     assert row["market_cap_live"] is not None
-    assert row["fcf_yield"] is not None
-    # sql/509 (#3903): P/B needs stored quarterly equity, none seeded here.
-    assert row["pb_ratio"] is None
+    # #541: the legacy arm's one-quarter window has no fcf, so the cap-priced fcf columns are NULL for every instrument.
+    assert row["fcf_yield"] is None
+    # sql/509 (#3903): P/B is the cap over the quarter's stored equity (#541: 1.5e12 / 3e11).
+    assert row["pb_ratio"] == 5
     assert row["debt_equity_ratio"] is not None

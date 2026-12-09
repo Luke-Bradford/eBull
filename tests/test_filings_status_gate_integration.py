@@ -21,6 +21,7 @@ import pytest
 from app.services.portfolio import _load_ranked_scores
 from tests.fixtures.ebull_test_db import ebull_test_conn
 from tests.fixtures.ebull_test_db import test_db_available as _test_db_available
+from tests.fixtures.legacy_arm import seed_legacy_quarter
 
 __all__ = ["ebull_test_conn"]
 
@@ -119,7 +120,7 @@ def test_compute_rankings_eligibility_gates_on_filings_status(
     _has_scoreable_instruments and _load_ranked_scores."""
     from app.services import scoring
 
-    # Seed 2 instruments, fundamentals_snapshot for each so they
+    # Seed 2 instruments, a normalized quarter for each so they
     # appear in the eligibility cohort via the fundamentals EXISTS.
     for iid, symbol, status in [
         (1, "ANALYSABLE", "analysable"),
@@ -133,13 +134,7 @@ def test_compute_rankings_eligibility_gates_on_filings_status(
             "INSERT INTO coverage (instrument_id, coverage_tier, filings_status) VALUES (%s, 1, %s)",
             (iid, status),
         )
-        ebull_test_conn.execute(
-            """
-            INSERT INTO fundamentals_snapshot (instrument_id, as_of_date)
-            VALUES (%s, %s)
-            """,
-            (iid, date.today() - timedelta(days=30)),
-        )
+        seed_legacy_quarter(ebull_test_conn, iid, date.today() - timedelta(days=30))
     ebull_test_conn.commit()
 
     # Run the eligibility SQL directly — avoids setting up the full
@@ -154,7 +149,9 @@ def test_compute_rankings_eligibility_gates_on_filings_status(
               AND c.filings_status = 'analysable'
               AND (
                   EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-                  OR EXISTS (SELECT 1 FROM fundamentals_snapshot f WHERE f.instrument_id = i.instrument_id)
+                  OR EXISTS (SELECT 1 FROM financial_periods f
+                             WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
+                               AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
                   OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
               )
             ORDER BY i.instrument_id
@@ -185,7 +182,7 @@ def test_has_scoreable_instruments_prereq_respects_filings_status(
     ebull_test_conn.execute(
         "INSERT INTO coverage (instrument_id, coverage_tier, filings_status) VALUES (1, 1, 'insufficient')"
     )
-    ebull_test_conn.execute("INSERT INTO fundamentals_snapshot (instrument_id, as_of_date) VALUES (1, CURRENT_DATE)")
+    seed_legacy_quarter(ebull_test_conn, 1, date.today())
     ebull_test_conn.commit()
 
     ok, _reason = _has_scoreable_instruments(ebull_test_conn)

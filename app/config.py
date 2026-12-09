@@ -345,8 +345,8 @@ class Settings(BaseSettings):
     enable_filings_fetch_dedupe: bool = False
 
     # (enable_sec_fundamentals_dedupe removed by #2008: BOTH SEC snapshot
-    # sweeps it arbitrated are gone — ``fundamentals_snapshot`` is now a
-    # write-through from normalized financial_periods rows inside
+    # sweeps it arbitrated are gone — the TTM history is now a
+    # view over normalized financial_periods rows (#541), kept by
     # ``normalize_financial_periods``.)
 
 

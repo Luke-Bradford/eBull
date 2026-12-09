@@ -14,6 +14,7 @@ import psycopg
 import pytest
 
 from app.api.instruments import _fetch_valuation_ratios
+from tests.fixtures.legacy_arm import seed_legacy_quarter
 
 
 @pytest.fixture
@@ -27,12 +28,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
         "INSERT INTO quotes (instrument_id, quoted_at, bid, ask, last, spread_flag) "
         "VALUES (31, now(), 99, 101, 100, FALSE)"
     )
-    conn.execute(
-        "INSERT INTO fundamentals_snapshot "
-        "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
-        " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-        "VALUES (31, '2025-01-01', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)"
-    )
+    seed_legacy_quarter(conn, 31, "2025-01-01")
     return conn
 
 

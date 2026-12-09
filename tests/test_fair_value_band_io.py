@@ -789,10 +789,17 @@ def test_own_series_adr_ratio_divides_and_drops_pre_ratio_quarters(
             "INSERT INTO price_daily (instrument_id, price_date, close) VALUES (%s, %s, %s)",
             (iid, q, _CLOSE),
         )
+    # #541: the history rows are derived from normalized quarters. Each quarter carries 1.25 diluted EPS and 5000
+    # revenue, so every TTM window of four quarters sums to eps 5 and revenue 20000; three earlier quarters give the
+    # first priced quarter its window. Book value is equity 10000 / 1000 shares = 10.
+    ends = (dt.date(2023, 6, 30), dt.date(2023, 9, 30), dt.date(2023, 12, 31), *quarters)
+    for i, end in enumerate(ends):
         conn.execute(
-            "INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, eps, book_value, revenue_ttm, "
-            "shares_outstanding) VALUES (%s, %s, 5, 10, 20000, 1000)",
-            (iid, q),
+            "INSERT INTO financial_periods (instrument_id, period_start_date, period_end_date, period_type, "
+            " fiscal_year, source, source_ref, reported_currency, revenue, eps_diluted, shareholders_equity, "
+            " shares_outstanding, superseded_at, normalization_status) "
+            "VALUES (%s, %s, %s, %s, %s, 'test', %s, 'USD', 5000, 1.25, 10000, 1000, NULL, 'normalized')",
+            (iid, end - dt.timedelta(days=89), end, ("Q2", "Q3", "Q4", "Q1")[i % 4], end.year, f"fvb{iid}{i}"),
         )
     conn.commit()
 

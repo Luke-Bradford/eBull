@@ -41,25 +41,26 @@ def test_fundamentals_content_ok_when_no_missing() -> None:
     assert ok is True
 
 
-def test_fundamentals_content_missing_reports_count() -> None:
+def test_fundamentals_content_missing_reports_the_empty_source() -> None:
     conn = MagicMock()
-    conn.execute.return_value.fetchone.return_value = (5,)
+    conn.execute.return_value.fetchone.return_value = (1,)
     ok, detail = fundamentals_content_ok(conn)
     assert ok is False
-    assert "5" in detail
+    assert "no normalized quarter periods" in detail
 
 
-def test_fundamentals_content_query_pins_writethrough_consistency() -> None:
-    # #2008: pin the consistency shape — normalized periods vs snapshot
-    # presence. Must NOT regress to the calendar-quarter as_of window
-    # (structurally unsatisfiable — as_of is a fiscal period end) nor to
-    # the SEC-CIK cohort (names with no facts would alarm forever).
+def test_fundamentals_content_query_pins_the_normalized_quarter_source() -> None:
+    # #2008/#541: pin the content shape — normalized quarter periods exist
+    # (the per-quarter TTM rows are a view over them, so there is no
+    # write-through left to lag). Must NOT regress to the calendar-quarter
+    # as_of window (structurally unsatisfiable — as_of is a fiscal period
+    # end) nor to the SEC-CIK cohort (names with no facts would alarm forever).
     conn = MagicMock()
     conn.execute.return_value.fetchone.return_value = (0,)
     fundamentals_content_ok(conn)
     sql = conn.execute.call_args.args[0]
     assert "financial_periods" in sql
     assert "normalization_status = 'normalized'" in sql
-    assert "fundamentals_snapshot" in sql
+    assert "fundamentals_snapshot" not in sql
     assert "as_of_date >=" not in sql
     assert "external_identifiers" not in sql

@@ -3,8 +3,8 @@ Fundamentals provider data shapes.
 
 Raw XBRL fact + concept-catalogue containers shared between the SEC
 provider and the fundamentals service layer. Period selection / TTM
-assembly is NOT a provider concern: ``fundamentals_snapshot`` is a
-write-through from the normalized ``financial_periods`` rows (#2008),
+assembly is NOT a provider concern: ``financial_periods_ttm_history`` is a view over
+the normalized ``financial_periods`` rows (#2008, #541),
 so there is no snapshot dataclass or provider interface here anymore.
 """
 

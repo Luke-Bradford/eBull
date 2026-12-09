@@ -25,8 +25,6 @@ import pytest
 from tests.fixtures.pit_market_cap import seed_pit_step
 
 SQL_DIR = Path(__file__).resolve().parents[1] / "sql"
-SQL_508 = SQL_DIR / "508_financial_periods_ttm_dividend_window_guard.sql"
-SQL_509 = SQL_DIR / "509_instrument_valuation_pb_total_form.sql"
 #: #3913/#3921: sql/524 re-creates sql/512's financial_periods_ttm with ni_star_ttm (sql/522) and book_equity appended;
 #: its body is the deployed one.
 SQL_524 = SQL_DIR / "524_financial_periods_book_equity.sql"
@@ -191,13 +189,7 @@ def _seed_cases(conn: psycopg.Connection[Any]) -> None:
     _period(conn, EXPIRED_Q, _months_back(c.today, 2), "FY", shareholders_equity="200", goodwill=None)
     _period(conn, EXPIRED_BOTH, _months_back(c.today, 30), "Q2", shareholders_equity="100")
     _period(conn, EXPIRED_BOTH, _months_back(c.today, 24), "FY", shareholders_equity="200")
-    # 12. P/B. A 5e9 cap at the session; the legacy arm has a snapshot row and one quarter, the complete arm four.
-    for iid in (PB_NEWER_FY, PB_FILL, PB_BOUND_IN, PB_CROSSING):
-        conn.execute(
-            "INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, cash, debt, shares_outstanding, book_value) "
-            "VALUES (%s, '2025-01-01', 1e9, 2e9, 1e8, 10)",
-            (iid,),
-        )
+    # 12. P/B. A 5e9 cap at the session; the legacy arm has one quarter, the complete arm four.
     bound_fy = _months_back(c.today, 18)
     for legacy, complete in ((PB_NEWER_FY, PB_NEWER_FY_COMPLETE), (PB_FILL, PB_FILL_COMPLETE)):
         newer = legacy == PB_NEWER_FY
@@ -268,6 +260,12 @@ def _eq(conn: psycopg.Connection[Any], iid: int) -> tuple[Decimal | None, date |
 
 def _apply(conn: psycopg.Connection[Any], path: Path, clock: date | None = None) -> None:
     body = re.sub(r"^(BEGIN|COMMIT);$", "", path.read_text(), flags=re.M)
+    if path == SQL_524:
+        # #541: sql/524 also re-creates instrument_valuation over the dropped fundamentals_snapshot table, so only
+        # its financial_periods_ttm statement can be applied; the view's columns and dependents are unchanged.
+        match = re.search(r"CREATE OR REPLACE VIEW financial_periods_ttm AS.*?^\) u;", body, flags=re.M | re.S)
+        assert match is not None
+        body = match.group(0)
     if clock is not None:
         assert body.count("CURRENT_DATE <=") == 1
         body = body.replace("CURRENT_DATE", f"DATE '{clock.isoformat()}'")
@@ -403,29 +401,23 @@ def _pb(conn: psycopg.Connection[Any], iid: int) -> tuple[Any, Any]:
 
 @pytest.mark.db
 @pytest.mark.parametrize(
-    ("iid", "arm", "pb", "pb_509"),
+    ("iid", "arm", "pb"),
     [
-        # 5e9 / 2e9: the newer FY's equity; sql/509 refused on the later stored FY.
-        (PB_NEWER_FY, None, Decimal("2.5"), None),
-        (PB_NEWER_FY_COMPLETE, True, Decimal("2.5"), None),
-        # The FY fills the quarter's NULL equity; sql/509 had no equity.
-        (PB_FILL, None, Decimal("2.5"), None),
-        (PB_FILL_COMPLETE, True, Decimal("2.5"), None),
-        # The FY in its bound's last month; sql/509 bounded the quarter it read, and refused on the later FY.
-        (PB_BOUND_IN, None, Decimal("2.5"), None),
-        (PB_BOUND_IN_COMPLETE, True, Decimal("2.5"), None),
+        # 5e9 / 2e9: the newer FY's equity (sql/509 refused on the later stored FY).
+        (PB_NEWER_FY, None, Decimal("2.5")),
+        (PB_NEWER_FY_COMPLETE, True, Decimal("2.5")),
+        # The FY fills the quarter's NULL equity.
+        (PB_FILL, None, Decimal("2.5")),
+        (PB_FILL_COMPLETE, True, Decimal("2.5")),
+        # The FY in its bound's last month.
+        (PB_BOUND_IN, None, Decimal("2.5")),
+        (PB_BOUND_IN_COMPLETE, True, Decimal("2.5")),
         # Departure 5: the view returns the quarter (the FY expired at CURRENT_DATE); P/B bounds it at the session.
-        (PB_CROSSING, None, Decimal("5"), None),
+        (PB_CROSSING, None, Decimal("5")),
     ],
 )
-def test_12_pb_in_both_arms(
-    _seed: psycopg.Connection[Any], iid: int, arm: bool | None, pb: Decimal, pb_509: Decimal | None
-) -> None:
+def test_12_pb_in_both_arms(_seed: psycopg.Connection[Any], iid: int, arm: bool | None, pb: Decimal) -> None:
     assert _pb(_seed, iid) == (arm, pb)
-    _apply(_seed, ROLLBACK_512)
-    control = _pb(_seed, iid)
-    _seed.rollback()
-    assert control == (arm, pb_509)
 
 
 @pytest.mark.db
@@ -435,62 +427,6 @@ def test_12_the_crossing_reads_the_quarter_at_the_session(_seed: psycopg.Connect
     row = _seed.execute("SELECT session FROM instrument_valuation WHERE instrument_id = %s", (PB_CROSSING,)).fetchone()
     assert row is not None
     assert row[0] <= _months_back(CLOCK.today, 1) < CLOCK.today
-
-
-_META_SQL = """
-SELECT c.relname, pg_get_viewdef(c.oid), pg_get_userbyid(c.relowner), c.relacl::text,
-       obj_description(c.oid, 'pg_class'),
-       (SELECT array_agg(format('%s %s', attname, format_type(atttypid, atttypmod)) ORDER BY attnum)
-        FROM pg_attribute WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped)
-FROM pg_class c
-WHERE c.relname IN ('financial_periods_ttm', 'instrument_valuation') AND c.relnamespace = 'public'::regnamespace
-ORDER BY c.relname
-"""
-
-
-def _meta(conn: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
-    return conn.execute(_META_SQL).fetchall()
-
-
-def _binds(conn: psycopg.Connection[Any]) -> bool:
-    row = conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid "
-        "WHERE d.classid = 'pg_rewrite'::regclass AND d.refobjid = 'financial_periods_ttm'::regclass "
-        "AND r.ev_class = 'instrument_valuation'::regclass)"
-    ).fetchone()
-    assert row is not None
-    return row[0]
-
-
-@pytest.mark.db
-def test_13_rollback_restores_sql_508_and_509(_seed: psycopg.Connection[Any]) -> None:
-    forward = _meta(_seed)
-    # sql/512 appended shareholders_equity_end; sql/522 (#3913) appends ni_star_ttm and sql/524 (#3921) book_equity.
-    assert forward[0][5][-3:] == ["shareholders_equity_end date", "ni_star_ttm numeric", "book_equity numeric"]
-    _apply(_seed, ROLLBACK_512)
-    restored = _meta(_seed)
-    assert _binds(_seed)
-    old_values = (_eq_508(_seed, NEWER_FY), _eq_508(_seed, FILL))
-    _seed.rollback()
-    # sql/508's and sql/509's definitions as created on a schema without either view.
-    _seed.execute("DROP VIEW instrument_valuation")
-    _seed.execute("DROP VIEW financial_periods_ttm")
-    _apply(_seed, SQL_508)
-    _apply(_seed, SQL_509)
-    fresh = _meta(_seed)
-    _seed.rollback()
-    assert restored == fresh
-    assert all(m[2] == forward[0][2] and m[3] is None for m in restored)
-    assert all(m[4] for m in restored)
-    # The old values: the latest quarter's equity, NULL for the NULL quarter item.
-    assert old_values == (100, None)
-
-
-def _eq_508(conn: psycopg.Connection[Any], iid: int) -> Any:
-    row = conn.execute("SELECT shareholders_equity FROM financial_periods_ttm WHERE instrument_id = %s", (iid,))
-    got = row.fetchone()
-    assert got is not None
-    return got[0]
 
 
 @pytest.mark.db

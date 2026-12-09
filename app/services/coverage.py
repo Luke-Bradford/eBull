@@ -302,7 +302,7 @@ def _load_instruments_for_review(
             ) lt ON TRUE
             LEFT JOIN LATERAL (
                 SELECT as_of_date
-                FROM fundamentals_snapshot
+                FROM financial_periods_ttm_history
                 WHERE instrument_id = i.instrument_id
                 ORDER BY as_of_date DESC
                 LIMIT 1

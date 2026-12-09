@@ -1,12 +1,15 @@
-"""DB integration test for the #2008 snapshot write-through + strict TTM view.
+"""DB integration test for the #541 ``financial_periods_ttm_history`` view + strict TTM view.
 
-One test per genuinely-new SQL mechanism:
+#541 dropped ``fundamentals_snapshot``, the #2008 write-through of this derivation; the same rows are now computed on
+read. One test per genuinely-new SQL mechanism:
 
-- ``_write_snapshots_from_periods``: strict 4-quarter window (per-column
-  completeness + 330d adjacency, sporadic capex), balance-sheet anchor
-  fields, and the DELETE-then-INSERT rewash purging legacy rows.
+- ``financial_periods_ttm_history`` (sql/541): strict 4-quarter window
+  (per-column completeness + 330d adjacency, sporadic capex), balance-sheet
+  anchor fields, one row per normalized quarter, and the fiscal-year-rekey
+  collapse.
 - ``financial_periods_ttm`` (sql/220): strict flow CASEs + adjacency in
   ``is_complete_ttm`` — partial sums must not leak (the CAT/AMZN class).
+- the table is gone and ``instrument_valuation`` still resolves.
 
 Spec: docs/specs/fundamentals/2026-07-12-2008-ttm-reconciliation.md.
 """
@@ -19,8 +22,6 @@ from decimal import Decimal
 import psycopg
 import psycopg.rows
 import pytest
-
-from app.services.fundamentals import _write_snapshots_from_periods
 
 # Four adjacent calendar quarters (span 273d) + one older quarter so the
 # non-adjacent instrument (id=3) can pull a cross-year 4-row window.
@@ -94,7 +95,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
 def _latest_snapshot(conn: psycopg.Connection[tuple], iid: int) -> dict[str, object]:
     cur = conn.cursor(row_factory=psycopg.rows.dict_row)
     cur.execute(
-        "SELECT * FROM fundamentals_snapshot WHERE instrument_id = %s ORDER BY as_of_date DESC LIMIT 1",
+        "SELECT * FROM financial_periods_ttm_history WHERE instrument_id = %s ORDER BY as_of_date DESC LIMIT 1",
         (iid,),
     )
     row = cur.fetchone()
@@ -103,10 +104,8 @@ def _latest_snapshot(conn: psycopg.Connection[tuple], iid: int) -> dict[str, obj
 
 
 @pytest.mark.db
-def test_writethrough_strict_window_and_anchor_fields(_seed: psycopg.Connection[tuple]) -> None:
+def test_history_strict_window_and_anchor_fields(_seed: psycopg.Connection[tuple]) -> None:
     conn = _seed
-    for iid in (1, 2, 3):
-        _write_snapshots_from_periods(conn, instrument_id=iid)
 
     # Complete instrument: TTM sums + margins + anchor balance-sheet fields.
     snap = _latest_snapshot(conn, 1)
@@ -138,21 +137,44 @@ def test_writethrough_strict_window_and_anchor_fields(_seed: psycopg.Connection[
 
 
 @pytest.mark.db
-def test_writethrough_rewash_purges_legacy_rows(_seed: psycopg.Connection[tuple]) -> None:
+def test_history_has_one_row_per_normalized_quarter(_seed: psycopg.Connection[tuple]) -> None:
     conn = _seed
-    # Legacy provider-era row at a cash-anchored (non-period-end) date.
+    # A superseded quarter and a non-normalized one never reach the history.
     conn.execute(
-        "INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, revenue_ttm) VALUES (1, '2022-01-30', 26914)"
+        "UPDATE financial_periods SET superseded_at = now() WHERE instrument_id = 1 AND period_end_date = %s",
+        (date(2025, 6, 30),),
     )
-    _write_snapshots_from_periods(conn, instrument_id=1)
-    dates = [
-        r[0]
-        for r in conn.execute(
-            "SELECT as_of_date FROM fundamentals_snapshot WHERE instrument_id = 1 ORDER BY as_of_date"
-        ).fetchall()
-    ]
-    assert date(2022, 1, 30) not in dates
-    assert dates == _Q_ENDS
+    conn.execute(
+        "UPDATE financial_periods SET normalization_status = 'raw' WHERE instrument_id = 2 AND period_end_date = %s",
+        (date(2025, 6, 30),),
+    )
+    dates = {
+        iid: [
+            r[0]
+            for r in conn.execute(
+                "SELECT as_of_date FROM financial_periods_ttm_history WHERE instrument_id = %s ORDER BY as_of_date",
+                (iid,),
+            ).fetchall()
+        ]
+        for iid in (1, 2)
+    }
+    assert dates == {1: _Q_ENDS[1:], 2: _Q_ENDS[1:]}
+
+
+@pytest.mark.db
+def test_the_snapshot_table_is_gone_and_the_valuation_view_resolves(_seed: psycopg.Connection[tuple]) -> None:
+    conn = _seed
+    gone = conn.execute("SELECT to_regclass('public.fundamentals_snapshot')").fetchone()
+    assert gone == (None,)
+    # Instrument 3's latest window is not complete: the legacy arm reads the history row (cash, debt, shares).
+    conn.execute(
+        "INSERT INTO quotes (instrument_id, quoted_at, bid, ask, last, spread_flag) VALUES (3, now(), 9, 11, 10, FALSE)"
+    )
+    row = conn.execute(
+        "SELECT is_complete_ttm, cash, long_term_debt, shares_outstanding FROM instrument_valuation "
+        "WHERE instrument_id = 3"
+    ).fetchone()
+    assert row == (None, Decimal("100"), Decimal("250"), Decimal("1000"))
 
 
 @pytest.mark.db
@@ -190,7 +212,6 @@ def test_rekey_duplicate_period_end_not_double_counted(
     )
     conn.commit()
 
-    _write_snapshots_from_periods(conn, instrument_id=4)
     snap = _latest_snapshot(conn, 4)
     assert snap["as_of_date"] == date(2026, 3, 31)
     assert snap["revenue_ttm"] == Decimal("400.0000")  # 4×100, NOT 999-polluted

@@ -122,7 +122,8 @@ SELECT i.instrument_id, i.symbol, i.currency, fs.as_of_date, fs.book_value, fs.s
        ar.ratio AS ads_ratio
 FROM instruments i
 LEFT JOIN LATERAL (
-    SELECT * FROM fundamentals_snapshot f WHERE f.instrument_id = i.instrument_id ORDER BY f.as_of_date DESC LIMIT 1
+    SELECT * FROM financial_periods_ttm_history f
+    WHERE f.instrument_id = i.instrument_id ORDER BY f.as_of_date DESC LIMIT 1
 ) fs ON TRUE
 LEFT JOIN ads_ratio ar ON ar.instrument_id = i.instrument_id
 """

@@ -1227,7 +1227,7 @@ class TestScoreFromData:
         assert gics is None  # sic None -> no SPDR sector
 
     def test_analytics_inputs_ignores_fund_rows(self) -> None:
-        """#2411 — the denominator does NOT come from fundamentals_snapshot. Emptying
+        """#2411 — the denominator does NOT come from financial_periods_ttm_history. Emptying
         fund_rows must not touch it; that coupling is the defect this ticket removed."""
         data = _full_data()
         data["fund_rows"] = []

@@ -26,7 +26,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Final, Literal, LiteralString
 
 import psycopg
 import psycopg.rows
@@ -48,6 +48,25 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL_VERSION = "v1.5-balanced"
 
+#: The one scoring-population contract. Measurements and scheduler prerequisites
+#: import this rather than copying the EXISTS predicate, so their populations cannot
+#: drift when the scorer changes.
+_ELIGIBLE_INSTRUMENT_IDS_SQL: Final[LiteralString] = """
+    SELECT DISTINCT i.instrument_id
+    FROM instruments i
+    JOIN coverage c ON c.instrument_id = i.instrument_id
+    WHERE i.is_tradable = TRUE
+      AND c.filings_status = 'analysable'
+      AND (
+          EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
+          OR EXISTS (SELECT 1 FROM financial_periods f
+                  WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
+                    AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
+          OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
+      )
+    ORDER BY i.instrument_id
+"""
+
 # The IAR analytics denominator (#2411). Newest POSITIVE point-in-time share count
 # per instrument, with the filing date the freshness bound is measured against.
 #
@@ -58,8 +77,8 @@ _DEFAULT_MODEL_VERSION = "v1.5-balanced"
 # (data-engineer skill "Views" + I19), and it is what the OTHER consumer of
 # `short_interest_pct_shares_out` already divides by
 # (`thesis_break_scan._short_interest_observations`, whose docstring names it "the
-# settled short_interest_signal denominator"). `fundamentals_snapshot.shares_outstanding`
-# — what this path read until #2411 — carries only the us-gaap balance-sheet concept
+# settled short_interest_signal denominator"). `financial_periods_ttm_history.shares_outstanding`
+# (what this path read until #2411) carries only the us-gaap balance-sheet concept
 # (`sec_fundamentals.py:237`), has no filed date to bound, and is NULL or zero for
 # 1,427 of 4,529 instruments.
 #
@@ -1317,7 +1336,7 @@ def _load_instrument_data(
             """
             SELECT operating_margin, gross_margin, fcf, net_debt, debt,
                    revenue_ttm, shares_outstanding
-            FROM fundamentals_snapshot
+            FROM financial_periods_ttm_history
             WHERE instrument_id = %(id)s
             ORDER BY as_of_date DESC
             LIMIT 5
@@ -1426,7 +1445,7 @@ def _load_instrument_data(
         cur.execute(
             """
             SELECT EXISTS (
-                SELECT 1 FROM fundamentals_snapshot
+                SELECT 1 FROM financial_periods_ttm_history
                 WHERE instrument_id = %(id)s
                   AND revenue_ttm IS NOT NULL
                   AND (operating_margin IS NOT NULL OR gross_margin IS NOT NULL)
@@ -1657,7 +1676,7 @@ def _bulk_load_instrument_data(
                 SELECT instrument_id, operating_margin, gross_margin, fcf, net_debt, debt,
                        revenue_ttm, shares_outstanding,
                        ROW_NUMBER() OVER (PARTITION BY instrument_id ORDER BY as_of_date DESC) AS rn
-                FROM fundamentals_snapshot
+                FROM financial_periods_ttm_history
                 WHERE instrument_id = ANY(%(ids)s::bigint[])
             ) s
             WHERE rn <= 5
@@ -1783,7 +1802,7 @@ def _bulk_load_instrument_data(
                    bool_or(revenue_ttm IS NOT NULL
                            AND (operating_margin IS NOT NULL OR gross_margin IS NOT NULL))
                        AS fund_present
-            FROM fundamentals_snapshot
+            FROM financial_periods_ttm_history
             WHERE instrument_id = ANY(%(ids)s::bigint[])
             GROUP BY instrument_id
             """,
@@ -2362,21 +2381,7 @@ def compute_rankings(
     # deterministic signals alone.  The coverage JOIN ensures scores are
     # only created for instruments that review_coverage can see.
     with conn.cursor(row_factory=psycopg.rows.dict_row) as elig_cur:
-        elig_cur.execute(
-            """
-            SELECT DISTINCT i.instrument_id
-            FROM instruments i
-            JOIN coverage c ON c.instrument_id = i.instrument_id
-            WHERE i.is_tradable = TRUE
-              AND c.filings_status = 'analysable'
-              AND (
-                  EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-                  OR EXISTS (SELECT 1 FROM fundamentals_snapshot f WHERE f.instrument_id = i.instrument_id)
-                  OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
-              )
-            ORDER BY i.instrument_id
-            """,
-        )
+        elig_cur.execute(_ELIGIBLE_INSTRUMENT_IDS_SQL)
         rows = elig_cur.fetchall()
 
     instrument_ids = [int(r["instrument_id"]) for r in rows]

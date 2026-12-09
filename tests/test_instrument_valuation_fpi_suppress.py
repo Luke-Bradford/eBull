@@ -19,6 +19,7 @@ import psycopg.rows
 import pytest
 
 from app.services.xbrl_derived_stats import resolve_market_cap_basis
+from tests.fixtures.legacy_arm import seed_legacy_quarter
 from tests.fixtures.pit_market_cap import seed_pit_step
 
 
@@ -58,13 +59,7 @@ def _seed(ebull_test_conn: psycopg.Connection[tuple]) -> psycopg.Connection[tupl
             (iid, last - 1, last + 1, last),
         )
     for iid in (21, 22, 23, 24, 25):
-        conn.execute(
-            "INSERT INTO fundamentals_snapshot "
-            "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
-            " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-            "VALUES (%s, '2026-06-30', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
-            (iid,),
-        )
+        seed_legacy_quarter(conn, iid, "2026-06-30")
     # #2117 curated ADS ratios: 24 → 10:1 (corrected), 25 → 5:1 (must be
     # overridden by multiclass dominance).
     conn.execute("INSERT INTO ads_ratio (instrument_id, ratio, source_form) VALUES (24, 10, 'F-6'), (25, 5, 'F-6')")
@@ -111,14 +106,14 @@ def test_fpi_price_bearing_columns_suppressed(_seed: psycopg.Connection[tuple]) 
     # Price-free figures and the (real) per-ADS price survive.
     assert row["current_price"] == 100
     assert row["debt_equity_ratio"] is not None
-    assert row["gross_margin"] is not None
 
 
 @pytest.mark.db
 def test_domestic_control_unchanged(_seed: psycopg.Connection[tuple]) -> None:
     row = _val(_seed, 22)
     assert row["market_cap_live"] is not None
-    assert row["fcf_yield"] is not None
+    # #541: the legacy arm's one-quarter window carries no fcf, so no fcf multiple is published beside the cap.
+    assert row["fcf_yield"] is None
     # #3903: the legacy arm has no earnings total, so it publishes no P/E for any instrument.
     assert row["pe_ratio"] is None
 

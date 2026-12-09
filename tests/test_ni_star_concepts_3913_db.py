@@ -8,11 +8,9 @@ session (cap = 150 × 1e9 = 1.5e11). The full-population A/B is ``scripts/ab_391
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -26,7 +24,6 @@ SESSION = date(2026, 10, 16)
 Q_ENDS = (date(2025, 9, 30), date(2025, 12, 31), date(2026, 3, 31), date(2026, 6, 30))
 Q_TYPES = ("Q3", "Q4", "Q1", "Q2")
 CAP = Decimal("1.5e11")
-ROLLBACK = Path(__file__).resolve().parents[1] / "sql" / "rollback" / "522_ni_star_concepts.sql"
 
 NI_ONLY, IB, XIDO, XIDO_PARTIAL, MIXED, IB_NEGATIVE, IB_POSITIVE, NOTHING = range(391301, 391309)
 #: Per instrument, four quarters of (net_income, income_continuing_ops, discontinued_ops, extraordinary_items).
@@ -140,31 +137,6 @@ def test_pe_ratio_published_when_ni_negative_but_ni_star_positive(_seed: psycopg
 @pytest.mark.db
 def test_pe_ratio_null_when_a_quarter_has_neither_ib_nor_ni(_seed: psycopg.Connection[Any]) -> None:
     assert _row(_seed, NOTHING)["pe_ratio"] is None
-
-
-@pytest.mark.db
-def test_rollback_restores_views(_seed: psycopg.Connection[Any]) -> None:
-    valuation_522 = _columns(_seed, "instrument_valuation")
-    ttm_522 = _columns(_seed, "financial_periods_ttm")
-    # sql/524 (#3921) appends book_equity after ni_star_ttm; the rollback drops both views and recreates sql/512's.
-    assert ttm_522[-2:] == ["ni_star_ttm", "book_equity"]
-    body = re.sub(r"^(BEGIN|COMMIT);$", "", ROLLBACK.read_text(), flags=re.M)
-    _seed.execute(body)  # type: ignore[arg-type]  # a reviewed file, not user input
-    try:
-        assert _columns(_seed, "instrument_valuation") == valuation_522
-        assert _columns(_seed, "financial_periods_ttm") == ttm_522[:-2]
-        for table in ("financial_periods", "financial_periods_raw"):
-            assert not {"income_continuing_ops", "discontinued_ops", "extraordinary_items"} & set(
-                _columns(_seed, table)
-            )
-        with _seed.cursor(row_factory=psycopg.rows.dict_row) as cur:
-            pe = cur.execute(
-                "SELECT pe_ratio, net_income_ttm FROM instrument_valuation WHERE instrument_id = %s", (IB,)
-            ).fetchone()
-        assert pe is not None
-        assert pe["pe_ratio"] == CAP / pe["net_income_ttm"]
-    finally:
-        _seed.rollback()
 
 
 @pytest.mark.db

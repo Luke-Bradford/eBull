@@ -51,6 +51,7 @@ from app.services.instrument_analytics import assemble_instrument_analytics_bulk
 from app.services.ranking_pot import Universes
 from app.services.scoring import (
     _DEFAULT_MODEL_VERSION,
+    _ELIGIBLE_INSTRUMENT_IDS_SQL,
     _WEIGHT_MODES,
     _analytics_inputs,
     _bulk_load_instrument_data,
@@ -146,19 +147,7 @@ _DERIVED_SQL = """
     LEFT JOIN fpi_adr f USING (instrument_id)
     LEFT JOIN instrument_market_cap_pit p ON p.instrument_id = s.instrument_id AND p.price_date = s.session
 """
-_ELIGIBLE_SQL = """
-    SELECT DISTINCT i.instrument_id
-    FROM instruments i
-    JOIN coverage c ON c.instrument_id = i.instrument_id
-    WHERE i.is_tradable = TRUE
-      AND c.filings_status = 'analysable'
-      AND (
-          EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-          OR EXISTS (SELECT 1 FROM fundamentals_snapshot f WHERE f.instrument_id = i.instrument_id)
-          OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
-      )
-    ORDER BY i.instrument_id
-"""
+_ELIGIBLE_SQL = _ELIGIBLE_INSTRUMENT_IDS_SQL
 _ONE_SQL = (
     "SELECT pe_ratio, pb_ratio, p_fcf_ratio, fcf_yield, debt_equity_ratio, market_cap_live, current_price, fcf_ttm "
     "FROM instrument_valuation WHERE instrument_id = %(id)s"
