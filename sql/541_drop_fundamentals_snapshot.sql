@@ -454,8 +454,8 @@ COMMENT ON VIEW instrument_valuation IS
     'as_of_date); roe and roa carry the same bound, with no currency guard.';
 
 -- Equivalence report before the drop: compare the view with the table on every (instrument_id, as_of_date) the table
--- holds. A divergence is reported, not fatal: the table was a stale-able write-through, so a row can legitimately
--- differ once an instrument was re-normalised without the write-through running. The counts land in the migration log.
+-- holds. Any absent or differing row aborts the migration (the transaction rolls back, so the table survives) rather
+-- than dropping data the view does not reproduce. A clean run logs the counts in the migration log.
 DO $$
 DECLARE
     n_table   bigint;
@@ -484,6 +484,10 @@ BEGIN
           IS DISTINCT FROM
           (s.revenue_ttm, s.gross_margin, s.operating_margin, s.fcf, s.cash, s.debt, s.net_debt,
            s.shares_outstanding, s.book_value, s.eps);
+    IF n_missing > 0 OR n_differ > 0 THEN
+        RAISE EXCEPTION '#541 fundamentals_snapshot drop refused: % table rows, % absent from financial_periods_ttm_history, % differing',
+            n_table, n_missing, n_differ;
+    END IF;
     RAISE NOTICE '#541 fundamentals_snapshot drop: % table rows, % absent from financial_periods_ttm_history, % differing',
         n_table, n_missing, n_differ;
 END
