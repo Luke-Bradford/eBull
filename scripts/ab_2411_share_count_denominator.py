@@ -19,7 +19,7 @@ leaving a reader to assume it.
 is enumerated and sampled, not just counted (skill: "a change that only adds looks safe
 and isn't"). It also has a LOSS side from two distinct causes that must be kept apart:
 
-  * a share count that exists in ``fundamentals_snapshot`` but not in the settled
+  * a share count that exists in ``financial_periods_ttm_history`` but not in the settled
     ``share_count_history`` — a source-coverage loss;
   * a share count whose FILING is older than ``share_count_filed`` (183d) — the new
     freshness gate, which can only suppress and only on the short-interest ratio.

@@ -51,18 +51,18 @@ _POPULATION_SQL = """
 """
 
 # Same shares_outstanding the scoring path feeds the analytics block:
-# scoring._analytics_inputs takes fund_rows[0], newest fundamentals_snapshot by
+# scoring._analytics_inputs takes fund_rows[0], newest financial_periods_ttm_history by
 # as_of_date. Reproduced here rather than importing the bulk loader, which pulls
 # ~12 unrelated sources for a value this A/B needs one column of.
 _SHARES_SQL = """
     SELECT DISTINCT ON (instrument_id) instrument_id, shares_outstanding
-      FROM fundamentals_snapshot
+      FROM financial_periods_ttm_history
      WHERE instrument_id = ANY(%(ids)s::bigint[])
      ORDER BY instrument_id, as_of_date DESC
 """
 
 # ⚠ #2411 changed this reader underneath the script in two ways: the scoring denominator
-# moved off `fundamentals_snapshot` onto `share_count_history`, and the reader gained a
+# moved off `financial_periods_ttm_history` onto `share_count_history`, and the reader gained a
 # SECOND gate on the denominator's filed date. So re-running this script today no longer
 # reproduces the `SUPPRESSED 19 / GAINED 0` recorded for #2336 — its gated arm now
 # measures both gates. Kept runnable, and kept reading the snapshot above, because that

@@ -212,7 +212,8 @@ def valuation_oracle(
 ) -> dict[str, Any]:
     """Every stock-reading ``instrument_valuation`` column, from the treatment TTM row and the row's own inputs.
 
-    The legacy arm reads its displayed stock columns and D/E from ``fundamentals_snapshot``, so only its ``pb_ratio``
+    The legacy arm reads its displayed stock columns and D/E from ``financial_periods_ttm_history``, so only
+    its ``pb_ratio``
     may move; the rest must equal the control."""
     out: dict[str, Any] = {c: control[c] for c in IV_STOCK_COLUMNS if c != "pb_ratio"}
     complete = v["is_complete_ttm"] is True

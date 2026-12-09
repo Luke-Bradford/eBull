@@ -4,9 +4,9 @@ Scope: every instrument with a ``financial_facts_raw`` fact or a current
 ``financial_periods`` row whose period ends after its filing. For each,
 ``normalize_financial_periods`` re-derives periods (the derivation now ignores
 such facts), runs the canonical merge (Phase B3 drops persisted rows of that
-shape) and rewashes ``fundamentals_snapshot``. Normalization skips an instrument
-with no facts left, so any still holding a future row then gets the merge and
-snapshot rewash directly.
+shape). Normalization skips an instrument with no facts left, so any still
+holding a future row then gets the merge directly. (#541: the snapshot rewash is gone with the table; the
+financial_periods_ttm_history view derives from the rows the merge fixes.)
 
 Treasury: ``_record_treasury_observations_for_instrument`` is additive, so an
 ``xbrl_dei`` observation recorded from a phantom period survives the rewash. It is
@@ -33,7 +33,6 @@ import psycopg
 from app.config import settings
 from app.services.fundamentals import (
     _canonical_merge_instrument,
-    _write_snapshots_from_periods,
     normalize_financial_periods,
 )
 from app.services.ownership_observations import refresh_treasury_current
@@ -52,19 +51,16 @@ _COUNTS_SQL = """
 SELECT
     (SELECT count(*) FROM financial_periods
      WHERE superseded_at IS NULL AND source = 'sec_edgar' AND period_end_date > filed_date),
-    (SELECT count(*) FROM fundamentals_snapshot WHERE as_of_date > current_date),
     (SELECT count(*) FROM ownership_treasury_observations
      WHERE source = 'xbrl_dei' AND known_to IS NULL AND period_end > (filed_at AT TIME ZONE 'UTC')::date),
     (SELECT count(*) FROM ownership_treasury_current WHERE period_end > (filed_at AT TIME ZONE 'UTC')::date)
 """
 
 # Instruments normalization skipped: it ``continue``s when no facts remain, so
-# Phase B3 and the snapshot rewash never ran for them.
+# Phase B3 never ran for them.
 _LEFTOVER_SQL = """
 SELECT instrument_id FROM financial_periods
 WHERE superseded_at IS NULL AND source = 'sec_edgar' AND period_end_date > filed_date
-UNION
-SELECT instrument_id FROM fundamentals_snapshot WHERE as_of_date > current_date
 ORDER BY 1
 """
 
@@ -93,8 +89,7 @@ def main() -> int:
         ids = [r[0] for r in conn.execute(_SCOPE_SQL)]
         before = _counts(conn)
         logger.info(
-            "scope=%d instruments; future periods=%d, future snapshots=%d, open phantom treasury obs=%d, "
-            "phantom treasury current=%d",
+            "scope=%d instruments; future periods=%d, open phantom treasury obs=%d, phantom treasury current=%d",
             len(ids),
             *before,
         )
@@ -115,9 +110,8 @@ def main() -> int:
         for iid in leftovers:
             with conn.transaction():
                 _canonical_merge_instrument(conn, iid)
-                _write_snapshots_from_periods(conn, instrument_id=iid)
         conn.commit()
-        logger.info("merged + snapshot-rewashed %d instruments normalization skipped: %s", len(leftovers), leftovers)
+        logger.info("merged %d instruments normalization skipped: %s", len(leftovers), leftovers)
 
         with conn.transaction():
             closed = sorted({r[0] for r in conn.execute(_PHANTOM_TREASURY_SQL)})
@@ -127,7 +121,7 @@ def main() -> int:
 
         after = _counts(conn)
         logger.info(
-            "after: future periods=%d, future snapshots=%d, open phantom treasury obs=%d, phantom treasury current=%d",
+            "after: future periods=%d, open phantom treasury obs=%d, phantom treasury current=%d",
             *after,
         )
         if any(after):

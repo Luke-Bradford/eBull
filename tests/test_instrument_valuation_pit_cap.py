@@ -8,22 +8,20 @@ arm's formulas, is ``scripts/measure_3850_acceptance.py`` section 1.
 
 from __future__ import annotations
 
-import re
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import psycopg
 import psycopg.rows
 import pytest
 
+from tests.fixtures.legacy_arm import seed_legacy_quarter
 from tests.fixtures.pit_market_cap import seed_pit_step
 
 SESSION = date(2026, 10, 16)
 EARLIER = date(2026, 10, 9)
 LATER = date(2026, 10, 19)
-ROLLBACK = Path(__file__).resolve().parents[1] / "sql" / "rollback" / "505_instrument_valuation_pit_market_cap.sql"
 ITEM4 = ("market_cap_live", "enterprise_value", "price_sales", "p_fcf_ratio", "fcf_yield", "ev_revenue", "ev_ebitda")
 
 
@@ -46,20 +44,13 @@ def _seed(ebull_test_conn: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
         113: "No Close Before Frontier",
     }
     for iid, name in names.items():
-        # #3920 (sql/525): USD, and a snapshot period end within 18 months of SESSION, keep p_fcf_ratio's own guards
-        # out of these tests.
+        # #3920 (sql/525): USD keeps the currency guard out of these tests.
         conn.execute(
             "INSERT INTO instruments (instrument_id, symbol, company_name, is_tradable, currency) "
             "VALUES (%s, %s, %s, TRUE, 'USD')",
             (iid, f"S{iid}", name),
         )
-        conn.execute(
-            "INSERT INTO fundamentals_snapshot "
-            "(instrument_id, as_of_date, revenue_ttm, gross_margin, operating_margin, "
-            " fcf, cash, debt, net_debt, shares_outstanding, book_value, eps) "
-            "VALUES (%s, '2026-06-30', 1e11, 0.5, 0.3, 5e10, 1e10, 2e10, 1e10, 1e10, 30, 6)",
-            (iid,),
-        )
+        seed_legacy_quarter(conn, iid, "2026-06-30")
     for iid, factor in ((101, 1.0), (102, 2.0), (103, 0.5), (107, 1.0), (108, 1.0), (109, 1.0)):
         seed_pit_step(conn, iid, session=SESSION, close=150, shares=1e9, split_factor=factor)
     seed_pit_step(conn, 104, session=SESSION, close=150, shares=1e9, refusal="no_left_anchor")
@@ -128,12 +119,12 @@ def test_published_at_the_measured_factor(_seed: psycopg.Connection[Any], iid: i
     assert row["session"] == SESSION
     assert row["valuation_price"] == 150
     assert row["market_cap_live"] == cap
-    assert float(row["fcf_yield"]) == pytest.approx(float(Decimal("5e10") / cap))
-    assert float(row["p_fcf_ratio"]) == pytest.approx(float(cap / Decimal("5e10")))
-    # Legacy arm: EV and the revenue multiples stay structurally NULL. Since sql/509 (#3903) P/B divides the cap by the
-    # stored quarterly equity, none seeded here; tests/test_instrument_valuation_pb_total_form.py covers it.
+    # Legacy arm: its one-quarter window carries no fcf (#541), so the fcf multiples are NULL beside the published cap;
+    # EV and the revenue multiples stay structurally NULL. Since sql/509 (#3903) P/B divides the cap by the
+    # stored quarterly equity (3e11 here), so it proves the factor.
     assert row["enterprise_value"] is None and row["price_sales"] is None
-    assert row["pb_ratio"] is None
+    assert row["p_fcf_ratio"] is None and row["fcf_yield"] is None
+    assert float(row["pb_ratio"]) == pytest.approx(float(cap / Decimal("3e11")))
     assert row["market_cap_pit"]["split_factor"] == float(iid == 102 and 2 or iid == 103 and 0.5 or 1)
     assert row["market_cap_pit"]["price_date"] == SESSION.isoformat()
 
@@ -181,8 +172,8 @@ def test_quote_after_the_session_does_not_price_the_cap(_seed: psycopg.Connectio
     assert row["current_price"] == 160
     assert row["valuation_price"] == 150
     assert row["market_cap_live"] == Decimal("1.5e11")
-    # Since sql/509 (#3903) no P/B is priced at current_price; with no stored quarterly equity it is NULL.
-    assert row["pb_ratio"] is None
+    # Since sql/509 (#3903) no P/B is priced at current_price: the session cap over the 3e11 equity.
+    assert row["pb_ratio"] == Decimal("0.5")
 
 
 @pytest.mark.db
@@ -192,26 +183,3 @@ def test_cap_is_null_iff_a_reason_is_set(_seed: psycopg.Connection[Any]) -> None
     ).fetchall()
     assert len(rows) == 13
     assert all(null == reason for _, null, reason in rows)
-
-
-@pytest.mark.db
-def test_rollback_restores_sql_241(_seed: psycopg.Connection[Any]) -> None:
-    conn = _seed
-    body = ROLLBACK.read_text()
-    statements = re.sub(r"^(BEGIN|COMMIT);$", "", body, flags=re.M)
-    conn.execute(statements)  # type: ignore[arg-type]  # a reviewed file, not user input
-    columns = [
-        r[0]
-        for r in conn.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'instrument_valuation' "
-            "ORDER BY ordinal_position"
-        ).fetchall()
-    ]
-    assert columns[-3:] == ["dividend_yield", "ebitda_ttm", "fcf_ttm"]
-    assert "session" not in columns and "market_cap_reason" not in columns
-    # sql/241's cap: the selected price × the fundamentals_snapshot count.
-    assert conn.execute("SELECT market_cap_live FROM instrument_valuation WHERE instrument_id = 101").fetchone() == (
-        Decimal("1.5e12"),
-    )
-    conn.rollback()
-    assert _val(conn, 101)["market_cap_live"] == Decimal("1.5e11")

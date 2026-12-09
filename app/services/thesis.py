@@ -1159,7 +1159,7 @@ def _assemble_context(
         """
         SELECT as_of_date, revenue_ttm, gross_margin, operating_margin,
                fcf, cash, debt, net_debt, eps, book_value
-        FROM fundamentals_snapshot
+        FROM financial_periods_ttm_history
         WHERE instrument_id = %(id)s
         ORDER BY as_of_date DESC
         LIMIT %(limit)s

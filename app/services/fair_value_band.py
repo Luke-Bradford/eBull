@@ -830,13 +830,13 @@ def compute_band(
 #   * peer_comparison._rank_peers — app/services/peer_comparison.py:178
 #   * dual-class oracle CTE — sql/201_instrument_valuation_dual_class_suppress.sql:46-56
 #   * financial_periods_ttm VIEW — sql/220_ttm_strict_flow_sums.sql
-#   * fundamentals_snapshot columns — sql/001_init.sql:29-44
+#   * financial_periods_ttm_history columns — sql/541_drop_fundamentals_snapshot.sql
 #
 # #2008 (bb03f62e) column semantics — VERIFIED at code time against the
-# write-through in app/services/fundamentals/__init__.py:159-182 AND spec §4.4:
-#   * fundamentals_snapshot.eps       = SUM(eps_diluted) over 4 adjacent quarters
+# derivation in sql/541_drop_fundamentals_snapshot.sql (was the snapshot write-through) AND spec §4.4:
+#   * history.eps                     = SUM(eps_diluted) over 4 adjacent quarters
 #                                       => TTM diluted EPS, PER SHARE.
-#   * fundamentals_snapshot.book_value = shareholders_equity / shares_outstanding
+#   * history.book_value              = shareholders_equity / shares_outstanding
 #                                       => book value PER SHARE.
 # Hence own P/E = close / eps ; own P/B = close / book_value (book_value already
 # per-share) ; own P/S = close * shares_outstanding / revenue_ttm. These mirror
@@ -1385,14 +1385,14 @@ _TARGET_SQL = """
     WHERE i.instrument_id = %(iid)s
 """
 
-# Own trailing history (§4.4): one fundamentals_snapshot row per historical
+# Own trailing history (§4.4): one financial_periods_ttm_history row per historical
 # quarter (as_of_date = period_end) x price_daily.close NEAREST-AT-OR-BEFORE that
 # quarter (price_date <= as_of_date — a post-quarter price is lookahead bias),
 # windowed to <= the batch as-of date.
 _OWN_HISTORY_SQL = """
     SELECT fs.as_of_date, fs.eps, fs.book_value, fs.revenue_ttm, fs.shares_outstanding,
            pj.close AS close
-    FROM fundamentals_snapshot fs
+    FROM financial_periods_ttm_history fs
     LEFT JOIN LATERAL (
         SELECT pd.close
         FROM price_daily pd
@@ -1476,7 +1476,7 @@ def _own_series(
     count of quarters dropped by the sanity cap, surfaced into basis so a name
     whose own_points fell below MIN_OWN_POINTS via capping is auditable (review
     NITPICK)."""
-    # ev_ebitda stays an EMPTY series by construction: fundamentals_snapshot has
+    # ev_ebitda stays an EMPTY series by construction: financial_periods_ttm_history has
     # no historical EBITDA/debt/cash (sql/201 legacy CTE NULLs ev_ebitda), and a
     # 4th strict-TTM copy is banned (#2008). own_range([]) -> all-None -> the
     # ev leg is peer-only; the fixed cap is its sole wing bound (#2021).

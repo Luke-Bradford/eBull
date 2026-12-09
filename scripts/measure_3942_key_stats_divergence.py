@@ -39,7 +39,7 @@ SELECT c.instrument_id,
 FROM cik c
 LEFT JOIN q USING (instrument_id)
 LEFT JOIN LATERAL (
-    SELECT eps, book_value, debt FROM fundamentals_snapshot s
+    SELECT eps, book_value, debt FROM financial_periods_ttm_history s
     WHERE s.instrument_id = c.instrument_id ORDER BY as_of_date DESC LIMIT 1
 ) fs ON TRUE
 LEFT JOIN LATERAL (

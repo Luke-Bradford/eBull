@@ -2,8 +2,8 @@
 
 Per the 2026-04-19 research-tool refocus §1.1 (Chunk 4), this module merges:
 
-- fundamentals.py — fundamentals_snapshot (Section 1; since #2008 a
-  write-through derived from ``financial_periods``, not a provider fetch)
+- fundamentals.py — (Section 1, retired in #541: the fundamentals_snapshot
+  write-through; its rows are the ``financial_periods_ttm_history`` view)
 - financial_facts.py — XBRL fact storage + ingestion run tracking (Section 2)
 - financial_normalization.py — period derivation + canonical merge (Section 3)
 - sec_incremental.py — SEC change-driven planner/executor (Section 4)
@@ -78,138 +78,13 @@ logger = logging.getLogger(__name__)
 
 
 # ============================================================================
-# Section 1: Fundamentals snapshot — write-through from financial_periods
+# Section 1: (retired) fundamentals_snapshot write-through
 # ============================================================================
 #
-# #2008: fundamentals_snapshot is DERIVED from the normalized
-# financial_periods rows, one row per quarter anchor with
-# as_of_date = period_end_date (settled-decisions §Fundamentals snapshot
-# semantics). The previous implementation re-selected periods from the raw
-# companyfacts JSON with first-tag-wins / no-dedup / annual-over-quarters
-# rules and rotted across issuer tag migrations (NVDA snapshot = FY2022
-# annual presented as current TTM). Spec:
+# #541: fundamentals_snapshot is dropped (sql/541). Its rows were a per-quarter trailing-4-quarter derivation of
+# financial_periods; readers now take the same rows from the financial_periods_ttm_history view, which runs that
+# derivation on read, so there is nothing to write through. Spec for the derivation:
 # docs/specs/fundamentals/2026-07-12-2008-ttm-reconciliation.md.
-#
-# TTM rules mirror financial_periods_ttm (sql/220) exactly and MUST stay
-# in sync with it and with fcf_yield.py::_QUARTERLY_SQL:
-#   - window = 4 trailing quarter rows, adjacency span <= 330 days;
-#   - statement-core flows (revenue, gross_profit, operating_income,
-#     operating_cf, eps_diluted) are strict: present in all 4 rows or NULL;
-#   - capex is sporadic (absence means "did not occur"): summed over
-#     present members, NULL->0 at FCF composition (settled treatment).
-
-_SNAPSHOT_WRITE_THROUGH_SQL = """
-WITH quarters AS (
-    -- Collapse fiscal-year-rekey duplicates (two period_type rows sharing
-    -- one period_end_date, #1914 class — 133 instruments on dev) to ONE
-    -- row per period_end BEFORE the trailing-4 window. Without this the
-    -- window double-counts that quarter and under-spans the true 4 distinct
-    -- quarters, producing a WRONG TTM instead of the strict NULL intended.
-    -- Latest-filed wins — same tiebreak as the canonical merge + the view.
-    SELECT DISTINCT ON (period_end_date) *
-    FROM financial_periods
-    WHERE instrument_id = %(instrument_id)s
-      AND period_type IN ('Q1','Q2','Q3','Q4')
-      AND superseded_at IS NULL
-      AND normalization_status = 'normalized'
-    ORDER BY period_end_date, filed_date DESC NULLS LAST
-),
-q AS (
-    SELECT
-        period_end_date,
-        filed_date,
-        COUNT(*)                 OVER w AS n_q,
-        MIN(period_end_date)     OVER w AS win_start,
-        SUM(revenue)             OVER w AS revenue_sum,
-        COUNT(revenue)           OVER w AS revenue_cnt,
-        SUM(gross_profit)        OVER w AS gross_profit_sum,
-        COUNT(gross_profit)      OVER w AS gross_profit_cnt,
-        SUM(operating_income)    OVER w AS operating_income_sum,
-        COUNT(operating_income)  OVER w AS operating_income_cnt,
-        SUM(operating_cf)        OVER w AS operating_cf_sum,
-        COUNT(operating_cf)      OVER w AS operating_cf_cnt,
-        SUM(capex)               OVER w AS capex_sum,
-        SUM(eps_diluted)         OVER w AS eps_sum,
-        COUNT(eps_diluted)       OVER w AS eps_cnt,
-        cash,
-        long_term_debt,
-        short_term_debt,
-        shares_outstanding,
-        shareholders_equity
-    FROM quarters
-    WINDOW w AS (ORDER BY period_end_date ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)
-),
-derived AS (
-    SELECT
-        period_end_date,
-        filed_date,
-        CASE WHEN n_q = 4 AND (period_end_date - win_start) <= 330
-                  AND revenue_cnt = 4
-             THEN revenue_sum END AS revenue_ttm,
-        CASE WHEN n_q = 4 AND (period_end_date - win_start) <= 330
-                  AND gross_profit_cnt = 4
-             THEN gross_profit_sum END AS gross_profit_ttm,
-        CASE WHEN n_q = 4 AND (period_end_date - win_start) <= 330
-                  AND operating_income_cnt = 4
-             THEN operating_income_sum END AS operating_income_ttm,
-        CASE WHEN n_q = 4 AND (period_end_date - win_start) <= 330
-                  AND operating_cf_cnt = 4
-             THEN operating_cf_sum END AS operating_cf_ttm,
-        CASE WHEN n_q = 4 AND (period_end_date - win_start) <= 330
-             THEN capex_sum END AS capex_ttm,
-        CASE WHEN n_q = 4 AND (period_end_date - win_start) <= 330
-                  AND eps_cnt = 4
-             THEN eps_sum END AS eps_ttm,
-        cash,
-        CASE WHEN long_term_debt IS NOT NULL OR short_term_debt IS NOT NULL
-             THEN COALESCE(long_term_debt, 0) + COALESCE(short_term_debt, 0)
-        END AS debt,
-        shares_outstanding,
-        shareholders_equity
-    FROM q
-)
-INSERT INTO fundamentals_snapshot (
-    instrument_id, as_of_date,
-    revenue_ttm, gross_margin, operating_margin,
-    fcf, cash, debt, net_debt,
-    shares_outstanding, book_value, eps
-)
--- One row per period_end already (deduped in the ``quarters`` CTE), so
--- the PK (instrument_id, as_of_date) never collides.
-SELECT
-    %(instrument_id)s,
-    period_end_date,
-    revenue_ttm,
-    CASE WHEN revenue_ttm <> 0 THEN gross_profit_ttm / revenue_ttm END,
-    CASE WHEN revenue_ttm <> 0 THEN operating_income_ttm / revenue_ttm END,
-    CASE WHEN operating_cf_ttm IS NOT NULL
-         THEN operating_cf_ttm - ABS(COALESCE(capex_ttm, 0)) END,
-    cash,
-    debt,
-    CASE WHEN debt IS NOT NULL AND cash IS NOT NULL THEN debt - cash END,
-    shares_outstanding,
-    CASE WHEN shares_outstanding > 0
-         THEN shareholders_equity / shares_outstanding END,
-    eps_ttm
-FROM derived
-"""
-
-
-def _write_snapshots_from_periods(
-    conn: psycopg.Connection[tuple],
-    *,
-    instrument_id: int,
-) -> int:
-    """Rewash fundamentals_snapshot for one instrument from its
-    normalized quarter rows (DELETE-then-INSERT, same idempotent
-    pattern as the periods_raw rewash above). Returns rows written.
-    """
-    conn.execute(
-        "DELETE FROM fundamentals_snapshot WHERE instrument_id = %(instrument_id)s",
-        {"instrument_id": instrument_id},
-    )
-    cur = conn.execute(_SNAPSHOT_WRITE_THROUGH_SQL, {"instrument_id": instrument_id})
-    return cur.rowcount
 
 
 # ============================================================================
@@ -3249,17 +3124,11 @@ def normalize_financial_periods(
                 # then refreshes ownership_treasury_current once.
                 _record_treasury_observations_for_instrument(conn, instrument_id=iid)
 
-                # Step 6: fundamentals_snapshot write-through (#2008).
-                # Same rewash discipline as steps 3-4: the snapshot is
-                # derived state; re-normalization replaces it wholesale.
-                snapshot_count = _write_snapshots_from_periods(conn, instrument_id=iid)
-
                 logger.info(
-                    "Normalized instrument %d: %d raw periods, %d canonical, %d snapshots",
+                    "Normalized instrument %d: %d raw periods, %d canonical",
                     iid,
                     raw_count,
                     canonical_count,
-                    snapshot_count,
                 )
         except psycopg.errors.SerializationFailure:
             # Only a REPEATABLE READ / SERIALIZABLE caller sees this (the #3947 A/B); every later statement of its

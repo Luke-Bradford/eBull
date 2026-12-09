@@ -50,7 +50,7 @@ def test_gate_matches_compute_rankings() -> None:
         "i.is_tradable = TRUE",
         "c.filings_status = 'analysable'",
         "FROM theses t",
-        "FROM fundamentals_snapshot f",
+        "FROM financial_periods f",
         "FROM price_daily p",
     ):
         assert fragment in source, fragment

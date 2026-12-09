@@ -49,40 +49,35 @@ def candles_content_ok(conn: psycopg.Connection[Any]) -> tuple[bool, str]:
 
 
 def fundamentals_content_ok(conn: psycopg.Connection[Any]) -> tuple[bool, str]:
-    """Every instrument with normalized quarter periods must have
-    fundamentals_snapshot rows (#2008 write-through consistency).
+    """The fundamentals layer must hold normalized quarter periods.
 
-    The previous "snapshot row in the current calendar quarter" rule was
+    #541: the fundamentals_snapshot write-through this gate used to reconcile
+    against (#2008) is gone; the per-quarter TTM rows are the
+    ``financial_periods_ttm_history`` view, derived on read from the same
+    normalized quarter rows, so they cannot lag them. What is left to check is
+    that the source exists at all.
+
+    The earlier "snapshot row in the current calendar quarter" rule was
     structurally unsatisfiable — as_of_date is a fiscal period end, so no
     issuer can satisfy it for up to ~6 weeks after each calendar-quarter
-    boundary (Rule 13a-13 10-Q filing deadlines). Filing-cadence
-    staleness is coverage's concern; this gate checks only that the
-    snapshot write-through kept up with normalization.
+    boundary (Rule 13a-13 10-Q filing deadlines). Filing-cadence staleness is
+    coverage's concern.
     """
     row = conn.execute(
         """
-        SELECT COUNT(*) AS missing
-        FROM (
-            SELECT DISTINCT fp.instrument_id
+        SELECT CASE WHEN EXISTS (
+            SELECT 1
             FROM financial_periods fp
             WHERE fp.period_type IN ('Q1','Q2','Q3','Q4')
               AND fp.superseded_at IS NULL
               AND fp.normalization_status = 'normalized'
-        ) src
-        WHERE NOT EXISTS (
-            SELECT 1 FROM fundamentals_snapshot fs
-            WHERE fs.instrument_id = src.instrument_id
-        )
+        ) THEN 0 ELSE 1 END AS missing
         """,
     ).fetchone()
-    missing = row[0] if row else 0
+    missing = row[0] if row else 1
     if missing > 0:
-        return (
-            False,
-            f"{missing} instruments have normalized quarter periods but no "
-            f"fundamentals_snapshot rows (write-through gap)",
-        )
-    return True, "snapshot write-through consistent with normalized periods"
+        return False, "no normalized quarter periods in financial_periods"
+    return True, "normalized quarter periods present"
 
 
 def research_price_quarantine_content_ok(conn: psycopg.Connection[Any]) -> tuple[bool, str]:

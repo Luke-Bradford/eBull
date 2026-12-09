@@ -61,5 +61,5 @@ class TestHasScoreableInstruments:
         assert "coverage" in sql_text
         assert "is_tradable" in sql_text
         assert "theses" in sql_text
-        assert "fundamentals_snapshot" in sql_text
+        assert "financial_periods" in sql_text
         assert "price_daily" in sql_text

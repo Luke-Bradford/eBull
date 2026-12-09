@@ -101,6 +101,7 @@ Before designing or coding for an issue:
 - provider filing identity must be stable and idempotent
 
 ### Fundamentals snapshot semantics
+- (#541) the `fundamentals_snapshot` table is dropped; its rows are the `financial_periods_ttm_history` view (sql/541), derived on read from normalized quarter rows in `financial_periods`, so every rule below applies to the view's `as_of_date`
 - `as_of_date` means financial statement period end date
 - it does not mean fetch time
 - when combining TTM + balance-sheet values, use the balance-sheet period end as the canonical snapshot date in v1

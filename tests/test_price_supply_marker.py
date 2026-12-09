@@ -83,6 +83,7 @@ class TestSeedGateIsPriceShaped:
         from app.workers.scheduler import _T3_CANDLE_SELECT
 
         assert "fundamentals_snapshot" not in _T3_CANDLE_SELECT
+        assert "financial_periods" not in _T3_CANDLE_SELECT
 
     def test_unknown_asset_class_stays_gated(self) -> None:
         # The one thing this narrowing still rejects (194 instruments): the

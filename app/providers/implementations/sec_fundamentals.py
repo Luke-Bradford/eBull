@@ -13,7 +13,7 @@ free regulated-source providers (Companies House, ESMA, etc.).
 This provider extracts RAW XBRL facts + concept catalogue entries only.
 Period selection / TTM assembly happens downstream in
 ``app.services.fundamentals`` (``_derive_periods_from_facts`` + the
-canonical merge), and ``fundamentals_snapshot`` is a write-through from
+canonical merge), and ``financial_periods_ttm_history`` is a view over
 those normalized rows (#2008) — the former JSON-side snapshot builders
 (first-tag-wins tag selection, annual-preferred TTM) rotted across issuer
 tag migrations and were removed.

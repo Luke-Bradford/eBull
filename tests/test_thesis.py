@@ -175,7 +175,7 @@ def _make_conn(
         elif "from instruments" in sql_strip and "symbol" in sql_strip:
             default = ("AAPL", "Apple Inc.", "Technology", "Consumer Electronics", "US", "USD")
             cursor.fetchone.return_value = inst_row or default
-        elif "from fundamentals_snapshot" in sql_strip:
+        elif "from financial_periods_ttm_history" in sql_strip:
             cursor.fetchall.return_value = []
         elif "from filing_events" in sql_strip:
             cursor.fetchall.return_value = []

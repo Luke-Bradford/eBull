@@ -6,7 +6,7 @@ snapshot. "Proposed" is the spec's construction evaluated over the deployed view
 - P/E (complete-TTM arm) = ``market_cap_live / net_income_ttm`` when ``net_income_ttm`` is finite and positive;
 - P/E (legacy arm) = NULL;
 - P/B (legacy arm) = ``market_cap_live / shareholders_equity`` of the ``financial_periods`` row the latest
-  ``fundamentals_snapshot`` row was written from (its ``as_of_date``, the write-through's dedupe), when finite and
+  ``financial_periods_ttm_history`` row was derived from (its ``as_of_date``, the view's dedupe), when finite and
   positive. ``book_value × shares_outstanding`` is printed beside it: ``book_value`` is stored at 4 decimals.
 
 "The window" is sql/220's: the latest four deduplicated normalized quarters, adjacent within 330 days.
@@ -72,7 +72,7 @@ _LEGACY = """
     FROM instrument_valuation v
     JOIN instruments i USING (instrument_id)
     LEFT JOIN LATERAL (
-        SELECT fs0.as_of_date, fs0.book_value, fs0.shares_outstanding FROM fundamentals_snapshot fs0
+        SELECT fs0.as_of_date, fs0.book_value, fs0.shares_outstanding FROM financial_periods_ttm_history fs0
         WHERE fs0.instrument_id = v.instrument_id ORDER BY fs0.as_of_date DESC LIMIT 1
     ) fs ON TRUE
     -- The write-through's own row (``quarters`` dedupe: latest filed per period end).
@@ -129,8 +129,10 @@ _NONFINITE = """
     SELECT
         (SELECT count(*) FROM financial_periods_ttm WHERE net_income_ttm IN ('NaN', 'Infinity', '-Infinity'))
             AS net_income_ttm,
-        (SELECT count(*) FROM fundamentals_snapshot WHERE book_value IN ('NaN', 'Infinity', '-Infinity')) AS book_value,
-        (SELECT count(*) FROM fundamentals_snapshot WHERE shares_outstanding IN ('NaN', 'Infinity', '-Infinity'))
+        (SELECT count(*) FROM financial_periods_ttm_history
+         WHERE book_value IN ('NaN', 'Infinity', '-Infinity')) AS book_value,
+        (SELECT count(*) FROM financial_periods_ttm_history
+         WHERE shares_outstanding IN ('NaN', 'Infinity', '-Infinity'))
             AS shares_outstanding,
         (SELECT count(*) FROM financial_periods_ttm WHERE shareholders_equity IN ('NaN', 'Infinity', '-Infinity'))
             AS shareholders_equity

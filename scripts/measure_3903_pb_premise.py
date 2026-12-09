@@ -2,7 +2,7 @@
 count-based form on the #3850 market cap.
 
 Read-only; every database read shares one REPEATABLE READ snapshot. "Legacy" is the arm sql/241 names: an instrument
-with no complete TTM window, valued from its latest ``fundamentals_snapshot`` row, whose ``book_value`` is that
+with no complete TTM window, valued from its latest ``financial_periods_ttm_history`` row, whose ``book_value`` is that
 quarter's ``shareholders_equity / shares_outstanding`` (``app/services/fundamentals/__init__.py::
 _SNAPSHOT_WRITE_THROUGH_SQL``).
 
@@ -72,7 +72,8 @@ SELECT v.instrument_id, i.symbol, (v.is_complete_ttm IS NULL) AS legacy, v.pb_ra
 FROM instrument_valuation v
 JOIN instruments i USING (instrument_id)
 LEFT JOIN LATERAL (
-    SELECT * FROM fundamentals_snapshot f WHERE f.instrument_id = v.instrument_id ORDER BY f.as_of_date DESC LIMIT 1
+    SELECT * FROM financial_periods_ttm_history f
+    WHERE f.instrument_id = v.instrument_id ORDER BY f.as_of_date DESC LIMIT 1
 ) fs ON TRUE
 LEFT JOIN financial_periods_ttm ttm ON ttm.instrument_id = v.instrument_id
 -- The latest quarter's filing date, under financial_periods_ttm's own dedup (latest filed wins per period end).
@@ -92,7 +93,7 @@ _RATIO_SQL = "SELECT instrument_id, ratio FROM ads_ratio"
 
 _TYPES_SQL = """
 SELECT table_name, column_name, data_type, numeric_precision, numeric_scale FROM information_schema.columns
-WHERE (table_name, column_name) IN (('fundamentals_snapshot', 'book_value'),
+WHERE (table_name, column_name) IN (('financial_periods_ttm_history', 'book_value'),
                                     ('financial_periods', 'shareholders_equity'))
 ORDER BY 1
 """

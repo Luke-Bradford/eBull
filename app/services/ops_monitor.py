@@ -211,7 +211,7 @@ _LAYER_QUERIES: dict[LayerName, str] = {
     ),
     "prices": "SELECT MAX(price_date)::timestamptz AS latest FROM price_daily",
     "quotes": "SELECT MAX(quoted_at) AS latest FROM quotes",
-    # #2008: probe the ingest layer, not fundamentals_snapshot.as_of_date —
+    # #2008: probe the ingest layer, not the TTM history's as_of_date —
     # as_of is a fiscal period end (always days-to-weeks behind wall clock,
     # structurally >3d "stale"). financial_periods_raw.fetched_at advances
     # on every daily normalize of touched CIKs = honest pipeline liveness.

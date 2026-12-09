@@ -837,7 +837,9 @@ def _has_scoreable_instruments(conn: psycopg.Connection[Any]) -> PrerequisiteRes
                   AND c.filings_status = 'analysable'
                   AND (
                       EXISTS (SELECT 1 FROM theses t WHERE t.instrument_id = i.instrument_id)
-                      OR EXISTS (SELECT 1 FROM fundamentals_snapshot f WHERE f.instrument_id = i.instrument_id)
+                      OR EXISTS (SELECT 1 FROM financial_periods f
+                              WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
+                                AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
                       OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)
                   )
             )
@@ -5256,9 +5258,9 @@ def daily_research_refresh() -> None:
         total_rows = 0
 
         # Fundamentals: no SEC snapshot sweep here anymore (#2008).
-        # ``fundamentals_snapshot`` is a write-through from the normalized
-        # financial_periods rows inside ``normalize_financial_periods``
-        # (driven by ``daily_financial_facts``); the former
+        # Per-quarter TTM rows are the ``financial_periods_ttm_history`` view over the
+        # normalized financial_periods rows (#541; ``daily_financial_facts`` keeps them
+        # current via ``normalize_financial_periods``); the former
         # ``refresh_fundamentals`` companyfacts sweep re-selected periods
         # JSON-side and rotted across issuer tag migrations.
 
@@ -6801,8 +6803,8 @@ def fundamentals_sync() -> None:
             failed_phases.append("phase 1 (XBRL + normalization)")
 
         # (Former phase 1b — SEC snapshot sweep — removed by #2008.
-        # ``fundamentals_snapshot`` is written through from the normalized
-        # financial_periods rows inside phase 1's normalize step; the
+        # The per-quarter TTM rows are the ``financial_periods_ttm_history`` view over the
+        # normalized financial_periods rows phase 1's normalize step writes (#541); the
         # second daily companyfacts sweep it replaced is gone with it.)
 
         # --- Phase 2: coverage audit + eligibility-gated backfill --------

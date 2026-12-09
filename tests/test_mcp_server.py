@@ -102,10 +102,17 @@ def test_each_read_tool_returns_test_database_data(
         """INSERT INTO theses (instrument_id, thesis_version, thesis_type, stance, memo_markdown)
            VALUES (20601, 1, 'investment', 'buy', 'Test thesis')"""
     )
-    ebull_test_conn.execute(
-        """INSERT INTO fundamentals_snapshot (instrument_id, as_of_date, revenue_ttm)
-           VALUES (20601, '2026-12-04', 42.1234)"""
-    )
+    # #541: the fundamentals block is the latest financial_periods_ttm_history row, summed over four quarters.
+    for i, (end, revenue) in enumerate(
+        (("2026-03-31", "10.5"), ("2026-06-30", "10.5"), ("2026-09-30", "10.5"), ("2026-12-04", "10.6234"))
+    ):
+        ebull_test_conn.execute(
+            """INSERT INTO financial_periods (instrument_id, period_start_date, period_end_date, period_type,
+                                              fiscal_year, source, source_ref, reported_currency,
+                                              revenue, superseded_at, normalization_status)
+               VALUES (20601, %s::date - 89, %s, %s, 2026, 'test', %s, 'USD', %s, NULL, 'normalized')""",
+            (end, end, ("Q1", "Q2", "Q3", "Q4")[i], f"mcp{i}", revenue),
+        )
     ebull_test_conn.execute(
         """INSERT INTO price_daily (instrument_id, price_date, close)
            VALUES (20601, '2026-12-04', 12)"""

@@ -164,17 +164,16 @@ def fundamentals_is_fresh(conn: psycopg.Connection[Any]) -> tuple[bool, str]:
     # stale it re-runs daily_research_refresh, which must be able to clear
     # the liveness signal (Codex ckpt-2). The snapshot data itself is
     # produced by the scheduled fundamentals_sync → daily_financial_facts
-    # write-through, and its correctness is checked by the content probe
+    # normalization, and its correctness is checked by the content probe
     # below (not by this liveness row) — same producer/consumer split as
     # before #2008 (the snapshot was already made by fundamentals_sync
     # phase-1b under the default dedupe flag, not by the layer refresh).
     audit_fresh, audit_detail = _fresh_by_audit(conn, "daily_research_refresh", timedelta(hours=24))
     if not audit_fresh:
         return False, audit_detail
-    # Content check (#2008): pipeline CONSISTENCY, not filing cadence —
-    # every instrument with normalized quarter rows must have snapshot
-    # rows (the write-through guarantees it; missing > 0 means the
-    # write-through broke). The previous "as_of_date in the current
+    # Content check (#2008, #541): pipeline CONTENT, not filing cadence —
+    # normalized quarter rows must exist (the per-quarter TTM rows are a
+    # view over them, so there is no write-through left to lag). The previous "as_of_date in the current
     # calendar quarter" rule was structurally unsatisfiable: as_of is a
     # fiscal period end, so for up to ~6 weeks after every calendar
     # quarter boundary (Rule 13a-13 10-Q deadlines: 40-45d) NO issuer
@@ -182,7 +181,7 @@ def fundamentals_is_fresh(conn: psycopg.Connection[Any]) -> tuple[bool, str]:
     # population (5,349/5,349 "missing", 2026-07-12). Per-instrument
     # filing-cadence staleness is coverage's job, not this gate's.
     #
-    # Delegate to fundamentals_content_ok so the write-through-gap query
+    # Delegate to fundamentals_content_ok so the content query
     # lives in exactly one place (review NITPICK — no drift between the
     # two gates). Imported at call time to avoid a package import cycle.
     from app.services.sync_orchestrator.content_predicates import fundamentals_content_ok

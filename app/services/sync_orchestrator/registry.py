@@ -109,9 +109,13 @@ INIT_CHECKS: dict[str, str] = {
     # fair_value_band declares ``requires_layer_initialized=("candles",
     # "fundamentals")`` — the pre-flight gate raises on a named dep with no
     # INIT_CHECKS entry (#591 / #2009), so the fundamentals initialization
-    # predicate must exist. ``fundamentals_snapshot`` is the strict-TTM
-    # write-through source (#2008) the band reads via financial_periods_ttm.
-    "fundamentals": "SELECT EXISTS (SELECT 1 FROM fundamentals_snapshot)",
+    # predicate must exist. Normalized quarter periods are the strict-TTM source
+    # (#2008) the band reads via financial_periods_ttm (#541: the snapshot table is gone).
+    "fundamentals": (
+        "SELECT EXISTS (SELECT 1 FROM financial_periods "
+        "WHERE period_type IN ('Q1', 'Q2', 'Q3', 'Q4') "
+        "AND superseded_at IS NULL AND normalization_status = 'normalized')"
+    ),
 }
 
 

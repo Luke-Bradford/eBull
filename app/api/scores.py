@@ -901,7 +901,9 @@ def _load_not_scored(conn: psycopg.Connection[object], instrument_id: int) -> No
             """
             SELECT i.is_tradable, c.filings_status, t.description AS instrument_type,
                    (EXISTS (SELECT 1 FROM theses th WHERE th.instrument_id = i.instrument_id)
-                    OR EXISTS (SELECT 1 FROM fundamentals_snapshot f WHERE f.instrument_id = i.instrument_id)
+                    OR EXISTS (SELECT 1 FROM financial_periods f
+                               WHERE f.instrument_id = i.instrument_id AND f.period_type IN ('Q1', 'Q2', 'Q3', 'Q4')
+                                 AND f.superseded_at IS NULL AND f.normalization_status = 'normalized')
                     OR EXISTS (SELECT 1 FROM price_daily p WHERE p.instrument_id = i.instrument_id)) AS has_inputs
             FROM instruments i
             LEFT JOIN coverage c ON c.instrument_id = i.instrument_id

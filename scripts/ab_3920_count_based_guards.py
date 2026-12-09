@@ -9,7 +9,8 @@ Prints, and exits non-zero on any failure:
 
 1. wiring: both arms' ordered columns and types and their ``instrument_id`` sets, and the deployed view against
    whichever arm ``schema_migrations`` says is applied;
-2. the oracle, derived here from ``instruments.currency``, ``financial_periods_ttm`` and ``fundamentals_snapshot``
+2. the oracle, derived here from ``instruments.currency``, ``financial_periods_ttm`` and
+   ``financial_periods_ttm_history``
    rather than from the view: a cap column keeps control's value when the currency is USD and the session is on or
    before the month-end 18 months after the flows' period end, else it is NULL; roe and roa keep control's value
    inside their bound, else NULL; every other column equals control;
@@ -142,7 +143,7 @@ def main() -> int:
         snapshot = {
             int(r[0]): r[1]
             for r in conn.execute(
-                "SELECT DISTINCT ON (instrument_id) instrument_id, as_of_date FROM fundamentals_snapshot "
+                "SELECT DISTINCT ON (instrument_id) instrument_id, as_of_date FROM financial_periods_ttm_history "
                 "ORDER BY instrument_id, as_of_date DESC"
             )
         }
